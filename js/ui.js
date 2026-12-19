@@ -8,7 +8,9 @@ const UI = {
   mouse: { x: 0, y: 0, wx: 0, wy: 0, inWindow: false }, cardSig: '', paused: false, mmDrag: false,
 };
 const $ = id => document.getElementById(id);
-const costText = c => (c.ore ? c.ore + ' ore' : '') + (c.crystal ? ' · ' + c.crystal + ' crystal' : '');
+const costText = (c, sup) => [c.ore && c.ore + ' ore', c.crystal && c.crystal + ' crystal', sup && sup + ' supply'].filter(Boolean).join(' · ');
+// compact cost for the command card: numbers with the same resource icons as the top bar
+const costHTML = (c, sup) => [c.ore && c.ore + '<i class="ico ore"></i>', c.crystal && c.crystal + '<i class="ico crystal"></i>', sup && sup + '<i class="ico sup"></i>'].filter(Boolean).map(t => '<span class="c">' + t + '</span>').join('');
 
 function initUI() {
   const cvs = $('game');
@@ -46,6 +48,10 @@ function initUI() {
     const i = ev.target.dataset && ev.target.dataset.i, e = G && G.events[i];
     if (e) { const s = eventSpot(e); centerCam(s.x, s.y); }
   });
+  $('card').addEventListener('click', ev => {
+    const btn = ev.target.closest && ev.target.closest('.cmd'), b = G && btn && UI.card && UI.card[btn.dataset.i];
+    if (b) b.run();
+  });
   window.addEventListener('keydown', onKey);
   window.addEventListener('keyup', ev => { UI.keys[ev.key] = false; });
   window.addEventListener('blur', () => { UI.keys = {}; UI.mouse.inWindow = false; });
@@ -63,10 +69,14 @@ const selUnits = () => UI.sel.filter(e => mine(e) && e.kind === 'unit');
 const selBuildings = () => UI.sel.filter(e => mine(e) && e.kind === 'building');
 
 function entityAt(wx, wy) {
+  // pick in screen space: ships are drawn hovering above the plane, so test the model's pixel position (and its ground ring)
   let best = null, bs = Infinity;
-  for (const e of near(wx, wy, 80)) {
+  const c = worldToScreen(wx, wy, 0);
+  for (const e of near(wx, wy, 120)) {
     if (!isVisible(e)) continue;
-    const d = Math.hypot(e.x - wx, e.y - wy);
+    let d = Math.hypot(e.x - wx, e.y - wy);
+    const h = flyH(e), p = h ? worldToScreen(e.x, e.y, h) : null;
+    if (p && p.s > 0 && c.s > 0) d = Math.min(d, Math.hypot(p.x - c.x, p.y - c.y) / p.s);
     if (d > e.r + 6) continue;
     const s = d + (e.kind === 'unit' ? 0 : e.kind === 'building' ? 20 : 40);
     if (s < bs) { bs = s; best = e; }
@@ -90,7 +100,7 @@ function leftDown(ev) {
   }
   if (UI.mode && UI.mode.type === 'ability') {
     const err = cmdAbility(UI.sel.filter(mine), UI.mode.key, { x: wx, y: wy });
-    if (err) say(err); else { ping(wx, wy, '#ffd27a'); if (!ev.shiftKey) UI.mode = null; }
+    if (err) { say(err); if (err === 'Not ready') UI.mode = null; } else { ping(wx, wy, '#ffd27a'); if (!ev.shiftKey) UI.mode = null; }
     return;
   }
   if (UI.mode && UI.mode.type === 'amove') {
@@ -130,8 +140,9 @@ function rightClick(wx, wy, fromMinimap) {
     const grubs = us.filter(u => u.def.builder && !u.def.carry);
     if (t && t.kind === 'asteroid' && grubs.length && canHost(t)) {          // Marrow: right-click a rock to grow a Bore in it
       grubs.sort((a, b) => ((a.order && a.order.type === 'build') - (b.order && b.order.type === 'build')) || (dist(a, t) - dist(b, t)));
-      const err = cmdBuild(grubs[0], 'bore', t.x, t.y);
+      const err = cmdBuild(grubs[0], 'bore', t.x, t.y), rest = us.filter(u => u !== grubs[0]);
       if (err) say(err); else ping(t.x, t.y, '#ffe27a');
+      if (rest.length) cmdMove(rest, wx, wy, false);                           // everyone else just goes there
     }
     else if (t && t.kind === 'asteroid') { cmdHarvest(us, t); ping(wx, wy, '#ffe27a'); }
     else if (t && t.owner >= 0 && !mine(t)) { cmdAttack(us, t); ping(wx, wy, '#ff5a4a'); }
@@ -154,7 +165,7 @@ function getCard() {
       for (const bt of F.builds) {
         const d = BUILDINGS[bt], locked = d.requires && !hasBuilding(G.human, d.requires);
         card.push({
-          label: d.name, key: d.key, sub: costText(d.cost) || 'free', tip: d.desc, disabled: locked || !canAfford(p, d.cost),
+          label: d.name, key: d.key, sub: costHTML(d.cost) || 'free', tip: d.desc + (costText(d.cost) ? '\nCost: ' + costText(d.cost) : ''), disabled: locked || !canAfford(p, d.cost),
           active: UI.mode && UI.mode.btype === bt,
           run() { if (locked) say('Requires ' + BUILDINGS[d.requires].name); else if (!canAfford(p, d.cost)) say('Not enough resources'); else UI.mode = { type: 'place', btype: bt }; },
         });
@@ -165,9 +176,9 @@ function getCard() {
   } else if (own.length) {
     const def = bs[0].def;
     for (const ut of def.produces || []) {
-      const d = UNITS[ut], locked = d.requires && !hasBuilding(G.human, d.requires);
+      const d = UNITS[ut], locked = d.requires && !hasBuilding(G.human, d.requires), sup = (d.supply || 0) * (d.count || 1);
       card.push({
-        label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: costText(d.cost) + (d.supply ? ' · ' + d.supply * (d.count || 1) + ' sup' : ''), tip: d.desc,
+        label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: costHTML(d.cost, sup), tip: d.desc + (costText(d.cost, sup) ? '\nCost: ' + costText(d.cost, sup) : ''),
         disabled: locked || !canAfford(p, d.cost), big: d.supreme,
         run() {
           const b = bs.filter(x => x.built && x.powered && !(x.switchT > 0)).sort((a, c) => a.queue.length - c.queue.length)[0] || bs[0];
@@ -183,15 +194,16 @@ function getCard() {
   for (const k of keys) {
     const A = ABILITIES[k], casters = own.filter(e => hasAbility(e, k));
     const left = Math.min(...casters.map(e => abilityLeft(e, k)));
-    let label = A.name, sub = A.cost ? costText(A.cost) : '';
+    let label = A.name, sub = A.cost ? costHTML(A.cost) : '';
     if (k === 'anchor') label = casters[0].kind === 'unit' ? 'Anchor' : 'Weigh anchor';
     if (k === 'brace') label = casters.every(e => e.braced) ? 'Un-brace' : 'Brace';
     if (k === 'slingstone' && casters.some(e => !e.host)) sub = 'free (Husk)';
     if (left > 0) sub = Math.ceil(left) + ' s';
-    else if (A.target) sub = (sub ? sub + ' · ' : '') + 'then click';
+    else if (A.target) sub = (sub ? sub + ' · ' : '') + (sub.length > 10 && sub[0] !== '<' ? 'click' : 'then click');
     card.push({
       label, key: A.key, sub, tip: A.tip, disabled: left > 0, ability: true, active: UI.mode && UI.mode.key === k,
       run() {
+        if (left > 0) { say('Not ready'); return; }
         if (A.target) { UI.mode = { type: 'ability', key: k }; return; }
         const err = cmdAbility(own, k); if (err) say(err);
       },
@@ -248,24 +260,31 @@ function updateHUD() {
 
   // command card - only rebuild the buttons when something actually changed
   const card = getCard();
-  const sig = card.map(b => b.label + (b.disabled ? 0 : 1) + (b.active ? 'a' : '') + (b.ability ? b.sub : '')).join('|');
+  // (state, cooldown text and tooltips are updated in place so a press is never lost to a rebuild mid-click)
+  const sig = card.map(b => b.key + b.label).join('|'), el = $('card');
   UI.card = card;
-  if (sig !== UI.cardSig) {
+  if (sig !== UI.cardSig || el.children.length !== card.length) {
     UI.cardSig = sig;
-    const el = $('card'); el.innerHTML = '';
-    card.forEach((b, i) => {
-      const btn = document.createElement('button');
-      btn.className = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '');
-      btn.title = b.tip || '';
-      btn.innerHTML = `<span class="key">${b.key.toUpperCase()}</span><span class="lbl">${b.label}</span><span class="sub">${b.sub || ''}</span>`;
-      btn.addEventListener('click', () => UI.card[i] && UI.card[i].run());
-      el.appendChild(btn);
-    });
+    el.innerHTML = card.map((b, i) => `<button class="cmd" data-i="${i}"><span class="key">${b.key.toUpperCase()}</span><span class="lbl">${b.label}</span><span class="sub"></span></button>`).join('');
   }
+  card.forEach((b, i) => {
+    const btn = el.children[i], sub = btn.lastChild;
+    const cls = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '');
+    if (btn.className !== cls) btn.className = cls;
+    if (btn.title !== (b.tip || '')) btn.title = b.tip || '';
+    if (btn._sub !== b.sub) { btn._sub = b.sub; sub.innerHTML = b.sub || ''; }
+  });
 
-  // event forecast chips (click one to look at it)
-  const fc = G.events.map(ev => { const C = EVENTS[ev.type]; return `<button class="chip" data-i="${G.events.indexOf(ev)}" style="border-color:${C.color};color:${C.color}">${C.name} · ${ev.state === 'warn' ? 'in ' : ''}${Math.ceil(ev.t)} s</button>`; }).join('');
-  if ($('forecast').innerHTML !== fc) $('forecast').innerHTML = fc;
+  // event forecast chips (click one to look at it) - kept and re-labelled in place, like the card
+  const fc = $('forecast');
+  while (fc.children.length > G.events.length) fc.lastChild.remove();
+  G.events.forEach((ev, i) => {
+    const C = EVENTS[ev.type], txt = `${C.name} · ${ev.state === 'warn' ? 'in ' : ''}${Math.ceil(ev.t)} s`;
+    let c = fc.children[i];
+    if (!c) { c = document.createElement('button'); c.className = 'chip'; c.dataset.i = i; fc.appendChild(c); }
+    if (c._col !== C.color) { c._col = C.color; c.style.borderColor = c.style.color = C.color; }
+    if (c.textContent !== txt) c.textContent = txt;
+  });
   const msgs = G.messages.filter(m => G.time - m.time < 6);
   const mh = msgs.map(m => `<div>${m.text}</div>`).join('');
   if ($('msgs').innerHTML !== mh) $('msgs').innerHTML = mh;

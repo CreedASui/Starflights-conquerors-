@@ -10,7 +10,7 @@
 
 const cam = { x: 0, y: 0, zoom: 1 };           // x, y = the point on the map the camera looks at
 let cv, ctx, glCv, mmCv, mmCtx, fogCv, fogCtx, fogImg, VW = 0, VH = 0, DPR = 1;
-let renderer, scene, camera3, sun, fogTex, fogPlane, starField, border, flashLights = [];
+let renderer, scene, camera3, sun, fogTex, fogPlane, starField, border, flashLights = [], evLights = [];
 const objs = new Map();                          // entity id -> THREE.Group
 const evObjs = new Map();                        // event -> THREE.Group
 const shotPool = [], blastPool = [], domePool = [];
@@ -33,6 +33,8 @@ function initRender() {
   sun = new THREE.DirectionalLight(L.sunColor, L.sun); sun.position.set(...L.sunDir); scene.add(sun);
   const rim = new THREE.DirectionalLight(L.rimColor, L.rim); rim.position.set(-L.sunDir[0], L.sunDir[1] * 0.5, -L.sunDir[2]); scene.add(rim);
   for (let i = 0; i < 4; i++) { const p = new THREE.PointLight(L.explosionColor, 0, 700, 2); scene.add(p); flashLights.push(p); }
+  // a fixed pool for black holes / wormholes / comets: the light count never changes, so shaders are not recompiled
+  for (let i = 0; i < 6; i++) { const p = new THREE.PointLight('#ffffff', 0, 800, 2); scene.add(p); evLights.push(p); }
   initModelLib();
   // distant stars: a shell of points that follows the camera
   const R = makeRng(7), pos = [], colr = [];
@@ -111,14 +113,30 @@ function viewPoly() { return [[0, 0], [VW, 0], [VW, VH], [0, VH]].map(([x, y]) =
 
 /* ---------------- overlay helpers: shapes lying on the map plane ---------------- */
 
-function gPath(pts) { ctx.beginPath(); pts.forEach((p, i) => { const q = worldToScreen(p[0], p[1], 0); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); }
-function gCircle(x, y, r, a0, a1) {
-  const n = r > 300 ? 48 : 28; ctx.beginPath();
-  const from = a0 === undefined ? 0 : a0, to = a1 === undefined ? 6.2832 : a1;
-  for (let i = 0; i <= n; i++) { const a = from + (to - from) * i / n, q = worldToScreen(x + Math.cos(a) * r, y + Math.sin(a) * r, 0); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }
-  if (a0 === undefined) ctx.closePath();
+// Builds a path through map points, clipped against the camera near plane in view space (a point behind the camera would project mirrored).
+function gPoly(pts, closed, h) {
+  const N = camera3.near, f = VH / (2 * Math.tan(camera3.fov * Math.PI / 360)), n = pts.length;
+  const v = pts.map(p => { _v.set(p[0], h || 0, p[1]).applyMatrix4(camera3.matrixWorldInverse); return [_v.x, _v.y, -_v.z]; });
+  const cut = (a, b) => { const k = (N - a[2]) / (b[2] - a[2]); return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, N]; };
+  let pen = false;
+  const to = p => { const x = VW / 2 + p[0] / p[2] * f, y = VH / 2 - p[1] / p[2] * f; pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; };
+  ctx.beginPath();
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const a = v[i], b = v[(i + 1) % n], ia = a[2] >= N, ib = b[2] >= N;
+    if (closed) { if (ia) to(a); if (ia !== ib) to(cut(a, b)); continue; }
+    if (ia && !pen) to(a);
+    if (ia && ib) to(b); else if (ia) { to(cut(a, b)); pen = false; } else if (ib) { pen = false; to(cut(a, b)); to(b); }
+  }
+  if (closed && pen) ctx.closePath();
 }
-function gLine(x0, y0, x1, y1, h) { const a = worldToScreen(x0, y0, h || 0), b = worldToScreen(x1, y1, h || 0); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
+function gPath(pts) { gPoly(pts, true); }
+function gCircle(x, y, r, a0, a1) {
+  const n = r > 300 ? 48 : 28, pts = [], full = a0 === undefined;
+  const from = full ? 0 : a0, to = a1 === undefined ? 6.2832 : a1;
+  for (let i = 0; i < (full ? n : n + 1); i++) { const a = from + (to - from) * i / n; pts.push([x + Math.cos(a) * r, y + Math.sin(a) * r]); }
+  gPoly(pts, full);
+}
+function gLine(x0, y0, x1, y1, h) { gPoly([[x0, y0], [x1, y1]], false, h); }
 const flyH = e => e.kind === 'unit' ? 16 + e.r * 0.25 : 0;      // ships hover a little above the plane
 
 /* ---------------- 3D object sync ---------------- */
@@ -133,7 +151,7 @@ function syncEntities() {
     if (!o) {
       if (loadedModels[e.type]) o = useModelFile(e);
       else o = buildModel(e);
-      o.userData.type = e.type; if (e.kind === 'asteroid') o.rotation.y = e.id * 1.7;
+      o.userData.type = e.type;
       scene.add(o); objs.set(e.id, o);
     }
     const vis = isVisible(e);
@@ -146,7 +164,7 @@ function syncEntities() {
       if (u.head) u.head.rotation.y = -e.angle;
     } else {
       const k = 0.6 + 0.4 * e.amount / (e.maxAmount || 1), s = e.r / e.def.radius * k;
-      o.scale.set(s, s, s); o.rotation.y += e.spin * 0.02;
+      o.scale.set(s, s, s); o.rotation.y = e.id * 1.7 + e.spin * t * 1.2;      // from sim time: stops on pause, same at any frame rate
     }
     if (u.spin) { const rate = (u.spinRate || 1) * (e.gorgeUntil > t ? 5 : 1); if (u.spinFlat) u.spin.rotation.z = t * rate; else u.spin.rotation.y = t * rate; }
     if (u.core) { const p = 0.85 + 0.15 * Math.sin(t * (e.armT > 0 ? 30 : 3) + e.id); u.core.scale.setScalar(u.core.userData.base || (u.core.userData.base = u.core.scale.x)); u.core.scale.multiplyScalar(p); u.core.visible = !(e.def.shield && !shieldUp(e)) && !(e.def.field && isDark(e)) && !e.husk; }
@@ -206,42 +224,44 @@ function syncEffects() {
   });
 }
 
+// event materials are made once per kind and kept, so a new event never compiles a shader
+const EVM = {}, evMat = (k, o) => EVM[k] || (EVM[k] = new THREE.MeshBasicMaterial(o));
 function syncEvents() {
   const t = G.time, live = new Set(G.events);
+  let nl = 0;
+  const lit = (color, k, dist, x, h, y) => { const l = evLights[nl]; if (!l) return; nl++; l.color.set(color); l.intensity = k; l.distance = dist; l.position.set(x, h, y); };
   for (const ev of G.events) {
     let o = evObjs.get(ev);
     if (!o) {
       o = new THREE.Group(); const C = EVENTS[ev.type];
       if (ev.type === 'blackhole') {
-        P(o, 'sph', new THREE.MeshBasicMaterial({ color: 0x000000 }), C.core, C.core, C.core, 0, 30);
-        const disk = new THREE.Mesh(new THREE.RingGeometry(C.core * 1.05, C.burnR * 1.5, 48), new THREE.MeshBasicMaterial({ color: '#ffb060', transparent: true, opacity: 0.85, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+        P(o, 'sph', evMat('hole', { color: 0x000000 }), C.core, C.core, C.core, 0, 30);
+        const disk = new THREE.Mesh(new THREE.RingGeometry(C.core * 1.05, C.burnR * 1.5, 48), evMat('disk', { color: '#ffb060', transparent: true, opacity: 0.85, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
         disk.rotation.x = -AX; disk.position.y = 30; o.add(disk); o.userData.disk = disk;
-        const halo = new THREE.Mesh(new THREE.RingGeometry(C.burnR * 1.5, C.capture, 48), new THREE.MeshBasicMaterial({ color: '#8a4bd0', transparent: true, opacity: 0.22, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+        const halo = new THREE.Mesh(new THREE.RingGeometry(C.burnR * 1.5, C.capture, 48), evMat('halo', { color: '#8a4bd0', transparent: true, opacity: 0.22, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
         halo.rotation.x = -AX; halo.position.y = 12; o.add(halo);
-        const l = new THREE.PointLight('#ff9a50', 2.2, 900, 2); l.position.y = 80; o.add(l);
       } else if (ev.type === 'wormhole') {
         o.userData.mouths = ev.m.map(m => {
           const g = new THREE.Group(); g.position.set(m.x, 26, m.y);
           for (let i = 0; i < 3; i++) P(g, 'ring', glow(C.color, 1.6), 22 + i * 16, 22 + i * 16, 22 + i * 16, 0, 0, 0, AX);
-          P(g, 'sph', new THREE.MeshBasicMaterial({ color: 0x05000a }), 20, 8, 20);
-          const l = new THREE.PointLight(C.color, 1.5, 500, 2); l.position.y = 40; g.add(l);
+          P(g, 'sph', evMat('mouth', { color: 0x05000a }), 20, 8, 20);
           o.add(g); return g;
         });
       } else if (ev.type === 'comet') {
         P(o, 'sph', glow('#dff8ff', 2.5), 20, 20, 20, 0, 40);
-        const tail = P(o, 'cone', new THREE.MeshBasicMaterial({ color: '#52d9ff', transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }), 26, 520, 26, 0, 40, 0);
-        o.userData.tail = tail; const l = new THREE.PointLight('#9fe8ff', 2, 800, 2); l.position.y = 60; o.add(l);
+        const tail = P(o, 'cone', evMat('tail', { color: '#52d9ff', transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }), 26, 520, 26, 0, 40, 0);
+        o.userData.tail = tail;
       } else if (ev.type === 'flare') {
-        const wall = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: C.color, transparent: true, opacity: 0.3, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+        const wall = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), evMat('wall', { color: C.color, transparent: true, opacity: 0.3, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
         o.add(wall); o.userData.wall = wall;
       }
       scene.add(o); evObjs.set(ev, o);
     }
     const u = o.userData, active = ev.state === 'active';
-    if (ev.type === 'blackhole') { o.visible = active; o.position.set(ev.x, 0, ev.y); u.disk.rotation.z = t * 1.5; }
-    else if (ev.type === 'wormhole') u.mouths.forEach((g, i) => { g.children.forEach((c, j) => { if (j < 3) c.rotation.z = t * (2 - j * 0.5) * (i ? -1 : 1); }); g.scale.setScalar(active ? 1 : 0.45 + 0.1 * Math.sin(t * 4)); });
+    if (ev.type === 'blackhole') { o.visible = active; o.position.set(ev.x, 0, ev.y); u.disk.rotation.z = t * 1.5; if (active) lit('#ff9a50', 2.2, 900, ev.x, 80, ev.y); }
+    else if (ev.type === 'wormhole') u.mouths.forEach((g, i) => { g.children.forEach((c, j) => { if (j < 3) c.rotation.z = t * (2 - j * 0.5) * (i ? -1 : 1); }); g.scale.setScalar(active ? 1 : 0.45 + 0.1 * Math.sin(t * 4)); lit(EVENTS.wormhole.color, 1.5, 500, g.position.x, 26 + 40 * g.scale.y, g.position.z); });
     else if (ev.type === 'comet') {
-      o.visible = active; o.position.set(ev.x, 0, ev.y);
+      o.visible = active; o.position.set(ev.x, 0, ev.y); if (active) lit('#9fe8ff', 2, 800, ev.x, 60, ev.y);
       const a = Math.atan2(ev.y1 - ev.y0, ev.x1 - ev.x0);
       u.tail.rotation.set(0, -a, AX); u.tail.position.set(-Math.cos(a) * 270, 40, -Math.sin(a) * 270);
     } else if (ev.type === 'flare') {
@@ -250,17 +270,33 @@ function syncEvents() {
       u.wall.scale.set(S, 420, 1); u.wall.position.set(vert ? S / 2 : p, 210, vert ? p : S / 2); u.wall.rotation.y = vert ? 0 : AX;
     }
   }
-  for (const [ev, o] of evObjs) if (!live.has(ev)) { scene.remove(o); evObjs.delete(ev); }
+  for (let i = nl; i < evLights.length; i++) evLights[i].intensity = 0;
+  for (const [ev, o] of evObjs) if (!live.has(ev)) { drop(o); evObjs.delete(ev); }
+}
+
+// remove an object from the scene and free the GPU resources only it uses (shared GEO / MATS entries are kept)
+function drop(o) {
+  scene.remove(o);
+  o.traverse(n => {
+    const g = n.geometry, m = n.material;
+    if (g && !GEO.rocks.includes(g) && !Object.values(GEO).includes(g)) g.dispose();
+    if (m && !Object.values(MATS).includes(m) && !Object.values(EVM).includes(m)) { if (m.map) m.map.dispose(); m.dispose(); }
+  });
+}
+function dropWorld() {
+  if (!fogPlane) return;
+  drop(fogPlane); drop(border); for (const o of scene.children.filter(c => c.userData.nebula)) drop(o);
+  fogPlane = border = fogTex = null;
 }
 
 function syncWorld() {
   // fog of war: one big plane over the map, textured from a tiny canvas
-  if (!fogPlane || fogPlane.userData.size !== G.size) {
-    if (fogPlane) { scene.remove(fogPlane); scene.remove(border); for (const o of scene.children.filter(c => c.userData.nebula)) scene.remove(o); }
+  if (!fogPlane || fogPlane.userData.g !== G) {          // a new game: new map size and / or new nebulae
+    dropWorld();
     updateFogCanvas(true);
     fogTex = new THREE.CanvasTexture(fogCv); fogTex.magFilter = THREE.LinearFilter; fogTex.minFilter = THREE.LinearFilter; fogTex.encoding = THREE.sRGBEncoding;
     fogPlane = new THREE.Mesh(new THREE.PlaneGeometry(G.size, G.size), new THREE.MeshBasicMaterial({ map: fogTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
-    fogPlane.rotation.x = -AX; fogPlane.position.set(G.size / 2, 0, G.size / 2); fogPlane.renderOrder = 20; fogPlane.userData.size = G.size;
+    fogPlane.rotation.x = -AX; fogPlane.position.set(G.size / 2, 0, G.size / 2); fogPlane.renderOrder = 20; fogPlane.userData.g = G;
     scene.add(fogPlane);
     const S = G.size, pts = [[0, 0], [S, 0], [S, S], [0, S], [0, 0]].map(p => new THREE.Vector3(p[0], 0, p[1]));
     border = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: LIGHTING.borderColor })); scene.add(border);
@@ -296,15 +332,15 @@ function updateFogCanvas(force) {
 
 function drawFx(f) {
   const k = f.t / f.life, p = worldToScreen(f.x, f.y, f.type === 'ring' ? 0 : 16);
+  if (f.type === 'laser') {                             // either end may be off screen or behind the camera
+    const s = p.s || worldToScreen(f.x2, f.y2, 16).s; if (!s) return;
+    ctx.strokeStyle = f.color; ctx.globalAlpha = 1 - k; ctx.lineWidth = (f.wide ? 7 : 3.5) * Math.max(0.5, s);
+    gLine(f.x, f.y, f.x2, f.y2, 16); ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1, 1.2 * s); ctx.stroke();
+    ctx.globalAlpha = 1; return;
+  }
   if (!p.s) return;
   switch (f.type) {
-    case 'laser': {
-      const q = worldToScreen(f.x2, f.y2, 16);
-      ctx.strokeStyle = f.color; ctx.globalAlpha = 1 - k; ctx.lineWidth = (f.wide ? 7 : 3.5) * Math.max(0.5, p.s);
-      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1, 1.2 * p.s); ctx.stroke();
-      break;
-    }
     case 'hit':
       ctx.fillStyle = '#ffe9a8'; ctx.globalAlpha = 1 - k; ctx.beginPath(); ctx.arc(p.x, p.y, (2 + k * 5) * p.s, 0, 6.2832); ctx.fill();
       break;
@@ -468,7 +504,11 @@ function render() {
     gCircle(b.x, b.y, b.r); ctx.stroke(); gCircle(b.x, b.y, b.r * k); ctx.fill();
   }
   for (const e of vis) if (e.kind === 'building' && e.sling) { ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 2; ctx.setLineDash([6, 6]); gCircle(e.sling.x, e.sling.y, ABILITIES.slingstone.radius); ctx.stroke(); gLine(e.x, e.y, e.sling.x, e.sling.y); ctx.stroke(); ctx.setLineDash([]); }
-  for (const f of G.fx) if ((f.ui || seen(f.x, f.y)) && onScreen(f.x, f.y, f.size || 60)) drawFx(f);
+  for (const f of G.fx) {
+    const beam = f.type === 'laser';                     // a beam is drawn if either end (or its middle) is in view
+    if (!(f.ui || seen(f.x, f.y) || (beam && seen(f.x2, f.y2)))) continue;
+    if (onScreen(f.x, f.y, f.size || 60) || (beam && (onScreen(f.x2, f.y2, 60) || onScreen((f.x + f.x2) / 2, (f.y + f.y2) / 2, 60)))) drawFx(f);
+  }
   for (const e of vis) drawBars(e, selSet.has(e.id));
   for (const ev of G.events) drawEvent(ev);
 
@@ -533,6 +573,8 @@ function renderMinimap() {
 // called when a match ends or restarts: drop every 3D object of the old game
 function resetRender() {
   for (const [, o] of objs) scene.remove(o); objs.clear();
-  for (const [, o] of evObjs) scene.remove(o); evObjs.clear();
+  for (const [, o] of evObjs) drop(o); evObjs.clear();
+  for (const l of evLights) l.intensity = 0;
+  dropWorld();                                          // fog, border and nebulae are rebuilt for the new map by syncWorld
   for (const pool of [shotPool, blastPool, domePool]) for (const o of pool) o.visible = false;
 }

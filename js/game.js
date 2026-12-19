@@ -118,6 +118,7 @@ function newGame(opts) {
     G.nebulae.push({ x: R() * ms.size, y: R() * ms.size, r: 400 + R() * 700, hue: Math.floor(180 + R() * 160) });
   }
   rebuildGrid();
+  updateFog();               // the opening build orders below check what the human has explored
   // everyone's starting workers begin working right away: harvesters mine, Grubs burrow into the nearest rocks
   for (const u of G.ents.filter(e => e.kind === 'unit')) {
     if (u.def.carry) { const a = nearestAsteroid(u, 'ore', 800); if (a) cmdHarvest([u], a); }
@@ -253,14 +254,14 @@ function updatePower() {
 }
 
 // returns the reason a station cannot go here, or null if it can
-function placeError(btype, x, y, pid) {
+function placeError(btype, x, y, pid, self) {   // self: the builder being ordered, whose own pending site does not count
   const d = BUILDINGS[btype];
-  const claimed = (px, py, rr) => G.ents.some(e => e.kind === 'unit' && !e.dead && e.order && e.order.type === 'build' &&
+  const claimed = (px, py, rr) => G.ents.some(e => e.kind === 'unit' && e !== self && !e.dead && e.order && e.order.type === 'build' &&
     Math.hypot(e.order.x - px, e.order.y - py) < rr + BUILDINGS[e.order.btype].radius);
   if (d.needsHost) {
     const a = hostAt(x, y);
     if (!a || (pid === G.human && !G.revealAll && !G.fog.explored[fogIndex(a.x, a.y)])) return 'Must be grown inside a free asteroid';
-    if (G.ents.some(e => e.kind === 'unit' && !e.dead && e.order && e.order.type === 'build' && e.order.host === a.id)) return 'That asteroid is already claimed';
+    if (G.ents.some(e => e.kind === 'unit' && e !== self && !e.dead && e.order && e.order.type === 'build' && e.order.host === a.id)) return 'That asteroid is already claimed';
     return null;
   }
   const m = d.radius + 20;
@@ -322,10 +323,11 @@ function cmdBuild(u, btype, x, y) {
   const d = BUILDINGS[btype], p = G.players[u.owner];
   if (!u.def.builder || d.faction !== p.faction) return 'Cannot build that';
   if (d.requires && !hasBuilding(u.owner, d.requires)) return 'Requires ' + BUILDINGS[d.requires].name;
-  const err = placeError(btype, x, y, u.owner);
+  const err = placeError(btype, x, y, u.owner, u);
   if (err) return err;
-  setOrder(u, null);             // refunds a previous pending build first
-  if (!canAfford(p, d.cost)) return 'Not enough resources';
+  const back = u.order && u.order.type === 'build' ? BUILDINGS[u.order.btype].cost : {};      // a pending build is refunded first
+  if (p.res.ore + (back.ore || 0) < (d.cost.ore || 0) || p.res.crystal + (back.crystal || 0) < (d.cost.crystal || 0)) return 'Not enough resources';
+  setOrder(u, null);
   pay(p, d.cost);
   const host = d.needsHost ? hostAt(x, y) : null;
   u.order = host ? { type: 'build', btype, x: host.x, y: host.y, host: host.id } : { type: 'build', btype, x, y };
@@ -456,7 +458,7 @@ function morph(e, kind, type) {
   e.kind = kind; e.type = type; e.def = kind === 'unit' ? UNITS[type] : BUILDINGS[type];
   e.r = e.def.radius; e.maxHp = e.def.hp; e.hp = e.maxHp * frac; e.aim = null; e.cd = 0;
   if (kind === 'unit') setUnitFields(e); else setBuildingFields(e, true);
-  e.powered = true; e.shieldHp = undefined;
+  e.powered = true;          // shield strength and its collapse timer carry over a re-anchor
 }
 
 const speedOf = u => u.def.speed * (u.hasteUntil > G.time ? ABILITIES.slipstream.speed : 1);
@@ -728,7 +730,21 @@ function updateUnit(u, dt) {
         o.target = a.id; o.rtype = a.type; o.x = a.x; o.y = a.y; o.phase = 'go';
       }
       if (o.phase === 'go') {
-        if (moveTo(u, a.x, a.y, dt, a.r + u.r + 6, a.id)) { o.phase = 'mine'; o.t = 0; }
+        if (moveTo(u, a.x, a.y, dt, a.r + u.r + 6, a.id)) {
+          if (dist(u, a) <= a.r + u.r + 14) { o.phase = 'mine'; o.t = 0; break; }
+          // stopped against something else lying next to the rock: mine that instead if it is the same stuff, else slide round it
+          let ob = null, od = 1e9;
+          for (const e of near(u.x, u.y, 140)) {
+            if (e.kind === 'unit' || e === a || e.dead) continue;
+            const c = dist(u, e) - e.r; if (c < od) { od = c; ob = e; }
+          }
+          if (!ob) break;
+          if (ob.kind === 'asteroid' && minable(ob) && ob.type === a.type && od <= u.r + 14) { o.target = ob.id; o.x = ob.x; o.y = ob.y; o.phase = 'mine'; o.t = 0; break; }
+          let tx = -(ob.y - u.y), ty = ob.x - u.x; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+          if (tx * (a.x - u.x) + ty * (a.y - u.y) < 0) { tx = -tx; ty = -ty; }
+          const step = speedOf(u) * dt;
+          u.x += tx * step; u.y += ty * step; u.moving = true; turnTo(u, Math.atan2(ty, tx), dt);
+        }
       } else {
         if (dist(u, a) > a.r + u.r + 14) { o.phase = 'go'; break; }      // the rock moved away
         o.t += dt;
@@ -746,7 +762,7 @@ function updateUnit(u, dt) {
     }
     case 'return': {
       const b = nearestDropoff(u);
-      if (!b) { u.order = null; break; }
+      if (!b) { u.moving = false; break; }       // no usable drop-off right now: wait, and carry on when one is back
       if (moveTo(u, b.x, b.y, dt, b.r + u.r + 6, b.id)) {
         if (u.carry && (o.dock = (o.dock || 0) + dt) < UNLOAD_TIME) break;      // unloading takes a moment
         const p = G.players[u.owner];

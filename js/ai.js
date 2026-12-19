@@ -27,6 +27,14 @@ function aiThink(p) {
 
   aiEvents(p, units);
 
+  // a builder that has been wedged on its way to a site gives the job up (refunded), so it gets planned again
+  for (const m of workers) {
+    if (!m.order || m.order.type !== 'build') { m.aiMark = null; continue; }
+    if (!aiStalled(m)) continue;
+    if (m.order.host) (s.skip = s.skip || {})[m.order.host] = G.time + 90;
+    setOrder(m, null); m.aiMark = null;
+  }
+
   // --- economy: put idle harvesters to work, a quarter of them on crystal
   const harvesters = workers.filter(u => u.def.carry);
   const onCrystal = harvesters.filter(m => m.order && m.order.rtype === 'crystal').length;
@@ -53,12 +61,16 @@ function aiThink(p) {
 
   // --- what station do we want next? (shared priority list, by role)
   const oreNearby = dropoffs.some(d => nearestAsteroid(d, 'ore', 700));
+  // expand while the home field can still pay for it, not after the last rock is gone
+  let oreLeft = 0;
+  for (const a of G.ents) if (a.kind === 'asteroid' && a.type === 'ore' && !a.dead && minable(a) && dropoffs.some(d => dist(a, d) < 700)) oreLeft += a.amount;
+  const expand = !oreNearby || (oreLeft < 1500 && !!aiFreshField(p, home, blds));
   let want = null, essential = false;
   if (F.rule !== 'burrow') {
     if (!hqs.length && !unbuilt(F.hq)) { want = F.hq; essential = true; }
     else if (sup.cap - sup.used <= 3 && sup.cap < MAX_SUPPLY && !unbuilt(role.supply)) { want = role.supply; essential = true; }
     else if (count(role.yard) < 1) { want = role.yard; essential = true; }
-    else if (!oreNearby && !unbuilt(F.rule === 'anchor' ? role.supply : F.hq)) { want = F.rule === 'anchor' ? role.supply : F.hq; essential = true; }
+    else if (expand && !unbuilt(F.rule === 'anchor' ? role.supply : F.hq)) { want = F.rule === 'anchor' ? role.supply : F.hq; essential = true; }
     else if (count(role.turret) < 1 && G.time > 150) want = role.turret;
     else if (count(role.lab) < 1 && harvesters.length >= 8) want = role.lab;
     else if (count(role.shield) < 1 && G.time > 300 && p.res.crystal >= 75) want = role.shield;
@@ -69,12 +81,12 @@ function aiThink(p) {
   const wantDef = want && BUILDINGS[want];
   const wantOk = want && canAfford(p, wantDef.cost) && (!wantDef.requires || hasBuilding(p.id, wantDef.requires));
 
-  if (F.rule === 'grid') aiBuildCharter(p, { want, wantOk, workers, harvesters, blds, home, safe });
+  if (F.rule === 'grid') aiBuildCharter(p, { want, wantOk, workers, harvesters, blds, hqs, home, safe });
   else if (F.rule === 'anchor') aiBuildCaravan(p, { want, wantOk, blds, hqs, packed, home, dropoffs, safe, harvesters, count });
   else essential = aiBuildMarrow(p, { workers, blds, hqs, home, sup, count, safe, D });
 
   // --- workers
-  if (F.rule !== 'burrow') {
+  if (F.rule !== 'burrow' && !(want && essential && !wantOk && !oreNearby)) {      // no income left: every ore goes to the expansion
     const goal = Math.min(D.workers, 12 * (dropoffs.length > 1 ? 2 : 1));
     for (const c of hqs) if (harvesters.length + c.queue.filter(q => q === F.worker).length < goal && c.queue.length < 1) cmdTrain(c, F.worker);
   }
@@ -82,16 +94,17 @@ function aiThink(p) {
   // --- fleet production (hold back while saving for something essential)
   const saving = F.rule === 'burrow' ? essential : (want && essential && !wantOk);
   if (!saving) {
-    const supremes = units.filter(u => u.def.supreme).length + blds.reduce((n, b) => n + b.queue.filter(q => q === role.supreme).length, 0);
+    let supremes = units.filter(u => u.def.supreme).length + blds.reduce((n, b) => n + b.queue.filter(q => q === role.supreme).length, 0);
     // the fleet is only allowed to grow at a set pace, so the AI cannot snowball far past a human player
     let fleetSup = army.reduce((n, u) => n + (u.def.supreme ? 0 : u.def.supply), 0) + blds.reduce((n, b) => n + b.queue.reduce((m, q) => m + (UNITS[q].dmg && !UNITS[q].supreme ? UNITS[q].supply * (UNITS[q].count || 1) : 0), 0), 0);
     const fleetCap = Math.min(D.fleetMax, D.fleet0 + D.fleetRate * G.time / 60);
+    let supFree = sup.cap - sup.used;
     for (const y of blds) {
       if (y.type !== role.yard || !y.built || !y.powered || y.switchT > 0 || y.queue.length >= 2) continue;
       const SU = UNITS[role.supreme];
-      if (supremes < 1 && D.supremeAt && G.time > D.supremeAt && hasBuilding(p.id, SU.requires) && sup.cap - sup.used >= SU.supply) {
-        if (canAfford(p, SU.cost)) { cmdTrain(y, role.supreme); continue; }
-        if (p.res.ore > SU.cost.ore * 0.6 && army.length >= 8) continue;      // close: save up instead of spending
+      if (supremes < 1 && D.supremeAt && G.time > D.supremeAt && hasBuilding(p.id, SU.requires) && supFree >= SU.supply) {
+        if (canAfford(p, SU.cost)) { if (!cmdTrain(y, role.supreme)) { supremes++; supFree -= SU.supply; } continue; }
+        if (p.res.ore > SU.cost.ore * 0.6 && p.res.crystal > (SU.cost.crystal || 0) * 0.6 && army.length >= 8) continue;      // close: save up instead of spending
       }
       if (fleetSup >= fleetCap) continue;
       let r = G.rand(), pick = role.light;
@@ -154,28 +167,33 @@ function aiPickTarget(p, home) {
 /* ---- Charter: a miner constructs it, inside the power field ---- */
 function aiBuildCharter(p, c) {
   const { workers, blds, home } = c;
-  let want = c.want, ok = c.wantOk;
-  // an expansion that lost its Reactor is switched off: re-link it first
-  const dark = blds.find(b => b.built && !b.powered);
-  if (dark && !workers.some(m => m.order && m.order.type === 'build' && m.order.btype === 'reactor') && canAfford(p, BUILDINGS.reactor.cost)) { want = 'reactor'; ok = true; }
-  if (!want || !ok) return;
-  const def = BUILDINGS[want];
   const builder = workers.find(m => !m.order) || workers.find(m => m.order.type === 'harvest' && !m.carry) || workers.find(m => m.order.type !== 'build');
   if (!builder) return;
-  let anchor = dark && want === 'reactor' ? dark : home, minD = anchor.r + def.radius + 30, maxD = dark && want === 'reactor' ? 330 : 420;
+  const place = (want, anchor, minD, maxD) => {
+    for (let i = 0; i < 30; i++) {
+      const a = G.rand() * 6.28, d = minD + G.rand() * (maxD - minD);
+      const x = anchor.x + Math.cos(a) * d, y = anchor.y + Math.sin(a) * d;
+      if (c.safe(x, y) && canPlace(want, x, y, p.id) && !cmdBuild(builder, want, x, y)) return true;
+    }
+    return false;
+  };
+  // an expansion that lost its Reactor is switched off: re-link it first (if a Reactor can reach it, and never ahead of a lost Command Station)
+  const dark = c.hqs.length && blds.find(b => b.built && !b.powered);
+  if (dark && !workers.some(m => m.order && m.order.type === 'build' && m.order.btype === 'reactor') && canAfford(p, BUILDINGS.reactor.cost) &&
+    place('reactor', dark, dark.r + BUILDINGS.reactor.radius + 30, 330)) return;
+  const want = c.want;
+  if (!want || !c.wantOk) return;
+  const def = BUILDINGS[want];
+  let anchor = home, minD = anchor.r + def.radius + 30, maxD = 420;
   if (want === 'command') {            // expand next to the closest untouched ore
     const best = aiFreshField(p, home, blds);
     if (best) { anchor = best; minD = best.r + def.radius + 60; maxD = 260; }
-  } else if (want === 'reactor' && !dark && G.rand() < 0.5) {
+  } else if (want === 'reactor' && G.rand() < 0.5) {
     // push the grid outward: put some Reactors near the edge of an existing field
     const srcs = blds.filter(b => b.def.field && b.built);
     if (srcs.length) { anchor = srcs[Math.floor(G.rand() * srcs.length)]; minD = anchor.def.field * 0.55; maxD = anchor.def.field * 0.95; }
   }
-  for (let i = 0; i < 30; i++) {
-    const a = G.rand() * 6.28, d = minD + G.rand() * (maxD - minD);
-    const x = anchor.x + Math.cos(a) * d, y = anchor.y + Math.sin(a) * d;
-    if (c.safe(x, y) && canPlace(want, x, y, p.id) && !cmdBuild(builder, want, x, y)) break;
-  }
+  place(want, anchor, minD, maxD);
 }
 // the nearest ore asteroid that nobody of ours is set up next to
 function aiFreshField(p, home, blds) {
@@ -202,7 +220,14 @@ function aiBuildCaravan(p, c) {
       if (Math.hypot(u.x - u.aiSite.x, u.y - u.aiSite.y) < 40 && !cmdAbility([u], 'anchor')) { u.aiSite = null; continue; }
       u.aiSite = null;                    // could not get there or no room: choose again
     }
-    if (u.order) continue;
+    if (u.order) {                        // wedged on the way: drop the site, back out of the gap, then choose another
+      if (!aiStalled(u)) continue;
+      const o = u.order, back = Math.atan2(u.y - o.y, u.x - o.x) + G.rand() * 2 - 1;
+      u.aiSite = null; u.aiMark = null;
+      setOrder(u, { type: 'move', x: clamp(u.x + Math.cos(back) * 160, 80, G.size - 80), y: clamp(u.y + Math.sin(back) * 160, 80, G.size - 80) });
+      continue;
+    }
+    u.aiMark = null;
     const t = u.def.deploysTo, def = BUILDINGS[t];
     let anchor = blds.find(b => b.type === 'ark') || home, minD = 110, maxD = 400;
     if (t === 'hauler') {                 // right beside the rocks: at home first, then at a fresh field
@@ -215,6 +240,7 @@ function aiBuildCaravan(p, c) {
       const a = G.rand() * 6.28, d = minD + G.rand() * (maxD - minD);
       const x = clamp(anchor.x + Math.cos(a) * d, 80, G.size - 80), y = clamp(anchor.y + Math.sin(a) * d, 80, G.size - 80);
       if (!c.safe(x, y) || !roomFor(t, x, y)) continue;
+      if (i < 20 && !aiPathClear(u, x, y)) continue;        // prefer a site it can fly straight to
       if (packed.some(o => o !== u && o.aiSite && Math.hypot(o.aiSite.x - x, o.aiSite.y - y) < 110)) continue;
       u.aiSite = { x, y }; setOrder(u, { type: 'move', x, y });
       break;
@@ -225,12 +251,14 @@ function aiBuildCaravan(p, c) {
 /* ---- Marrow: each idle Grub burrows into a rock. Returns true while saving for something essential. ---- */
 function aiBuildMarrow(p, c) {
   const { workers, blds, hqs, home, sup, count, D } = c;
-  const bores = count('bore'), cradles = count('cradle');
+  const bores = count('bore'), cradles = count('cradle'), skip = p.ai.skip || {};
+  // spent Bores (husks) do not count toward the cap
+  const liveBores = blds.filter(b => b.type === 'bore' && b.host).length + workers.filter(w => w.order && w.order.type === 'build' && w.order.btype === 'bore').length;
   const free = (pos, type, maxD) => {
     let best = null, bd = maxD;
     for (const a of G.ents) {
       if (a.kind !== 'asteroid' || !canHost(a) || (type && a.type !== type) || a.def.gives === 'ore' && a.type === 'wreck') continue;
-      if (holeDanger(a.x, a.y) < 480) continue;
+      if (holeDanger(a.x, a.y) < 480 || skip[a.id] > G.time) continue;
       if (workers.some(w => w.order && w.order.type === 'build' && w.order.host === a.id)) continue;
       const d = dist(a, pos); if (d < bd) { bd = d; best = a; }
     }
@@ -249,7 +277,7 @@ function aiBuildMarrow(p, c) {
     if (count('spine') < 1 && G.time > 150 && can('spine')) return ['spine', spot()];
     if (count('deepvein') < 1 && bores >= 7 && can('deepvein')) return ['deepvein', spot()];
     if (count('carapace') < 1 && G.time > 300 && can('carapace')) return ['carapace', spot()];
-    if (rock && bores < D.workers) return ['bore', rock];
+    if (rock && liveBores < D.workers) return ['bore', rock];
     if (cradles < Math.min(2, D.yards) && p.res.ore > 400) return ['cradle', spot()];
     if (count('spine') < 3 && p.res.ore > 350) return ['spine', spot()];
     if (cradles < D.yards && p.res.ore > 800) return ['cradle', spot()];
@@ -280,6 +308,23 @@ function aiBuildMarrow(p, c) {
   }
   if (next && next[0] === 'save') saving = true;
   return saving;
+}
+
+// true once a unit with an order has made no headway for 10 s
+function aiStalled(u) {
+  const m = u.aiMark;
+  if (!m || u.switchT > 0 || Math.hypot(u.x - m.x, u.y - m.y) > 20) { u.aiMark = { x: u.x, y: u.y, t: G.time }; return false; }
+  return G.time - m.t > 10;
+}
+// no station or asteroid on the straight line from a ship to a point
+function aiPathClear(u, x, y) {
+  const dx = x - u.x, dy = y - u.y, l2 = dx * dx + dy * dy || 1;
+  for (const e of G.ents) {
+    if (e.kind === 'unit' || e.dead) continue;
+    const k = clamp(((e.x - u.x) * dx + (e.y - u.y) * dy) / l2, 0, 1);
+    if (Math.hypot(u.x + dx * k - e.x, u.y + dy * k - e.y) < e.r + u.r) return false;
+  }
+  return true;
 }
 
 /* ---- active abilities ---- */

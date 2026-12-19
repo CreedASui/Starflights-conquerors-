@@ -163,6 +163,9 @@ const EVENT_IMPL = {
         for (const u of near(m.x, m.y, C.trigger + 40)) {
           if (u.kind !== 'unit' || u.wormLock > G.time || u.switchT > 0 || u.armT > 0 || Math.hypot(u.x - m.x, u.y - m.y) > C.trigger) continue;
           u.x = clamp(o.x + Math.cos(u.angle) * 80, 10, G.size - 10); u.y = clamp(o.y + Math.sin(u.angle) * 80, 10, G.size - 10);
+          // an order aimed at the mouth itself is done: otherwise the ship flies back overland and loops
+          const od = u.order;
+          if (od && (od.type === 'move' || od.type === 'amove' || od.type === 'build') && Math.hypot(od.x - m.x, od.y - m.y) <= C.mouth) setOrder(u, null);
           u.wormLock = G.time + C.lock; u.offUntil = Math.max(u.offUntil, G.time + C.offline);
           addFx('ring', m.x, m.y, { size: 40, life: 0.4, color: C.color, shrink: true });
           addFx('ring', o.x, o.y, { size: 40, life: 0.4, color: C.color });
