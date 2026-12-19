@@ -350,7 +350,10 @@ const BUILD = {
 function buildModel(e) {
   const g = new THREE.Group(), col = e.owner >= 0 ? G.players[e.owner].color : '#999999';
   const team = glow(col, 0.9);
-  const fn = BUILD[e.type] || (e.def.deploysTo ? BUILD.packed : BUILD.ore);
+  const fallback = {forge:'reactor',slipway:'shipyard',depot:'lab',bastion:'turret',
+    market:'hauler',corsair:'foundry',tender:'chartroom',tempest:'gunraft',
+    gland:'bore',hatchery:'cradle',mender:'carapace',thorns:'spine',relic:'crystal'};
+  const fn = BUILD[e.type] || BUILD[fallback[e.type]] || (e.def.deploysTo ? BUILD.packed : BUILD.ore);
   fn(g, e.def.radius, team, e);
   if (e.kind === 'unit') {                       // engine flame, shown while moving
     const f = P(g, 'cone', glow('#8cd2ff', 2), e.r * 0.3, e.r * 1.1, e.r * 0.3, -e.r * (e.def.supreme ? 1.5 : 1.45), 0, 0, 0, 0, AX);

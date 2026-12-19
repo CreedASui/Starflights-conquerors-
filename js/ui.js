@@ -16,7 +16,10 @@ const ICONS = new Set(('aegis anchor ark ark_p attack barrage becalm bore brace 
   'deepvein detonate devour driftmine fighter foundry foundry_p frigate fuse gorge grub gunraft gunraft_p harpooner hauler hauler_p heartrock hulk lab lancer larva leech leviathan lurk maw miner mite ' +
   'ore overcharge picket reactor refinery shard shipyard skiff slingstone slipstream solar sovereign sow sower spine squall stop sunroot sunsail sunsail_p tug turret veil veil_p warden windjammer worldeater wreck').split(' '));
 
+for (const k of ['relic', ...Object.values(BLUEPRINTS).flat(), ...BLUEPRINTS.caravan.map(id=>id+'_p')]) ICONS.add(k);
+
 function initUI() {
+  initResearchUI();
   const cvs = $('game');
   window.addEventListener('mousemove', ev => {
     UI.mouse.x = ev.clientX; UI.mouse.y = ev.clientY; UI.mouse.inWindow = true;
@@ -168,6 +171,7 @@ function getCard() {
   if (us.length) {
     if (us.every(u => u.def.builder) && F.builds.length) {
       for (const bt of F.builds) {
+        if (BUILDINGS[bt].tech && !p.tech.has(bt)) continue;
         const d = BUILDINGS[bt], locked = d.requires && !hasBuilding(G.human, d.requires);
         card.push({
           icon: bt, label: d.name, key: d.key, sub: costHTML(d.cost) || 'free', tip: d.desc + (costText(d.cost) ? '\nCost: ' + costText(d.cost) : ''), disabled: locked || !canAfford(p, d.cost),
@@ -181,6 +185,8 @@ function getCard() {
   } else if (own.length) {
     const def = bs[0].def;
     for (const ut of def.produces || []) {
+      const form = UNITS[ut].deploysTo;
+      if (form && BUILDINGS[form].tech && !p.tech.has(form)) continue;
       const d = UNITS[ut], locked = d.requires && !hasBuilding(G.human, d.requires), sup = (d.supply || 0) * (d.count || 1);
       card.push({
         icon: ut, label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: costHTML(d.cost, sup), tip: d.desc + (costText(d.cost, sup) ? '\nCost: ' + costText(d.cost, sup) : ''),
@@ -220,6 +226,7 @@ function getCard() {
 
 function updateHUD() {
   const p = G.players[G.human], s = supply(G.human);
+  updateResearchUI(p);
   $('ore').textContent = Math.floor(p.res.ore);
   $('crystal').textContent = Math.floor(p.res.crystal);
   $('supply').textContent = s.used + ' / ' + s.cap;
@@ -233,13 +240,23 @@ function updateHUD() {
     const e = sel[0], owner = e.owner >= 0 ? G.players[e.owner] : null;
     html = `<div class="name" style="color:${owner ? owner.color : '#ddd'}">${e.def.name}</div>`;
     if (owner) html += `<div class="dim">${owner.name}</div><div>Hull ${Math.ceil(e.hp)} / ${e.maxHp}</div>`;
-    if (e.kind === 'asteroid') {
+    if (e.type === 'relic') {
+      const known = G.revealAll || G.fog.visible[fogIndex(e.x,e.y)];
+      const text = !known ? 'Outside sensor range' : e.contested ? 'Contested · collection paused' :
+        e.collector ? (mine(e.collector) ? 'Collecting +0.8 RP/s' : 'Controlled by a rival') : 'Unclaimed';
+      html += '<div style="color:#dfbdff">' + text + '</div>';
+    } else if (e.kind === 'asteroid') {
       html += `<div>${Math.ceil(e.amount)} ${e.def.gives || e.type} remaining</div>`;
       if (e.host) html += `<div class="dim">Occupied by a station</div>`;
       if (e.coolUntil > G.time) html += `<div class="dim">Too hot to mine for ${Math.ceil(e.coolUntil - G.time)} s</div>`;
       if (e.surgeUntil > G.time) html += `<div style="color:#78ffdc">Resonating: double yield</div>`;
     }
     const notes = [];
+    if (mine(e) && stationOnline(e)) {
+      notes.push(e.linked ? '<span style="color:#82f5d5">Linked' + (e.def.produces ? ' · +' + Math.round(productionBonus(p)*100) + '% production' : '') + '</span>' : 'No link · place another station within 360');
+      if (e.researchRate) notes.push('+' + e.researchRate + ' RP/s');
+      if (e.def.income && !e.linked) notes.push('Income paused');
+    }
     if (e.kind === 'building' && e.built && !e.powered) notes.push('<span style="color:#ff7a6a">No power</span>');
     if (e.boost) notes.push('Reinforced (+20%)');
     if (e.oc) notes.push('Overcharged');
@@ -311,6 +328,10 @@ function updateHUD() {
 /* ---------------- keyboard ---------------- */
 
 function onKey(ev) {
+  if (researchOpen()) return;
+  if (G && ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    ev.preventDefault(); if (!ev.repeat) openResearch(); return;
+  }
   UI.keys[ev.key] = true;
   if (!G || ev.repeat && !ev.key.startsWith('Arrow')) return;
   const k = ev.key.toLowerCase();

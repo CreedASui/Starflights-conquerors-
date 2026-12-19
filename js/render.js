@@ -259,6 +259,7 @@ async function loadModelFiles() {
   },LOAD_CAP);
   try {
     ensureSunLights();
+    conduits=initConduits();
     if(!fromDisk)job('deep field',async()=>{
       const map=await new THREE.TextureLoader().loadAsync('assets/textures/veil.webp');
       map.encoding=THREE.sRGBEncoding;library.veil=map;
@@ -267,6 +268,12 @@ async function loadModelFiles() {
       try {await initBloom();} finally {initPlain(); if(released)scalePipeline();}
     });
     if (!fromDisk) {
+      job('Hull plating', async()=>{
+        const tex=await new THREE.TextureLoader().loadAsync('assets/textures/titanium.webp');
+        tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+        tex.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
+        library.titanium=tex;
+      });
       // without the loader only the models are skipped; textures, sky and bloom still load
       const models = THREE.GLTFLoader ? new THREE.GLTFLoader() : null, maps = new THREE.TextureLoader();
       if (!models) console.warn('lib/GLTFLoader.js did not load: using the built-in models');
@@ -280,7 +287,7 @@ async function loadModelFiles() {
             n.material.flatShading=false;
           }
           prepareMesh(n);
-          if(n.isMesh && n.material.name==='paint')finishSurface(n,rock,living);
+          if(n.isMesh && (n.material.name==='paint'||n.material.name.startsWith('team')))finishSurface(n,rock,living);
         });
         loadedModels[key]=file.scene;
       });
@@ -573,20 +580,24 @@ function upgradeSpace(){
 // Local shading for the existing PBR meshes. Derivatives remove subpixel detail at strategic zoom.
 function finishSurface(mesh, rock, living) {
   const mat=mesh.material;
-  mat.roughness=rock?.87:living?.45:.39;
-  mat.metalness=rock?.16:living?.05:.41;
+  mat.roughness=rock ? .87 : living ? .37 : .34;
+  mat.metalness=rock ? .16 : living ? .05 : .48;
   mat.customProgramCacheKey=()=>rock?'mineral':living?'shell':'alloy';
-  if(rock){
+  {
     const g=mesh.geometry;
     if(!g.attributes.normal)g.computeVertexNormals();
     mat.flatShading=false;
   }
   mat.onBeforeCompile=shader=>{
     shader.uniforms.simTime=artClock;
+    shader.uniforms.panelMap={value:library.titanium||null};
+    shader.uniforms.hasPanels={value:!!library.titanium};
     shader.vertexShader='varying vec3 localPos;\n'+shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\n localPos=position;');
     shader.fragmentShader=`varying vec3 localPos;
       uniform float simTime;
+      uniform sampler2D panelMap;
+      uniform bool hasPanels;
       float grainHash(vec3 p){
         p=fract(p*vec3(.1031,.11369,.13787));p+=dot(p,p.yzx+19.19);
         return fract((p.x+p.y)*p.z);
@@ -609,11 +620,19 @@ function finishSurface(mesh, rock, living) {
       float tissue=ridges(localPos*9.);
       float channels=1.-smoothstep(.005,.046,abs(tissue-.52));
       float cells=ridges(localPos*28.);
-      diffuseColor.rgb*=.5+.47*tissue+.34*cells;
+      float pores=ridges(localPos*79.);
+      float veins=1.-smoothstep(.01,.065,abs(.58*cells+.42*pores-.47));
+      diffuseColor.rgb*=.23+.5*tissue+.45*cells+.40*pores-.14*veins;
+      totalEmissiveRadiance*=.38+.48*cells;
+      totalEmissiveRadiance+=vec3(.09,.002,.036)*veins*channels;
       roughnessFactor+=.19*(cells-.5);
       normal=normalize(normal-vec3(dFdx(cells),dFdy(cells),0.)*.31);
       totalEmissiveRadiance+=vec3(.17,.006,.042)*channels*(.68+.32*sin(simTime*2.7+localPos.x*7.));
     `:`
+      // Blend the geometric flats with the smoothed normals along rounded ribs.
+      vec3 facet=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
+      float curvature=dot(facet,normal);
+      normal=normalize(mix(facet,normal,.13+.71*smoothstep(.81,.99,curvature)));
       vec2 pt=(localPos.xz+vec2(.17,.77)*localPos.y)*vec2(8.,14.);
       float fade=1.-smoothstep(.22,.75,max(fwidth(pt).x,fwidth(pt).y));
       vec2 seam=abs(fract(pt)-.5);
@@ -621,6 +640,20 @@ function finishSurface(mesh, rock, living) {
       float panel=grainHash(vec3(floor(pt),1.));
       diffuseColor.rgb*=1.+fade*(panel*.27-.125-gap*.44);
       roughnessFactor+=fade*(panel-.5)*.17;
+      // Project onto the dominant local plane. Mipmaps remove distant shimmer.
+      vec3 n=abs(cross(dFdx(localPos),dFdy(localPos)));
+      vec2 atlasUV=n.y>max(n.x,n.z)?localPos.xz:(n.x>n.z?localPos.zy:localPos.xy);
+      vec3 plate=hasPanels ? texture2D(panelMap,atlasUV*1.87+.36).rgb : vec3(.68);
+      float detail=dot(plate,vec3(.25,.62,.13));
+      float recess=1.-smoothstep(.12,.58,detail);
+      vec3 tint=clamp(plate*1.68-.12,.15,1.43);
+      diffuseColor.rgb*=mix(vec3(.92),tint,.45+.55*fade);
+      totalEmissiveRadiance*=mix(vec3(.63),tint*.69,.59+.41*fade);
+      roughnessFactor=clamp(roughnessFactor+.24*recess-.07*detail,.17,.84);
+      // Height gradients and a polished rim on service panels.
+      vec2 slope=vec2(dFdx(detail),dFdy(detail));
+      normal=normalize(normal-vec3(slope,0.)*(.96*fade));
+      totalEmissiveRadiance+=vec3(.1,.118,.15)*length(slope)*fade;
     `;
     shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',
       '#include <normal_fragment_maps>\n'+surface)
@@ -669,9 +702,10 @@ function useModelFile(e) {
   const col = e.owner >= 0 ? new THREE.Color(G.players[e.owner].color) : null;
   m.traverse(n => {
     if (n.isMesh && col && n.material && /^team/i.test(n.material.name || '')) {
-      const id = e.owner+'-'+col.getHexString();
+      const id = e.owner+'-'+col.getHexString()+'-'+n.material.customProgramCacheKey();
       if(!livery.has(id)){
         const m=n.material.clone(); m.color.copy(col).multiplyScalar(.55); m.emissive.copy(col); m.emissiveIntensity=.28;
+        m.onBeforeCompile=n.material.onBeforeCompile; m.customProgramCacheKey=n.material.customProgramCacheKey;
         livery.set(id,m);
       }
       n.material=livery.get(id);
@@ -1171,7 +1205,7 @@ function render() {
   artClock.value=G.time;
   sun.target.position.set(cam.x,0,cam.y);
   sun.position.set(...LIGHTING.sunDir).multiplyScalar(2100).add(sun.target.position);
-  syncWorld(); syncEntities(); syncEffects(); syncEvents();
+  syncWorld(); conduits.sync(); syncEntities(); syncEffects(); syncEvents();
   present();
 
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -1202,6 +1236,7 @@ function render() {
     if (e.def.dmg && e.def.range > 100 && UI.sel.length <= 12) { ctx.globalAlpha = 0.22; ctx.setLineDash([4, 8]); gCircle(e.x, e.y, rangeOf(e) + e.r); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
   }
   drawDetails(vis);
+  researchOverlay(placing);
   for (const e of vis) drawMarks(e);
   // shield edge on the ground (the dome itself is 3D)
   for (const s of vis) {
@@ -1273,6 +1308,11 @@ function renderMinimap() {
   }
   if (!G.revealAll) { updateFogCanvas(); c.imageSmoothingEnabled = false; c.drawImage(fogCv, 0, 0, S, S); }
   drawSpaceMinimap(c, k);
+  for(const r of G.relics) if(isVisible(r)) {
+    const x=r.x*k,y=r.y*k;
+    c.fillStyle=r.collector?.owner===G.human?'#8effe0':'#dd9dff';
+    c.beginPath();c.moveTo(x,y-3.6);c.lineTo(x+3.4,y);c.lineTo(x,y+3.6);c.lineTo(x-3.4,y);c.closePath();c.fill();
+  }
   for (const ev of G.events) {                         // events are marked for everyone
     const C = EVENTS[ev.type], blink = ev.state === 'warn' && Math.floor(t * 3) % 2;
     c.strokeStyle = c.fillStyle = C.color; c.lineWidth = 1.5; c.globalAlpha = blink ? 0.4 : 1;
@@ -1297,6 +1337,7 @@ function renderMinimap() {
 
 // called when a match ends or restarts: drop every 3D object of the old game
 function resetRender() {
+  conduits?.reset();
   for (const [, o] of objs) scene.remove(o); objs.clear();
   for (const [, o] of evObjs) drop(o); evObjs.clear();
   for (const l of evLights) l.intensity = 0;

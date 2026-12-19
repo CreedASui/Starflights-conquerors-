@@ -26,6 +26,10 @@ function aiThink(p) {
   const safe = (x, y) => holeDanger(x, y) > 480 && !G.events.some(ev => ev.type === 'meteors' && Math.hypot(ev.x - x, ev.y - y) < 900);
 
   aiEvents(p, units);
+  const tree = researchTree(p);
+  const next = [0,2,1,3,4].map(i => tree[i]).find(t => !p.tech.has(t.id));
+  if (next && p.rp >= next.cost) researchBuy(p, next.id);
+  const expansion = BLUEPRINTS[p.faction].find(k => p.tech.has(k) && !count(k) && canAfford(p, BUILDINGS[k].cost));
 
   // a builder that has been wedged on its way to a site gives the job up (refunded), so it gets planned again
   for (const m of workers) {
@@ -74,6 +78,7 @@ function aiThink(p) {
     else if (count(role.turret) < 1 && G.time > 150) want = role.turret;
     else if (count(role.lab) < 1 && harvesters.length >= 8) want = role.lab;
     else if (count(role.shield) < 1 && G.time > 300 && p.res.crystal >= 75) want = role.shield;
+    else if (expansion && p.res.ore > BUILDINGS[expansion].cost.ore + 70) want = expansion;
     else if (count(role.yard) < Math.min(2, D.yards) && p.res.ore > 400) want = role.yard;
     else if (count(role.turret) < 3 && p.res.ore > 350) want = role.turret;
     else if (count(role.yard) < D.yards && p.res.ore > 800) want = role.yard;
@@ -86,7 +91,7 @@ function aiThink(p) {
 
   if (F.rule === 'grid') aiBuildCharter(p, { want, wantOk, workers, harvesters, blds, hqs, home, safe });
   else if (F.rule === 'anchor') aiBuildCaravan(p, { want, wantOk, blds, hqs, packed, home, dropoffs, safe, harvesters, count });
-  else essential = aiBuildMarrow(p, { workers, blds, hqs, home, sup, count, safe, D });
+  else essential = aiBuildMarrow(p, { workers, blds, hqs, home, sup, count, safe, D, expansion });
 
   // --- workers
   if (F.rule !== 'burrow' && !(want && essential && !wantOk && !oreNearby) && !(sunSave && harvesters.length >= 8)) {      // no income left: every ore goes to the expansion
@@ -103,7 +108,7 @@ function aiThink(p) {
     const fleetCap = Math.min(D.fleetMax, D.fleet0 + D.fleetRate * G.time / 60);
     let supFree = sup.cap - sup.used;
     for (const y of blds) {
-      if (y.type !== role.yard || !y.built || !y.powered || y.switchT > 0 || y.queue.length >= 2) continue;
+      if ((y.type !== role.yard && !y.def.factory) || !y.built || !y.powered || y.switchT > 0 || y.queue.length >= 2) continue;
       const SU = UNITS[role.supreme];
       if (supremes < 1 && D.supremeAt && G.time > D.supremeAt && hasBuilding(p.id, SU.requires) && supFree >= SU.supply) {
         if (canAfford(p, SU.cost)) { if (!cmdTrain(y, role.supreme)) { supremes++; supFree -= SU.supply; } continue; }
@@ -210,6 +215,9 @@ function aiBuildCharter(p, c) {
   if (!want || !c.wantOk) return;
   const def = BUILDINGS[want];
   let anchor = home, minD = anchor.r + def.radius + 30, maxD = 420;
+  if (def.tech || want === 'lab') maxD = 310;
+  const relic = G.relics.find(r => !r.collector && dist(r,home)<490);
+  if (relic && (want==='reactor' || want==='lab') && place(want,relic,110,200)) return;
   if (want === 'command') {            // expand next to the closest untouched ore
     const best = aiFreshField(p, home, blds);
     if (best) { anchor = best; minD = best.r + def.radius + 60; maxD = 260; }
@@ -255,7 +263,10 @@ function aiBuildCaravan(p, c) {
     u.aiMark = null;
     const t = u.def.deploysTo, def = BUILDINGS[t];
     let anchor = blds.find(b => b.type === 'ark') || home, minD = 110, maxD = 400;
-    if (t === 'hauler') {                 // right beside the rocks: at home first, then at a fresh field
+    const relic = G.relics.find(r => !r.collector && dist(r,home)<490);
+    if (def.tech || t === 'chartroom') maxD = 310;
+    if (relic && (t === 'chartroom' || t === 'hauler')) { anchor=relic; maxD=190; }
+    else if (t === 'hauler') {                 // right beside the rocks: at home first, then at a fresh field
       const homeRock = dropoffs.length && !blds.some(b => b.type === 'hauler') ? nearestAsteroid(home, 'ore', 700) : null;
       const rock = homeRock || aiFreshField(p, home, blds) || nearestAsteroid(home, 'ore', 1500);
       if (rock) { anchor = rock; minD = rock.r + def.radius + 24; maxD = minD + 60; }
@@ -318,6 +329,9 @@ function aiBuildMarrow(p, c) {
       const sun = aiSun(p, home, 5200);                 // the ember rock on the near side, so the Grub does not cross the corona
       const er = sun && G.ents.filter(a => a.ember && !a.dead && canHost(a) && Math.hypot(a.x - sun.x, a.y - sun.y) <= SUN.ring).sort((a, b) => dist(a, home) - dist(b, home))[0];
       if (er && !sunError('sunroot', er.x, er.y)) return ['sunroot', er];
+    }
+    if (c.expansion && !count(c.expansion) && p.res.ore > BUILDINGS[c.expansion].cost.ore + 50) {
+      const host=spot(); if (host) return [c.expansion, host];
     }
     if (rock && liveBores < D.workers) return ['bore', rock];
     if (cradles < Math.min(2, D.yards) && p.res.ore > 400) return ['cradle', spot()];
