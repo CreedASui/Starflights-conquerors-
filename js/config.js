@@ -465,8 +465,9 @@ const LIGHTING = {
    ART HOOK: to replace a placeholder with a real 3D model, add an entry
    here, e.g.  fighter: 'assets/models/fighter.glb'
    Models must face +X with Y up and fit inside a sphere of radius 1;
-   they are scaled to the entity radius. Keys: any unit / station type,
-   plus 'ore', 'crystal', 'wreck', 'hulk'. See ASSET_REQUESTS.md.
+   they are scaled to the entity radius (times MODEL_SCALE, below).
+   Keys: any unit / station type, 'wreck', 'hulk', and six rock variants
+   each: 'ore_1'..'ore_6', 'crystal_1'..'crystal_6'. See ASSET_REQUESTS.md.
    (Loading files needs the page served over http, e.g. GitHub Pages or
    "python3 -m http.server"; opening index.html directly shows placeholders.)
 ------------------------------------------------------------------- */
@@ -482,7 +483,6 @@ const MODEL_FILES = {
   command: 'assets/models/command.glb',
   cradle: 'assets/models/cradle.glb',
   cruiser: 'assets/models/cruiser.glb',
-  crystal: 'assets/models/crystal.glb',
   crystal_1: 'assets/models/crystal_1.glb',
   crystal_2: 'assets/models/crystal_2.glb',
   crystal_3: 'assets/models/crystal_3.glb',
@@ -514,7 +514,6 @@ const MODEL_FILES = {
   maw: 'assets/models/maw.glb',
   miner: 'assets/models/miner.glb',
   mite: 'assets/models/mite.glb',
-  ore: 'assets/models/ore.glb',
   ore_1: 'assets/models/ore_1.glb',
   ore_2: 'assets/models/ore_2.glb',
   ore_3: 'assets/models/ore_3.glb',
@@ -543,4 +542,27 @@ const MODEL_FILES = {
   windjammer: 'assets/models/windjammer.glb',
   worldeater: 'assets/models/worldeater.glb',
   wreck: 'assets/models/wreck.glb',
+};
+
+/* ------------------------------------------------------------------
+   Looks only: how much bigger than the game radius a loaded model is
+   drawn. Model files fit inside a sphere of radius 1, but the built-in
+   placeholders are longer than their radius, so files drawn at 1.0 look
+   small next to the selection ring. `unit` and `building` are the
+   defaults; a type listed by name overrides them. Stations are capped so
+   they never reach further than their placeholder or footprint did.
+   The simulation never reads this table.
+------------------------------------------------------------------- */
+const MODEL_SCALE = {
+  unit: 1.6, building: 1.25,
+  // ships that differ from the default by more than a tenth
+  miner: 1.15, fighter: 1.25, cruiser: 1.8, lancer: 1.85,
+  tug: 1.25, windjammer: 1.95, sower: 1.9, harpooner: 1.95,
+  grub: 1.3, mite: 1.25, fuse: 1.25, lurk: 1.15, larva: 1.35, worldeater: 1.3,
+  ark_p: 2, hauler_p: 1.95, foundry_p: 1.85, chartroom_p: 1.95, gunraft_p: 1.8, veil_p: 2.15, sunsail_p: 1.95,
+  // stations
+  aegis: 1.45, solar: 1.4, ark: 1.9, gunraft: 1.45, sunsail: 1.4, bore: 1.1, spine: 1.45, sunroot: 1.45,
+  command: 1.15, chartroom: 1.2, veil: 1.15, heartrock: 1.2, cradle: 1.2, carapace: 1.15,
+  // rocks and wrecks (anything not listed is drawn at 1)
+  ore: 1.25, crystal: 1.35, hulk: 1.2,
 };

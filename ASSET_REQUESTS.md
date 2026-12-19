@@ -4,12 +4,17 @@ This file is the work order for the art pass on **Starflight Conquerors**. The g
 placeholder models built in code. Each numbered request below is one generation or one code task, with the exact
 file to produce and the exact place in the repo where it plugs in.
 
+**Status:** a first full pass has been delivered and is in the repo: every model in sections A to D, the textures in
+section E, bloom and shadows (F1, F3), the HUD skin and the icons. It shows when the game is served over http;
+opening `index.html` from disk still shows the built-in placeholders. The requests stay here as the spec for
+replacing or improving any single file.
+
 Read `README.md` first for what each faction, unit and event does.
 
 ## Ground rules
 
-1. **Do not change the rules of the game.** Work only in `js/models.js`, `js/render.js`, `style.css`, the `LIGHTING` and
-   `MODEL_FILES` blocks at the bottom of `js/config.js`, and new files under `assets/` and `lib/`.
+1. **Do not change the rules of the game.** Work only in `js/models.js`, `js/render.js`, `style.css`, the `LIGHTING`,
+   `MODEL_FILES` and `MODEL_SCALE` blocks at the bottom of `js/config.js`, and new files under `assets/` and `lib/`.
    Do not edit `js/game.js`, `js/events.js`, `js/ai.js` or the unit numbers in `js/config.js`.
 2. **No build step.** Plain `<script>` files, no npm, no bundler, no ES modules. three.js is r147 in `lib/three.min.js`
    (global `THREE`). Any extra three.js helper must be the r147 non-module version from `examples/js/`, saved into `lib/`
@@ -39,7 +44,7 @@ Read `README.md` first for what each faction, unit and event does.
 | Format | binary glTF, `.glb`, PBR metallic-roughness materials, textures embedded, at most 1024 x 1024 |
 | Path | `assets/models/<type>.glb`, where `<type>` is the exact key in the tables below |
 | Orientation | nose points along **+X**, **+Y is up**, centred on the origin |
-| Size | must fit inside a sphere of radius 1. The game scales it to the unit's radius |
+| Size | must fit inside a sphere of radius 1. The game scales it to the unit's radius times its entry in `MODEL_SCALE` (`js/config.js`), which is tuned so the model is as long as the placeholder it replaces and fits its selection ring. After replacing a model, check it against its ring and adjust that one number if needed |
 | Triangles | small units at most 1,500; capital ships and stations at most 5,000; supreme units at most 12,000; asteroids at most 600 |
 | Team colour | give the team-colour material a name that starts with `team` (for example `team_stripe`). The game tints it per player |
 | Moving parts (optional) | name a node `spin` to make it rotate (rings, dishes, drills), `head` to make it aim (turret tops), `core` to make it pulse (it is hidden when a shield or reactor is offline), `flame` for engine exhaust (shown only while moving), `cargo` for a cargo pod (shown only while carrying) |
@@ -53,7 +58,7 @@ const MODEL_FILES = {
 ```
 
 Types without a line keep their placeholder from `BUILD` in `js/models.js`. The loader is `loadModelFiles()` and
-`useModelFile()` in `js/render.js`.
+`useModelFile()` in `js/render.js`. A file that fails to load only costs that one model: its placeholder is used.
 
 ## A. Models: Meridian Charter
 
@@ -126,9 +131,9 @@ Marrow stations grow **inside an asteroid**, so each station model is a rock wit
 
 ## D. Models: neutral objects
 
-Asteroids should come in **6 variants** each so fields do not look repeated: save them as `ore_1.glb` to `ore_6.glb`
-(and the same for `crystal`). Only the plain key is loaded today, so also save the best variant as `ore.glb` /
-`crystal.glb`; picking a variant per asteroid is a small change in `useModelFile()` in `js/render.js`.
+Asteroids come in **6 variants** each so fields do not look repeated: `ore_1.glb` to `ore_6.glb` and `crystal_1.glb`
+to `crystal_6.glb`, each with its own line in `MODEL_FILES`. Each asteroid picks a variant from its id (`variant()` in
+`js/render.js`). There is no plain `ore.glb` / `crystal.glb` any more.
 
 | # | File key | Name | Generate |
 | --- | --- | --- | --- |
@@ -167,9 +172,18 @@ atmosphere rim shader for planets. Hook: section 4 and section 6 of `buildSpace(
 | E6 | `assets/textures/shield_hex.png` | 512, tileable | White hexagon grid lines on transparent, for the shield dome |
 | E7 | `assets/textures/accretion.png` | 1024, transparent | Top-down black hole accretion disc, orange-white inner edge to purple outer edge, empty black centre |
 
-Wire E1 in `initRender()` in `js/render.js` with `THREE.CubeTextureLoader` in place of `scene.background = new THREE.Color(...)`.
-Wire E2 where the nebula planes are created in `syncWorld()`. Keep the code-drawn fallback when a file is missing,
-because the page must still work when opened straight from disk.
+How these are wired (all in `js/render.js`): the sky (E1) is loaded by `loadSky()` after the menu opens and replaces the
+plain background colour when it arrives. The other textures are listed in `loadModelFiles()` and handed to the
+backdrop builders in `js/space.js` through `spaceTexture()`; the smoke and explosion sheets are drawn on the 2D
+overlay by `sheet()`. Every one keeps its code-drawn fallback when a file is missing, because the page must still
+work when opened straight from disk.
+
+Rules for any transparent PNG: save it as **32-bit RGBA** (not a palette / indexed PNG, which bands the soft edges),
+and make the alpha fall to exactly 0 before the border of the image (for a sheet: before the border of every cell),
+or the square outline of the sprite shows in game. `shield_hex.png` is the one exception: it tiles.
+The delivered clouds (`nebula_*`, `dust_*`, `galaxy`) are stored at 512 and the corona at 768: they are soft shapes, and the
+smaller size saves video memory. Textures drawn with additive blending (nebulae, galaxy, glow, corona, accretion disc)
+also fade their colour to black toward the edge, which hides the last faint alpha step.
 
 ## F. Lighting
 

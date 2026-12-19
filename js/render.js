@@ -18,7 +18,22 @@ const loadedModels = {};                         // type -> THREE.Object3D loade
 const V3 = () => new THREE.Vector3();
 const _v = typeof THREE !== 'undefined' ? new THREE.Vector3() : null;
 
+// Boot the 3D scene. With no WebGL (or no three.js) the menu is shown with a clear message instead of a stuck splash.
 function initRender() {
+  try { startRender(); }
+  catch (err) { console.error('3D start-up failed', err); bootFailed(); }
+}
+function bootFailed() {
+  const menu = document.querySelector('#menu'), note = document.createElement('p');
+  splash.remove(); menu.inert = false; document.body.classList.add('flight-ready');
+  note.id = 'noWebgl'; note.setAttribute('role', 'alert');
+  note.textContent = typeof THREE === 'undefined' ? 'The 3D library (lib/three.min.js) did not load. Reinstall or re-download the game.'
+    : 'This game needs WebGL. Turn on hardware acceleration (or update your graphics driver), then restart the game.';
+  note.style.cssText = 'margin:10px 0;padding:10px 14px;border:1px solid #ff5a4a;border-radius:8px;background:#2a0d10;color:#ffd9d4;font-weight:600;text-align:center';
+  menu.querySelector('h1').after(note);
+  const go = document.querySelector('#start'); go.disabled = true; go.title = 'WebGL is not available';
+}
+function startRender() {
   cv = document.getElementById('game'); ctx = cv.getContext('2d');
   glCv = document.getElementById('gl');
   mmCv = document.getElementById('minimap'); mmCtx = mmCv.getContext('2d');
@@ -81,7 +96,8 @@ function progress(p, message) {
   splash.querySelector('span').textContent = message;
 }
 const paintFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
-let composer, finishPass, sky;
+let composer, finishPass, sky, smooth, plain;   // smooth = anti-aliased target the 3D scene is drawn into before bloom; plain = the no-bloom pipeline
+const sheets = Object.create(null);             // sprite sheets drawn only on the 2D overlay (never sent to the GPU)
 function loadScript(name) {
   return new Promise((resolve, reject) => {
     const el = document.createElement('script');
@@ -89,6 +105,23 @@ function loadScript(name) {
     document.head.appendChild(el);
   });
 }
+// The last step of every frame: black-hole lens, flare heat shimmer, film curve. Shared by the bloom and the plain pipeline.
+const finishShader = () => ({
+  uniforms: { tDiffuse: {value:null}, lens:{value:new THREE.Vector3()}, ratio:{value:1}, heat:{value:0}, seconds:artClock, gain:{value:LIGHTING.exposure} },
+  vertexShader: 'varying vec2 v; void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader: `varying vec2 v; uniform sampler2D tDiffuse; uniform vec3 lens; uniform float ratio,heat,seconds,gain;
+  void main(){
+    vec2 d=v-lens.xy;
+    float r=length(d*vec2(ratio,1.))/max(.00001,lens.z);
+    // the bend ends at 2 core radii: rings, bars and mouse picking are not bent, so ships must stay put
+    float bend=smoothstep(.87,1.18,r)*(1.-smoothstep(1.1,2.,r));
+    vec2 uv=v+d*(.52*bend/max(r,1.));
+    uv.x+=heat*.0012*sin(v.y*224.+seconds*20.);
+    vec3 c=texture2D(tDiffuse,uv).rgb*gain;
+    c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
+    gl_FragColor=linearToOutputTexel(vec4(clamp(c,0.,1.),1.));
+  }`
+});
 async function initBloom() {
   if (!renderer.capabilities.isWebGL2 || !renderer.extensions.has('EXT_color_buffer_float')) return;
   await Promise.all(['Pass','CopyShader','LuminosityHighPassShader'].map(loadScript));
@@ -96,39 +129,67 @@ async function initBloom() {
   const L = LIGHTING;
   const target = new THREE.WebGLRenderTarget(128, 96, {type: THREE.HalfFloatType, samples: 0});
   const pipeline = new THREE.EffectComposer(renderer, target);
-  pipeline.addPass(new THREE.RenderPass(scene, camera3));
+  const scenePass = new THREE.RenderPass(scene, camera3);
+  // Anti-aliasing: draw the scene into its own 4-sample target and copy the resolved image into the bloom chain.
+  // (The composer's own buffers stay single-sample: bloom blends into them after they were resolved.)
+  const msaa = makeSmoothTarget();
+  if (msaa) {
+    const draw = scenePass.render.bind(scenePass), copy = new THREE.ShaderPass(THREE.CopyShader);
+    scenePass.render = (r, write, read) => { draw(r, write, msaa); copy.render(r, read, msaa); };
+  }
+  pipeline.addPass(scenePass);
   pipeline.addPass(new THREE.UnrealBloomPass(new THREE.Vector2(128,96), L.bloomStrength, L.bloomRadius, L.bloomThreshold));
-  finishPass = new THREE.ShaderPass({
-    uniforms: { tDiffuse: {value:null}, lens:{value:new THREE.Vector3()}, ratio:{value:1}, heat:{value:0}, seconds:artClock, gain:{value:L.exposure} },
-    vertexShader: 'varying vec2 v; void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: `varying vec2 v; uniform sampler2D tDiffuse; uniform vec3 lens; uniform float ratio,heat,seconds,gain;
-    void main(){
-      vec2 d=v-lens.xy;
-      float r=length(d*vec2(ratio,1.))/max(.00001,lens.z);
-      float bend=smoothstep(.87,1.18,r)*(1.-smoothstep(1.2,4.5,r));
-      vec2 uv=v+d*(.52*bend/max(r,1.));
-      uv.x+=heat*.0012*sin(v.y*224.+seconds*20.);
-      vec3 c=texture2D(tDiffuse,uv).rgb*gain;
-      c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
-      gl_FragColor=linearToOutputTexel(vec4(clamp(c,0.,1.),1.));
-    }`
-  });
+  finishPass = new THREE.ShaderPass(finishShader());
   pipeline.addPass(finishPass);
-  composer = pipeline;
+  smooth = msaa; composer = pipeline;
+}
+// No bloom (no float render targets, or the bloom files did not load): the scene is still drawn into a linear
+// target and finished by the same shader, so fog, nebulae and glows blend and tone exactly as they do with bloom.
+function initPlain() {
+  if (composer || plain || !renderer.capabilities.isWebGL2) return;
+  const target = new THREE.WebGLRenderTarget(128, 96, {samples: Math.min(4, renderer.capabilities.maxSamples || 0)});
+  target.texture.encoding = THREE.sRGBEncoding;                 // 8 bits, but stored with the sRGB curve so dark space does not band
+  const material = new THREE.ShaderMaterial(finishShader());
+  material.depthTest = material.depthWrite = false; material.uniforms.tDiffuse.value = target.texture;
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material); quad.frustumCulled = false;
+  finishPass = {uniforms: material.uniforms};
+  plain = {target, quad, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)};
+}
+// A 4-sample half-float target, or null where the GPU cannot make one (the scene is then drawn without anti-aliasing).
+function makeSmoothTarget() {
+  const n = Math.min(4, renderer.capabilities.maxSamples || 0);
+  if (n < 2) return null;
+  const t = new THREE.WebGLRenderTarget(128, 96, {type: THREE.HalfFloatType, samples: n}), gl = renderer.getContext();
+  let ok = false;
+  try {
+    while (gl.getError());                       // forget old errors
+    renderer.setRenderTarget(t); renderer.clear();
+    ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE && !gl.getError();
+  } catch (err) { ok = false; }
+  renderer.setRenderTarget(null);
+  if (ok) return t;
+  console.warn('Anti-aliased bloom target not supported: drawing without it'); t.dispose(); return null;
 }
 function scalePipeline() {
-  if (!composer) return;
+  if (!composer && !plain) return;
   const scale = Math.min(DPR,1.5,1920/VW,1200/VH);
-  composer.setSize(Math.max(32,Math.round(VW*scale)), Math.max(32,Math.round(VH*scale)));
+  const w = Math.max(32,Math.round(VW*scale)), h = Math.max(32,Math.round(VH*scale));
+  if (composer) { composer.setSize(w, h); if (smooth) smooth.setSize(w, h); } else plain.target.setSize(w, h);
   finishPass.uniforms.ratio.value = VW/VH;
 }
 function present() {
-  if (!composer) {renderer.render(scene,camera3);return;}
+  if (!composer && !plain) {renderer.render(scene,camera3);return;}        // WebGL 1 only: straight to the screen
   const old = renderer.toneMapping;
   renderer.toneMapping = THREE.NoToneMapping;
-  try { composer.render(); } finally {renderer.toneMapping = old;}
+  try {
+    if (composer) composer.render();
+    else {
+      renderer.setRenderTarget(plain.target); renderer.render(scene,camera3);
+      renderer.setRenderTarget(null); renderer.render(plain.quad,plain.cam);
+    }
+  } finally {renderer.toneMapping = old;}
 }
-const linearByte = Uint8Array.from({length:256},(_,i)=>Math.round(255*new THREE.Color(i/255,0,0).convertSRGBToLinear().r));
+const linearByte = typeof THREE === 'undefined' ? [] : Uint8Array.from({length:256},(_,i)=>Math.round(255*new THREE.Color(i/255,0,0).convertSRGBToLinear().r));
 function prepareMesh(n) {
   if (!n.isMesh) return;
   const m = n.material;
@@ -154,60 +215,72 @@ function ensureSunLights() {
     const l=new THREE.PointLight('#ffd9a0',0,SUN.ring*4.5,1.6); sunLights.push(l); scene.add(l);
   }
 }
+const LOAD_CAP = 45000;                          // ms before the menu opens even if files are still on their way
 async function loadModelFiles() {
   let failures=0, completed=0, released=false;
+  const jobs=[], waiting=new Set();
+  // one job = one file; a failed file only costs that file (its code-built fallback is used)
+  const job=(name,run)=>{
+    waiting.add(name);
+    jobs.push(async()=>{
+      try {await run();} catch(err){failures++;console.warn('Using the built-in fallback for '+name,err);}
+      waiting.delete(name);
+    });
+  };
   function release() {
     if (released) return;
     released=true; document.querySelector('#menu').inert=false; splash.remove(); document.body.classList.add('flight-ready');
+    loadSky();
   }
-  // Even a stalled remote host must not prevent offline play.
+  // Even a stalled remote host must not prevent play: open the menu and let the rest arrive in the background.
   const timer=setTimeout(()=>{
-    if(composer)scalePipeline();
+    if(released)return;
+    console.warn('Loading is slow: starting without '+waiting.size+' file(s), still loading in the background: '+[...waiting].join(', '));
     release();
-  },45000);
+  },LOAD_CAP);
   try {
     ensureSunLights();
-    const jobs = [async()=>{await initBloom();}];
+    job('bloom',async()=>{
+      try {await initBloom();} finally {initPlain(); if(released)scalePipeline();}
+    });
     if (!fromDisk) {
-      const models = new THREE.GLTFLoader(), maps = new THREE.TextureLoader();
-      for (const [key,url] of Object.entries(MODEL_FILES)) jobs.push(async()=>{
+      // without the loader only the models are skipped; textures, sky and bloom still load
+      const models = THREE.GLTFLoader ? new THREE.GLTFLoader() : null, maps = new THREE.TextureLoader();
+      if (!models) console.warn('lib/GLTFLoader.js did not load: using the built-in models');
+      else for (const [key,url] of Object.entries(MODEL_FILES)) job(url,async()=>{
         const file=await models.loadAsync(url);
         file.scene.traverse(prepareMesh);
         loadedModels[key]=file.scene;
       });
       const family=(name,n)=>Array.from({length:n},(_,i)=>name+'_'+(i+1));
-      const files=['glow','smoke','explosion','accretion','galaxy','shield_hex','sun_corona','planet_ring',
+      const files=['glow','accretion','galaxy','shield_hex','sun_corona','planet_ring',
         ...family('sun_surface',4),...family('planet',8),...family('nebula',6),...family('dust',3)];
-      for (const name of files) jobs.push(async()=>{
+      for (const name of files) job(name,async()=>{
         const tex=await maps.loadAsync('assets/textures/'+name+(/^(sun_surface|planet_\d)/.test(name)?'.jpg':'.png'));
         tex.encoding=THREE.sRGBEncoding;
         if(name==='shield_hex') tex.wrapT=tex.wrapS=THREE.RepeatWrapping;
         if(name.startsWith('sun_surface')) tex.wrapS=THREE.RepeatWrapping;
         library[name]=tex;
       });
-      jobs.push(async()=>{
-        sky=await new THREE.CubeTextureLoader().setPath('assets/textures/').loadAsync(['px','nx','py','ny','pz','nz'].map(k=>'skybox_'+k+'.jpg'));
-        sky.encoding=THREE.sRGBEncoding; scene.background=sky;
-      });
-      for(const k of [...Object.keys(UNITS),...Object.keys(BUILDINGS),...Object.keys(ABILITIES)]) jobs.push(async()=>{
-        const image = new Image(); image.src='assets/icons/'+k+'.png'; await image.decode();
-      });
+      const picture=async url=>{const image=new Image();image.src=url;await image.decode();return image;};
+      for (const name of ['smoke','explosion']) job(name,async()=>{sheets[name]={image:await picture('assets/textures/'+name+'.png')};});
+      for(const k of [...Object.keys(UNITS),...Object.keys(BUILDINGS),...Object.keys(ABILITIES)]) job(k+' icon',()=>picture('assets/icons/'+k+'.png'));
     }
     const total=jobs.length;
     await Promise.all(Array.from({length:8},async()=>{
-      while(jobs.length && !released){
-        try {await jobs.shift()();} catch(err){failures++;console.warn('Using visual fallback',err);}
+      while(jobs.length){
+        await jobs.shift()();
         progress(Math.floor(74*++completed/total),'Loading fleet and star maps');
       }
     }));
-    if(released){scalePipeline();return;}
-    progress(76,'Uploading textures'); await paintFrame();
+    if(!released){progress(76,'Uploading textures'); await paintFrame();}
     const textures=Object.values(library);
     for(let i=0;i<textures.length;i++){
-      if(released)return;
       renderer.initTexture(textures[i]);
-      if(i%5===4){progress(76+Math.round(10*(i+1)/textures.length),'Uploading textures');await paintFrame();}
+      if(released)await paintFrame();            // a late arrival: one upload per frame so a running game does not stall
+      else if(i%5===4){progress(76+Math.round(10*(i+1)/textures.length),'Uploading textures');await paintFrame();}
     }
+    if(released)return;                          // the menu is already open: shaders compile as they are first used
     clearTimeout(timer);
     progress(88,'Compiling hull and shield shaders');await paintFrame();
     await warmScene();
@@ -215,7 +288,17 @@ async function loadModelFiles() {
     await paintFrame();
   } catch(err) {
     console.warn('Reduced effects mode',err);composer=null;finishPass=null;
+    try {initPlain();} catch(e) {plain=null;finishPass=null;}
   } finally {clearTimeout(timer);scalePipeline();release();}
+}
+// The sky is big (six 2048 px faces), so it loads after the menu opens and replaces the plain backdrop when it arrives.
+function loadSky() {
+  if (fromDisk) return;
+  new THREE.CubeTextureLoader().setPath('assets/textures/').load(['px','nx','py','ny','pz','nz'].map(k=>'skybox_'+k+'.jpg'),tex=>{
+    tex.encoding=THREE.sRGBEncoding; tex.generateMipmaps=false; tex.minFilter=THREE.LinearFilter;
+    renderer.initTexture(tex);
+    sky=tex; scene.background=tex;
+  },undefined,()=>console.warn('Sky images did not load: keeping the plain backdrop'));
 }
 async function warmScene() {
   const test = new THREE.Group();
@@ -228,7 +311,7 @@ async function warmScene() {
       test.add(clone);
     }
     const map=library.planet_1||new THREE.CanvasTexture(fogCv);
-    const fog=new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:false});
+    const fog=new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:!composer&&!plain});
     fog.onBeforeCompile=fogShader;
     const variants=[addMat(map,.3), glow('#bb99ff',2.2),glow('#ffb347',2),makeShield(),makeAtmosphere(),
       makeSun(library.sun_surface_1||map),new THREE.MeshStandardMaterial({map}),fog,
@@ -251,14 +334,14 @@ async function warmScene() {
     }
     // Compile against the live target so HDR and direct rendering use their own shader keys.
     const oldTone=renderer.toneMapping;
-    if(composer) {
+    if(composer||plain) {
       renderer.toneMapping=THREE.NoToneMapping;
-      renderer.setRenderTarget(composer.readBuffer);
+      renderer.setRenderTarget(composer ? smooth || composer.readBuffer : plain.target);
     }
     try { renderer.compile(scene,camera3); }
     finally { renderer.setRenderTarget(null); renderer.toneMapping=oldTone; }
     progress(94,'Warming up lighting and effects'); await paintFrame();
-    if(!composer)renderer.setSize(128,96,false);
+    if(!composer&&!plain)renderer.setSize(128,96,false);
     present();
     const gl=renderer.getContext();
     if(gl.fenceSync) {
@@ -270,7 +353,7 @@ async function warmScene() {
       }
     }
   } finally {
-    scene.remove(test); if(!composer)renderer.setSize(VW,VH,false);
+    scene.remove(test); if(!composer&&!plain)renderer.setSize(VW,VH,false);
   }
 }
 
@@ -288,7 +371,7 @@ ringTex=spaceTexture(ringTex,()=>'planet_ring');
 dustTex=spaceTexture(dustTex,c=>'dust_'+(c.seed%3+1));
 galaxyTex=spaceTexture(galaxyTex,()=>'galaxy');
 cloudTex=spaceTexture(cloudTex,s=>'nebula_'+(Math.abs(Math.trunc(s))%6+1));
-glowTex=spaceTexture(glowTex,(h,n)=>n>=12?'sun_corona':'star');
+glowTex=spaceTexture(glowTex,(h,n)=>n>=12?'sun_corona':'glow');     // suns use the corona, small background stars the plain glow
 const sphereVS=`varying vec3 viewDir,norm,pos;varying vec2 coords;
 void main(){
   vec4 mv=modelViewMatrix*vec4(position,1.);pos=position;coords=uv;
@@ -313,7 +396,11 @@ function makeSun(tex){
     }`});
 }
 function upgradeSpace(){
+  let stars=0;
   for(const body of spaceGroup.children){
+    // glow.png is white: give each background star its own colour (same hue order as buildSpace)
+    if(library.glow && body.material && body.material.map && body.material.map.source===library.glow.source)
+      body.material.color.setHSL([210,40,15,190,280][stars++%5]/360,.85,.72);
     if(body.children.length && body.children[0].material.isMeshStandardMaterial){
       body.children[0].material.color.setScalar(.075);
       const atmo=body.children[1]; atmo.material.dispose();atmo.material=makeAtmosphere();
@@ -352,9 +439,11 @@ function variant(e) {
   const key = e.type + '_' + (1 + e.id % 6);
   return (e.type==='ore'||e.type==='crystal') && loadedModels[key] ? key : e.type;
 }
+// Looks only: how much bigger than the game radius a loaded model is drawn (MODEL_SCALE in config.js).
+const modelScale = e => MODEL_SCALE[e.type] || MODEL_SCALE[e.kind] || 1;
 function useModelFile(e) {
   const o = new THREE.Group(), m = loadedModels[variant(e)].clone(true);
-  m.scale.setScalar(e.def.radius); o.add(m);
+  m.scale.setScalar(e.def.radius * modelScale(e)); o.add(m); o.userData.file = true;
   const col = e.owner >= 0 ? new THREE.Color(G.players[e.owner].color) : null;
   m.traverse(n => {
     if (n.isMesh && col && n.material && /^team/i.test(n.material.name || '')) {
@@ -379,6 +468,7 @@ function useModelFile(e) {
 /* ---------------- camera ---------------- */
 
 function aimCamera() {
+  if (!camera3) return;
   const D = LIGHTING.camDistance / cam.zoom, t = LIGHTING.camTilt;
   camera3.position.set(cam.x, D * Math.sin(t), cam.y + D * Math.cos(t));
   camera3.lookAt(cam.x, 0, cam.y);
@@ -435,7 +525,7 @@ const flyH = e => e.kind === 'unit' ? 16 + e.r * 0.25 : 0;      // ships hover a
 // A field can contain hundreds of rocks but only twelve rock meshes.
 // Batch the visible transforms by variant, leaving unique wrecks and stations interactive.
 const rockBatches = new Map();
-const rockPose = new THREE.Object3D();
+const rockPose = typeof THREE !== 'undefined' ? new THREE.Object3D() : null;
 function rockBatch(key) {
   let group = rockBatches.get(key);
   if (!group) {
@@ -458,7 +548,7 @@ function rockBatch(key) {
 function submitRock(e,key){
   const group=rockBatch(key);
   if(!group.length || group[0].mesh.count>=256)return false;
-  const r=e.r*(.6+.4*e.amount/(e.maxAmount||1));
+  const r=e.r*(.6+.4*e.amount/(e.maxAmount||1))*modelScale(e);
   rockPose.position.set(e.x,0,e.y);
   rockPose.rotation.y=e.held?-(e.orbA||0):e.id*1.7+e.spin*G.time*1.2;
   rockPose.scale.set(e.held?r*1.85:r,r,e.held?r*.56:r);
@@ -485,12 +575,17 @@ function syncEntities() {
     if (e.dead) continue;
     const view=worldToScreen(e.x,e.y,flyH(e));
     const pad=(e.r+80)*view.s+40;
-    if(!view.s||view.x < -pad||view.x>VW+pad||view.y < -pad||view.y>VH+pad) continue;
-    if(!isVisible(e))continue;
-    if ((e.type==='ore'||e.type==='crystal') && loadedModels[variant(e)] && submitRock(e,variant(e))) continue;
-    live.add(e.id);
+    const show=!!view.s&&view.x>=-pad&&view.x<=VW+pad&&view.y>=-pad&&view.y<=VH+pad&&isVisible(e);
+    if (show && (e.type==='ore'||e.type==='crystal') && loadedModels[variant(e)] && submitRock(e,variant(e))) continue;
     let o = objs.get(e.id);
     if (o && o.userData.type !== e.type) { scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
+    if (!show) {
+      // off screen or in fog: the object is kept (rebuilding it is slow) but not drawn, and its
+      // trackers follow the entity quietly so no puff or "+ore" label pops when it comes back
+      if (o) { live.add(e.id); o.visible = false; const u = o.userData; u.carry = null; u.kids = e.kids?.length || 0; u.buried = !!e.def.ambush && hidden(e); }
+      continue;
+    }
+    live.add(e.id);
     if (!o) {
       if (loadedModels[variant(e)]) o = useModelFile(e);
       else o = buildModel(e);
@@ -512,7 +607,7 @@ function syncEntities() {
     if (u.spin) { const rate = (u.spinRate || 1) * (e.gorgeUntil > t ? 5 : 1); if (u.spinFlat) u.spin.rotation.z = t * rate; else u.spin.rotation.y = t * rate; }
     if (u.core) { const p = 0.85 + 0.15 * Math.sin(t * (e.armT > 0 ? 30 : 3) + e.id); u.core.scale.setScalar(u.core.userData.base || (u.core.userData.base = u.core.scale.x)); u.core.scale.multiplyScalar(p); u.core.visible = !(e.def.shield && !shieldUp(e)) && !(e.def.field && isDark(e)) && !e.husk; }
     if (u.cargo) u.cargo.visible = e.carry > 0;
-    if (u.flame && loadedModels[e.type]) {
+    if (u.flame && u.file) {
       u.flame.scale.x=u.flame.scale.y; u.flame.scale.y=1;
     }
     if(e.held){o.scale.x*=1.85;o.scale.z*=.56;o.rotation.y=-(e.orbA||0);}
@@ -527,14 +622,14 @@ function syncEntities() {
     u.carry=e.carry&&e.owner===G.human?'+'+Math.round(e.carry*e.carryMult*G.players[e.owner].gather)+' '+e.carryType:null;
     if(e.def.ambush && u.buried!==undefined && u.buried!==hidden(e))bursts.push({x:e.x,y:e.y,t,size:32});
     u.buried=!!e.def.ambush&&hidden(e);
-    if(e.kids && e.kids.length>(u.kids||0))bursts.push({x:e.x,y:e.y,t,size:20,pink:true});
-    u.kids=e.kids?.length;
+    if(e.kids && u.kids!==undefined && e.kids.length>u.kids)bursts.push({x:e.x,y:e.y,t,size:20,pink:true});
+    u.kids=e.kids?.length||0;                                   // undefined only on first sight: no puff then
     u.entity=e;
   }
   flushRocks();
   for (const [id, o] of objs) if (!live.has(id)) {
     const e=o.userData.entity;
-    if(e?.dead && e.def.supreme)bursts.push({x:e.x,y:e.y,t:G.time,size:e.r,supreme:true,angle:e.angle,pink:e.type==='worldeater'});
+    if(e?.dead && e.def.supreme && o.visible)bursts.push({x:e.x,y:e.y,t:G.time,size:e.r,supreme:true,angle:e.angle,pink:e.type==='worldeater'});
     scene.remove(o); objs.delete(id);
   }
 }
@@ -691,6 +786,10 @@ function syncWorld() {
   const fresh = spaceFor!==G;
   syncSpace(); if(fresh)upgradeSpace();                                          // backdrop, suns and dust clouds (space.js)
   fogPlane.visible = !G.revealAll;
+  // Normally the whole frame goes through the film curve at the end. Drawn straight to the screen (WebGL 1)
+  // the fog must take the renderer's curve itself, or it comes out brighter than the space it covers.
+  const fm = fogPlane.material, direct = !composer && !plain;
+  if (fm.toneMapped !== direct) { fm.toneMapped = direct; fm.needsUpdate = true; }
   if (!G.revealAll && updateFogCanvas()) fogTex.needsUpdate = true;
   starField.position.copy(camera3.position);
 }
@@ -701,9 +800,9 @@ function updateFogCanvas(force) {
   if (fogCv.width !== f.w || !fogImg) { fogCv.width = fogCv.height = f.w; fogImg = fogCtx.createImageData(f.w, f.w); }
   const d = fogImg.data;
   for (let i = 0; i < f.visible.length; i++) {
-    const shade=f.explored[i]?32:7;
+    const shade=f.explored[i]?18:7;                       // kept below the brightness of open space, so fog always darkens
     d[i*4]=shade;d[i*4+1]=shade*1.48;d[i*4+2]=shade*2.11;
-    d[i * 4 + 3] = f.visible[i] ? 0 : f.explored[i] ? 70 : 175;
+    d[i * 4 + 3] = f.visible[i] ? 0 : f.explored[i] ? 80 : 175;
   }
   fogCtx.putImageData(fogImg, 0, 0);
   f.dirty = false;
@@ -1031,7 +1130,7 @@ function flecks(p,r,k,c,n=6) {
   }
 }
 function sheet(name,p,r,k,alpha=1) {
-  const img=library[name]?.image;
+  const img=sheets[name]?.image;
   if(!img||!p.s)return;
   const n=name==='smoke'?4:8, i=Math.floor(clamp(k,0,.999)*n*n);
   ctx.globalAlpha=alpha;ctx.drawImage(img,i%n*128,Math.floor(i/n)*128,128,128,p.x-r,p.y-r,2*r,2*r);
@@ -1059,7 +1158,7 @@ function artFx(f) {
     beam(p,q,f.color,Math.max(1.8,p.s*(f.wide?5:2.4)),1-k);
     if(f.color==='#6dffa0')flecks(q,22,k,'#aeffbc');
   }else if(f.type==='hit')flecks(p,22*p.s,k,'#ffdf9f',5);
-  else if(f.type==='explosion' && library.explosion){
+  else if(f.type==='explosion' && sheets.explosion){
     const pink=f.size===UNITS.fuse.blastR*.55||[...visualTimers.values()].some(b=>b.kind!=='fire'&&Math.hypot(b.x-f.x,b.y-f.y)<4);
     detonation(p,f.size*(f.size<18?1:f.size<32?1.2:1.44),k,pink);
     if(fresh && f.size>150)bursts.push({x:f.x,y:f.y,t:G.time,size:f.size*.42,supreme:true,angle:0,pink});

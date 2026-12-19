@@ -82,7 +82,7 @@ h3 { margin-top: 16px; }
 }
 #launchBay { position:fixed; inset:0; z-index:200; display:grid; place-items:center; text-align:center; }
 #launchBay section { width:min(82vw,460px); }
-#launchBay h1 { font-size:clamp(25px,6vw,52px); letter-spacing:.13em; margin:32px 0 0; font-weight:800; }
+#launchBay h1 { font-size:clamp(25px,6vw,52px); letter-spacing:.13em; text-indent:.13em; margin:32px 0 0; font-weight:800; }
 #launchBay strong { font-size:13px; font-weight:500; letter-spacing:.66em; margin-left:.65em; color:var(--ice); }
 #launchBay [role=status] { font-size:12px; display:flex; justify-content:space-between; letter-spacing:.08em; color:#b5ccdf; }
 #launchBay b { color:var(--gold); font-variant-numeric:tabular-nums; }
@@ -109,33 +109,48 @@ select,input[type=text],.maps span,button { border-color:var(--line); background
 #minimap { width:176px; height:176px; border:1px solid #6eb0cd; box-shadow:0 0 0 3px #10293b; }
 #info { font-size:13px; overflow-y:auto; scrollbar-width:thin; }
 #info .name { letter-spacing:.03em; font-size:17px; }
+#info .counts { columns:140px 2; column-gap:16px; }
+#info .counts div { break-inside:avoid; }
 .dim { color:#97afc3; }
-#card { width:min(50vw,540px); grid-auto-rows:54px; overflow-y:auto; scrollbar-width:thin; }
-.cmd { background:linear-gradient(115deg,#19334a,#0a1929); border-color:#375974; border-left:2px solid #78cde8; padding-left:40px; }
-.cmd:before { position:absolute; left:3px; top:4px; content:""; width:34px; height:34px; background:var(--pic) center/contain no-repeat; }
-.cmd .key { left:3px; top:auto; bottom:1px; transform:none; font-size:10px; width:14px; height:14px; line-height:14px; }
+/* the card is always 3 wide; ui.js sets --rows so every button fits without a scroll */
+#card { width:min(50vw,540px); grid-template-rows:repeat(var(--rows,3),minmax(0,1fr)); grid-auto-rows:0; overflow:hidden; }
+.cmd { --bd:#375974; --bg:linear-gradient(115deg,#19334a,#0a1929); background:var(--bg); border-color:var(--bd); border-left:2px solid #78cde8; padding-left:42px; }
+/* picture: ui.js sets --pic from the button's data-icon key (assets/icons/KEY.png) */
+.cmd:before { position:absolute; left:5px; top:50%; transform:translateY(-50%); content:""; height:min(34px,100% - 4px); aspect-ratio:1; background:var(--pic) center/contain no-repeat; }
+.cmd .key { left:1px; top:auto; bottom:1px; transform:none; font-size:9px; width:13px; height:13px; line-height:13px; box-shadow:0 0 0 1px #0a1929; }
+.cmd.noic { padding-left:22px; }
+.cmd.noic:before { content:none; }
 .cmd .sub { color:#b5ccdf; }
+.cmd.ab { --bd:#ac8142; }
+.cmd.big { --bd:#ee91cd; }
 .cmd:hover { background:#224764; border-color:var(--ice); }
-.cmd.ab { border-color:#ac8142; }
-.cmd.big { border-color:#ee91cd; }
+.cmd.off, .cmd.off:hover { background:var(--bg); border-color:var(--bd); border-left-color:#78cde8; cursor:default; }
+.cmd.on, .cmd.on:hover { background:#17402a; border-color:#5dff8a; }
 #forecast {top:52px}
 .chip { border-radius:3px; background:var(--glass); padding:6px 12px; border-left-width:4px; }
 @media(max-width:820px){
  #seedLabel { display:none!important; }
- #topbar {justify-content:start; padding-left:8px; gap:12px;}
- #card {width:52vw;grid-template-columns:repeat(2,minmax(0,1fr))}
+ #topbar {gap:12px;}
+ #card {width:56vw;gap:4px}
+ .cmd {padding-left:33px;padding-right:2px}
+ .cmd:before {height:min(28px,100% - 4px)}
+ .cmd .lbl {font-size:11.5px}
+ .cmd .sub {font-size:10px}
+ .cmd .sub .c + .c {margin-left:4px}
  #bottom {gap:4px;padding:6px;height:184px;}
  #info { font-size:11px; }
+ #info .name { font-size:14px; }
  #minimap {width:clamp(100px,19vw,160px); height:auto; aspect-ratio:1;align-self:center;}
  .panel {padding:15px}
  #mapOptions {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:560px){
- #bottom {display:grid;grid-template-columns:100px 1fr;height:208px;grid-template-rows:100px 90px;}
- #card {grid-column:1/3;width:100%;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:43px;gap:3px;}
- .cmd {padding-left:25px;}
- .cmd:before {width:22px;height:22px}
+ #bottom {display:grid;grid-template-columns:100px 1fr;height:auto;grid-template-rows:100px auto;}
+ #card {grid-column:1/3;width:100%;grid-template-rows:repeat(var(--rows,3),32px);gap:3px;}
+ .cmd {padding-left:28px;}
+ .cmd:before {height:22px}
  .cmd .lbl,.cmd .sub {font-size:10px;max-width:100%}
+ #topbar {justify-content:start; padding-left:8px;}
  #topbar .res {font-size:0;gap:4px;}
  #topbar b {font-size:12px;}
  .row {flex-wrap:wrap;}
@@ -145,79 +160,5 @@ select,input[type=text],.maps span,button { border-color:var(--line); background
 }
 
 
-.cmd[title^="Harvests asteroids and constructs stations."] { --pic:url(assets/icons/miner.png); }
-.cmd[title^="Fast, cheap laser fighter."] { --pic:url(assets/icons/fighter.png); }
-.cmd[title^="Mid-range missile ship. Can Brace for extra ra"] { --pic:url(assets/icons/frigate.png); }
-.cmd[title^="Heavy capital ship with splash damage. Require"] { --pic:url(assets/icons/cruiser.png); }
-.cmd[title^="SUPREME UNIT. Dreadnought with a siege cannon "] { --pic:url(assets/icons/sovereign.png); }
-.cmd[title^="Artillery. Braces by itself to fire slow shell"] { --pic:url(assets/icons/lancer.png); }
-.cmd[title^="Unarmed repair ship. Mends the most damaged sh"] { --pic:url(assets/icons/warden.png); }
-.cmd[title^="Unarmed scout with huge sight. Enemies near it"] { --pic:url(assets/icons/picket.png); }
-.cmd[title^="Harvests asteroids. Salvages wrecks twice as f"] { --pic:url(assets/icons/tug.png); }
-.cmd[title^="Raider. Fires while moving and deals double da"] { --pic:url(assets/icons/skiff.png); }
-.cmd[title^="Fast missile ship."] { --pic:url(assets/icons/cutter.png); }
-.cmd[title^="Quick capital ship. Requires an anchored Chart"] { --pic:url(assets/icons/windjammer.png); }
-.cmd[title^="SUPREME UNIT. Gunship that fires six beams at "] { --pic:url(assets/icons/leviathan.png); }
-.cmd[title^="Minelayer. Drops hidden Drift Mines that blow "] { --pic:url(assets/icons/sower.png); }
-.cmd[title^="Hidden until an enemy is close. Explodes 0.6 s"] { --pic:url(assets/icons/driftmine.png); }
-.cmd[title^="Long-range marksman. One heavy shot every 3 s,"] { --pic:url(assets/icons/harpooner.png); }
-.cmd[title^="Unarmed storm ship. Becalm pins enemy ships in"] { --pic:url(assets/icons/squall.png); }
-.cmd[title^="Burrows into an asteroid to grow a station. It"] { --pic:url(assets/icons/grub.png); }
-.cmd[title^="Two tiny, fast biters per order."] { --pic:url(assets/icons/mite.png); }
-.cmd[title^="Two spine-throwers per order."] { --pic:url(assets/icons/shard.png); }
-.cmd[title^="Suicide drone. Arms for 1 second, then blasts "] { --pic:url(assets/icons/fuse.png); }
-.cmd[title^="Short-range brawler with a huge hull. Requires"] { --pic:url(assets/icons/maw.png); }
-.cmd[title^="Fast biter that heals itself for all the damag"] { --pic:url(assets/icons/leech.png); }
-.cmd[title^="Ambusher. Burrow to become invisible; its firs"] { --pic:url(assets/icons/lurk.png); }
-.cmd[title^="Living carrier. While fighting it births free "] { --pic:url(assets/icons/brood.png); }
-.cmd[title^="Short-lived biter born from a Broodmother."] { --pic:url(assets/icons/larva.png); }
-.cmd[title^="SUPREME UNIT. A living moon that chews through"] { --pic:url(assets/icons/worldeater.png); }
-.cmd[title^="Mothership. Builds Tugs and station-ships, rec"] { --pic:url(assets/icons/ark_p.png); }
-.cmd[title^="+8 supply and a cargo drop-off you can anchor "] { --pic:url(assets/icons/hauler_p.png); }
-.cmd[title^="Builds warships while anchored. Can also build"] { --pic:url(assets/icons/foundry_p.png); }
-.cmd[title^="Unlocks Windjammers while anchored. Requires a"] { --pic:url(assets/icons/chartroom_p.png); }
-.cmd[title^="Mobile turret. Only fires while anchored. Pres"] { --pic:url(assets/icons/gunraft_p.png); }
-.cmd[title^="Mobile shield bubble. Only projects while anch"] { --pic:url(assets/icons/veil_p.png); }
-.cmd[title^="Sun collector. Anchor it close to a sun for 1 "] { --pic:url(assets/icons/sunsail_p.png); }
-.cmd[title^="Main base. Builds miners, receives cargo, +10 "] { --pic:url(assets/icons/command.png); }
-.cmd[title^="+8 supply and extends the power field. Two ove"] { --pic:url(assets/icons/reactor.png); }
-.cmd[title^="Cargo drop-off point. Build it next to distant"] { --pic:url(assets/icons/refinery.png); }
-.cmd[title^="Builds warships."] { --pic:url(assets/icons/shipyard.png); }
-.cmd[title^="Unlocks Battlecruisers. Requires a Shipyard."] { --pic:url(assets/icons/lab.png); }
-.cmd[title^="Static laser defense."] { --pic:url(assets/icons/turret.png); }
-.cmd[title^="Projects a shield bubble that absorbs damage t"] { --pic:url(assets/icons/aegis.png); }
-.cmd[title^="Sun collector. Must be built close to a sun, w"] { --pic:url(assets/icons/solar.png); }
-.cmd[title^="Mothership. Builds Tugs and station-ships, rec"] { --pic:url(assets/icons/ark.png); }
-.cmd[title^="+8 supply and a cargo drop-off you can anchor "] { --pic:url(assets/icons/hauler.png); }
-.cmd[title^="Builds warships while anchored. Can also build"] { --pic:url(assets/icons/foundry.png); }
-.cmd[title^="Unlocks Windjammers while anchored. Requires a"] { --pic:url(assets/icons/chartroom.png); }
-.cmd[title^="Mobile turret. Only fires while anchored."] { --pic:url(assets/icons/gunraft.png); }
-.cmd[title^="Mobile shield bubble. Only projects while anch"] { --pic:url(assets/icons/veil.png); }
-.cmd[title^="Sun collector. Anchor it close to a sun for 1 "] { --pic:url(assets/icons/sunsail.png); }
-.cmd[title^="Hive core. Hatches Grubs, +10 supply, trickles"] { --pic:url(assets/icons/heartrock.png); }
-.cmd[title^="Eats its asteroid for 1 resource per second. +"] { --pic:url(assets/icons/bore.png); }
-.cmd[title^="Hatches warships. +4 supply."] { --pic:url(assets/icons/cradle.png); }
-.cmd[title^="Unlocks the Maw. +4 supply. Requires a Cradle."] { --pic:url(assets/icons/deepvein.png); }
-.cmd[title^="Defensive spine-thrower. +4 supply."] { --pic:url(assets/icons/spine.png); }
-.cmd[title^="Grows a shield shell over nearby stations and "] { --pic:url(assets/icons/carapace.png); }
-.cmd[title^="Sun collector. Grow it in one of the ember roc"] { --pic:url(assets/icons/sunroot.png); }
-.cmd[title^="Toggle. Braced: +35% range, -25% damage taken,"] { --pic:url(assets/icons/brace.png); }
-.cmd[title^="20 s: stations in this field build and fire 50"] { --pic:url(assets/icons/overcharge.png); }
-.cmd[title^="8 s: your stations within 900 take half damage"] { --pic:url(assets/icons/bulkheads.png); }
-.cmd[title^="Toggle. Anchor here (5 s) to start working, or"] { --pic:url(assets/icons/anchor.png); }
-.cmd[title^="6 s: your ships within 650 move 60% faster, we"] { --pic:url(assets/icons/slipstream.png); }
-.cmd[title^="15 s: triple yield, but the Bore takes double "] { --pic:url(assets/icons/gorge.png); }
-.cmd[title^="Hurl this Bore and its rock at a point (range "] { --pic:url(assets/icons/slingstone.png); }
-.cmd[title^="Then click a point within 700: nine shells rai"] { --pic:url(assets/icons/barrage.png); }
-.cmd[title^="7 s: all guns fire three times as fast."] { --pic:url(assets/icons/broadside.png); }
-.cmd[title^="Eat the nearest free asteroid within 260 to re"] { --pic:url(assets/icons/devour.png); }
-.cmd[title^="Arm now: explodes after 1 second."] { --pic:url(assets/icons/detonate.png); }
-.cmd[title^="Drop a hidden Drift Mine here. It lasts 200 s "] { --pic:url(assets/icons/sow.png); }
-.cmd[title^="Then click a point within 520: enemy ships the"] { --pic:url(assets/icons/becalm.png); }
-.cmd[title^="Toggle. Burrowed: invisible until an enemy is "] { --pic:url(assets/icons/burrow.png); }
 
 body:not(.flight-ready) #menu { visibility:hidden; }
-@media (min-width:821px) {
-  #card:has(> .cmd:nth-child(10)) { grid-auto-rows:40px; gap:5px; }
-  #card:has(> .cmd:nth-child(10)) .cmd:before { width:30px; height:30px; top:2px; }
-}

@@ -3,11 +3,23 @@
 A 3D real-time strategy game set in space. Mine asteroids, build a base, raise a fleet and wipe out the rival factions,
 while black holes, comets and solar flares rearrange the map around you.
 
-No build step: open `index.html` in a browser. (three.js is included in `lib/`.)
-To load real 3D model files the page must be served over http, for example `python3 -m http.server` or GitHub Pages.
+## Running the game
 
-All models and effects are simple placeholders built in code. The list of real art, effects and lighting to
-generate is in [ASSET_REQUESTS.md](ASSET_REQUESTS.md).
+**Desktop app (the real game).** Download the latest `Starflight Conquerors Setup` installer from this repository's
+Releases page and run it once. The app opens in its own window with all models, textures and effects, needs no browser
+and no web server, and **updates itself**: on launch it checks GitHub for a newer release, downloads it in the
+background and offers to restart (or installs it when you close the game). F11 toggles full screen.
+
+A new release is built and published automatically on every push (`.github/workflows/release.yml`).
+
+For development: `npm install`, then `npm start` runs the app from this folder; `npm run dist` builds the installer
+into `dist/`. The app shell is `desktop/main.js`.
+
+Opening `index.html` directly in a browser still works for a quick look, but browsers do not let a page opened from disk
+read other files, so it shows the simple built-in models instead of the delivered art.
+
+The game needs WebGL; if it is unavailable the menu says so instead of loading.
+The art work order, with what each file is and where it plugs in, is in [ASSET_REQUESTS.md](ASSET_REQUESTS.md).
 
 ## Playing
 
@@ -149,17 +161,34 @@ All of these numbers are in `DIFFICULTY` in `js/config.js`.
 
 | File | Contents |
 | --- | --- |
-| `js/config.js` | All game data: map sizes and options, factions, units, stations, abilities, events, difficulty, `LIGHTING`, `MODEL_FILES` |
+| `js/config.js` | All game data: map sizes and options, factions, units, stations, abilities, events, difficulty, and the look settings `LIGHTING`, `MODEL_FILES`, `MODEL_SCALE` |
 | `js/game.js` | Simulation: map generation, orders, movement, combat, shields, abilities, economy, fog of war |
 | `js/features.js` | Suns, dust clouds, debris, and the specialist unit rules (repair, marking, mines, hidden units, spawners) |
 | `js/events.js` | Space events |
 | `js/ai.js` | Computer opponents |
-| `js/models.js` | Placeholder 3D models, one builder per unit and station type |
+| `js/models.js` | Built-in 3D models, one builder per unit and station type (used from disk, or when a model file is missing) |
 | `js/space.js` | Backdrop (nebulae, planets, galaxy, stars), suns and dust clouds |
-| `js/render.js` | three.js scene, camera, lighting, effects, fog, HUD overlay, minimap |
+| `js/render.js` | three.js scene, asset loading, camera, lighting, bloom, effects, fog, HUD overlay, minimap |
 | `js/ui.js` | Mouse / keyboard input, selection, command card |
 | `js/main.js` | Menu and main loop |
-| `lib/` | three.js r147 and its GLTF loader (MIT licence) |
+| `lib/` | three.js r147 (`three.min.js`), its model loader (`GLTFLoader.js`) and the bloom files (`EffectComposer.js`, `RenderPass.js`, `ShaderPass.js`, `Pass.js`, `CopyShader.js`, `LuminosityHighPassShader.js`, `UnrealBloomPass.js`), all MIT licence (`THREE-LICENSE`) |
+| `assets/` | `models/` (one `.glb` per unit, station and rock variant), `textures/` (sky, suns, planets, nebulae, effect sheets), `icons/` |
 
 The simulation is flat: a position `(x, y)` in the game is `(x, 0, y)` in the 3D scene.
 `render.js` and `models.js` only read the game state, so art and effects can change without touching the rules.
+
+## Look settings
+
+All of these are at the bottom of `js/config.js` and change looks only, never the rules.
+
+| Setting | What it does |
+| --- | --- |
+| `LIGHTING.exposure`, `sun`, `rim`, `ambient` and the colours | Overall brightness and the three lights on every hull |
+| `LIGHTING.bloomStrength`, `bloomRadius`, `bloomThreshold` | The glow around bright things (engines, shots, suns). Strength 0 turns it off; a higher threshold makes fewer things glow. Bloom needs WebGL 2 with float render targets; without them the game draws the same picture with no glow |
+| `LIGHTING.shadows` | `true` or `false`: shadows cast by stations and supreme units. Turn off on slow machines |
+| `LIGHTING.fov`, `camDistance`, `camTilt` | The camera |
+| `MODEL_FILES` | Which model file is used for each type. A type with no line keeps its built-in model |
+| `MODEL_SCALE` | How large each model file is drawn compared with the game radius, so it matches its selection ring |
+
+If a file is missing or the connection is slow the game still starts: a missing file falls back to its built-in
+version, and after 45 seconds the menu opens while the rest keeps loading in the background.

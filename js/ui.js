@@ -11,6 +11,10 @@ const $ = id => document.getElementById(id);
 const costText = (c, sup) => [c.ore && c.ore + ' ore', c.crystal && c.crystal + ' crystal', sup && sup + ' supply'].filter(Boolean).join(' · ');
 // compact cost for the command card: numbers with the same resource icons as the top bar
 const costHTML = (c, sup) => [c.ore && c.ore + '<i class="ico ore"></i>', c.crystal && c.crystal + '<i class="ico crystal"></i>', sup && sup + '<i class="ico sup"></i>'].filter(Boolean).map(t => '<span class="c">' + t + '</span>').join('');
+// command-card pictures: one PNG per key in assets/icons (keep this list in step with that folder)
+const ICONS = new Set(('aegis anchor ark ark_p attack barrage becalm bore brace broadside brood bulkheads burrow cancel carapace chartroom chartroom_p command cradle cruiser crystal cutter ' +
+  'deepvein detonate devour driftmine fighter foundry foundry_p frigate fuse gorge grub gunraft gunraft_p harpooner hauler hauler_p heartrock hulk lab lancer larva leech leviathan lurk maw miner mite ' +
+  'ore overcharge picket reactor refinery shard shipyard skiff slingstone slipstream solar sovereign sow sower spine squall stop sunroot sunsail sunsail_p tug turret veil veil_p warden windjammer worldeater wreck').split(' '));
 
 function initUI() {
   const cvs = $('game');
@@ -166,20 +170,20 @@ function getCard() {
       for (const bt of F.builds) {
         const d = BUILDINGS[bt], locked = d.requires && !hasBuilding(G.human, d.requires);
         card.push({
-          label: d.name, key: d.key, sub: costHTML(d.cost) || 'free', tip: d.desc + (costText(d.cost) ? '\nCost: ' + costText(d.cost) : ''), disabled: locked || !canAfford(p, d.cost),
+          icon: bt, label: d.name, key: d.key, sub: costHTML(d.cost) || 'free', tip: d.desc + (costText(d.cost) ? '\nCost: ' + costText(d.cost) : ''), disabled: locked || !canAfford(p, d.cost),
           active: UI.mode && UI.mode.btype === bt,
           run() { if (locked) say('Requires ' + BUILDINGS[d.requires].name); else if (!canAfford(p, d.cost)) say('Not enough resources'); else UI.mode = { type: 'place', btype: bt }; },
         });
       }
     }
-    if (us.some(u => u.def.dmg)) card.push({ label: 'Attack-move', key: 'a', sub: 'then click', tip: 'Move and attack anything on the way.', active: UI.mode && UI.mode.type === 'amove', run() { UI.mode = { type: 'amove' }; } });
-    card.push({ label: 'Stop', key: 's', sub: '', tip: 'Cancel current orders.', run() { cmdStop(us); } });
+    if (us.some(u => u.def.dmg)) card.push({ icon: 'attack', label: 'Attack-move', key: 'a', sub: 'then click', tip: 'Move and attack anything on the way.', active: UI.mode && UI.mode.type === 'amove', run() { UI.mode = { type: 'amove' }; } });
+    card.push({ icon: 'stop', label: 'Stop', key: 's', sub: '', tip: 'Cancel current orders.', run() { cmdStop(us); } });
   } else if (own.length) {
     const def = bs[0].def;
     for (const ut of def.produces || []) {
       const d = UNITS[ut], locked = d.requires && !hasBuilding(G.human, d.requires), sup = (d.supply || 0) * (d.count || 1);
       card.push({
-        label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: costHTML(d.cost, sup), tip: d.desc + (costText(d.cost, sup) ? '\nCost: ' + costText(d.cost, sup) : ''),
+        icon: ut, label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: costHTML(d.cost, sup), tip: d.desc + (costText(d.cost, sup) ? '\nCost: ' + costText(d.cost, sup) : ''),
         disabled: locked || !canAfford(p, d.cost), big: d.supreme,
         run() {
           const b = bs.filter(x => x.built && x.powered && !(x.switchT > 0)).sort((a, c) => a.queue.length - c.queue.length)[0] || bs[0];
@@ -187,7 +191,7 @@ function getCard() {
         },
       });
     }
-    if (bs.some(b => b.queue.length)) card.push({ label: 'Cancel last', key: 'x', sub: 'refund', tip: 'Remove the last queued ship.', run() { const b = bs.slice().sort((a, c) => c.queue.length - a.queue.length)[0]; cmdCancelLast(b); } });
+    if (bs.some(b => b.queue.length)) card.push({ icon: 'cancel', label: 'Cancel last', key: 'x', sub: 'refund', tip: 'Remove the last queued ship.', run() { const b = bs.slice().sort((a, c) => c.queue.length - a.queue.length)[0]; cmdCancelLast(b); } });
   }
   // active abilities of whatever is selected
   const keys = [];
@@ -203,7 +207,7 @@ function getCard() {
     if (left > 0) sub = Math.ceil(left) + ' s';
     else if (A.target) sub = (sub ? sub + ' · ' : '') + (sub.length > 10 && sub[0] !== '<' ? 'click' : 'then click');
     card.push({
-      label, key: A.key, sub, tip: A.tip, disabled: left > 0, ability: true, active: UI.mode && UI.mode.key === k,
+      icon: k, label, key: A.key, sub, tip: A.tip, disabled: left > 0, ability: true, active: UI.mode && UI.mode.key === k,
       run() {
         if (left > 0) { say('Not ready'); return; }
         if (A.target) { UI.mode = { type: 'ability', key: k }; return; }
@@ -262,7 +266,7 @@ function updateHUD() {
     if (e.def.desc) html += `<div class="dim">${e.def.desc}</div>`;
   } else if (sel.length > 1) {
     const counts = {}; for (const e of sel) counts[e.def.name] = (counts[e.def.name] || 0) + 1;
-    html = `<div class="name">${sel.length} selected</div>` + Object.keys(counts).map(n => `<div>${counts[n]} × ${n}</div>`).join('');
+    html = `<div class="name">${sel.length} selected</div><div class="counts">` + Object.keys(counts).map(n => `<div>${counts[n]} × ${n}</div>`).join('') + '</div>';
   } else html = '<div class="dim">Nothing selected.<br>Drag to select ships, right-click to give orders.</div>';
   if ($('info').innerHTML !== html) $('info').innerHTML = html;
 
@@ -273,13 +277,18 @@ function updateHUD() {
   UI.card = card;
   if (sig !== UI.cardSig || el.children.length !== card.length) {
     UI.cardSig = sig;
+    el.style.setProperty('--rows', Math.max(3, Math.ceil(card.length / 3)));   // the card is 3 wide; rows shrink so every button shows
     el.innerHTML = card.map((b, i) => `<button class="cmd" data-i="${i}"><span class="key">${b.key.toUpperCase()}</span><span class="lbl">${b.label}</span><span class="sub"></span></button>`).join('');
   }
   card.forEach((b, i) => {
     const btn = el.children[i], sub = btn.lastChild;
-    const cls = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '');
+    const cls = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '') + (ICONS.has(b.icon) ? '' : ' noic');
     if (btn.className !== cls) btn.className = cls;
     if (btn.title !== (b.tip || '')) btn.title = b.tip || '';
+    if (btn.dataset.icon !== b.icon) {                                  // picture follows the button's key, not its wording
+      btn.dataset.icon = b.icon;
+      if (ICONS.has(b.icon)) btn.style.setProperty('--pic', 'url(assets/icons/' + b.icon + '.png)'); else btn.style.removeProperty('--pic');
+    }
     if (btn._sub !== b.sub) { btn._sub = b.sub; sub.innerHTML = b.sub || ''; }
   });
 
