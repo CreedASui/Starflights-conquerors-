@@ -70,6 +70,10 @@ Types without a line keep their placeholder from `BUILD` in `js/models.js`. The 
 | A9 | `shipyard` | Shipyard | 40 | Open construction frame, two long gantry arms with cranes, half-built hull ribs inside |
 | A10 | `lab` | Research Lab | 30 | Cluster of domes with a large dish antenna (node `spin`) |
 | A11 | `turret` | Defense Turret | 18 | Small armoured base with a twin-barrel laser top that rotates (node `head`) |
+| A13 | `lancer` | Lancer | 16 | Self-propelled artillery: low chassis, one barrel twice the length of the hull, fold-out outrigger legs for firing |
+| A14 | `warden` | Warden | 12 | Round repair tender, two welding arms at the front, green repair emitter between them (node `core`) |
+| A15 | `picket` | Picket | 9 | Needle-thin scout under a large spinning sensor dish (node `spin`) |
+| A16 | `solar` | Solar Array | 24 | Sun collector: small hub with four wide golden panels and a glowing collector lens (node `core`) |
 | A12 | `aegis` | Aegis Pylon | 22 | Tall slim pylon, three emitter prongs around a bright shield crystal at the top (node `core`) |
 
 ## B. Models: Driftwake Caravan
@@ -89,6 +93,11 @@ The packed file key ends in `_p`.
 | B8 | `foundry`, `foundry_p` | Foundry Barge | 38 | Floating shipyard. Anchored: unfolded slipway with cranes. Packed: folded flat on the deck |
 | B9 | `chartroom`, `chartroom_p` | Chartroom | 28 | Navigator's ship. Anchored: a large rotating star-chart orrery (node `spin`) raised on a mast. Packed: orrery lowered and covered |
 | B10 | `gunraft`, `gunraft_p` | Gun Raft | 18 | Small raft with one big gun (node `head`). Anchored: stabiliser spikes out. Packed: gun locked forward |
+| B12 | `sower` | Sower | 12 | Flat minelayer barge with a rack of round mines on the stern |
+| B13 | `driftmine` | Drift Mine | 6 | Small dark spiked mine with one team-colour warning light (node `core`) |
+| B14 | `harpooner` | Harpooner | 12 | Slim marksman ship built around one very long harpoon rail, tall sail fin |
+| B15 | `squall` | Squall | 13 | Storm ship: ring of wind vanes spinning (node `spin`) around a pale glowing storm core (node `core`) |
+| B16 | `sunsail`, `sunsail_p` | Sunsail | 24 | Sun collector raft. Anchored: one huge golden sail spread to the sun. Packed: sail furled along the mast |
 | B11 | `veil`, `veil_p` | Veil Raft | 22 | Raft carrying a shield lantern (node `core`). Anchored: four emitter petals open. Packed: petals closed |
 
 ## C. Models: The Marrow
@@ -108,6 +117,11 @@ Marrow stations grow **inside an asteroid**, so each station model is a rock wit
 | C9 | `cradle` | Cradle | 30 | Asteroid covered in egg pods around a birthing opening |
 | C10 | `deepvein` | Deepvein | 26 | Asteroid wrapped in thick pulsing veins and a crystal growth (node `core`) |
 | C11 | `spine` | Spine | 18 | Asteroid with a single long barbed launcher spine that aims (node `head`) |
+| C13 | `leech` | Leech | 11 | Long segmented parasite with a ring mouth of teeth |
+| C14 | `lurk` | Lurk | 12 | Low flat ambusher with a fan of long back spines. It is drawn flattened to a third of its height when burrowed |
+| C15 | `brood` | Broodmother | 18 | Bloated living carrier covered in egg sacs, birthing opening at the front |
+| C16 | `larva` | Larva | 6 | Tiny short-lived biter, mostly jaws |
+| C17 | `sunroot` | Sunroot | 20 | Sun collector: golden fronds opening like a flower toward the light, growing out of a rock |
 | C12 | `carapace` | Carapace | 22 | Asteroid under a ribbed bone shell with a glowing gland in the middle (node `core`) |
 
 ## D. Models: neutral objects
@@ -122,6 +136,24 @@ Asteroids should come in **6 variants** each so fields do not look repeated: sav
 | D2 | `crystal` | Crystal asteroid | Dark rock with bright cyan crystal shards growing out of it |
 | D3 | `wreck` | Wreck | Twisted, scorched ship debris, no faction markings |
 | D4 | `hulk` | Derelict hulk | Large ancient dead freighter, broken in the middle, cargo spilling out |
+
+## D2. Suns, planets and dust
+
+These are drawn by `js/space.js`, not by `MODEL_FILES`. Each is painted in code by a `...Tex()` function at the top of
+that file; replace the function body with a texture load, keeping the code version as the fallback.
+
+| # | File | Size | Generate | Hook in `js/space.js` |
+| --- | --- | --- | --- | --- |
+| D5 | `assets/textures/sun_surface_1.jpg` to `_4.jpg` | 1024 x 512, wraps left to right | Boiling star surface with granulation and a few bright flares, no dark background. Four colours: yellow, orange, red, blue-white | `sunSurfaceTex()` |
+| D6 | `assets/textures/sun_corona.png` | 1024, transparent | Soft round corona with fine irregular rays, white centre, fully transparent edge | `glowTex()` |
+| D7 | `assets/textures/planet_1.jpg` to `planet_8.jpg` | 1024 x 512, wraps left to right | Planet surface maps: four gas giants with bands and storms, four rocky worlds (ice, desert, ocean, lava) | `planetTex()` |
+| D8 | `assets/textures/planet_ring.png` | 1024, transparent | Top-down planetary ring: many thin concentric bands with gaps, empty centre | `ringTex()` |
+| D9 | `assets/textures/dust_1.png` to `dust_3.png` | 1024, transparent | Top-down brown-grey dust cloud, wispy, soft edges | `dustTex()` |
+| D10 | `assets/textures/galaxy.png` | 1024, transparent | Distant spiral galaxy seen at a slight angle, bright core, faint blue arms | `galaxyTex()` |
+| D11 | `assets/textures/nebula_1.png` to `nebula_6.png` | 1024, transparent | Wispy emission nebulae with filaments and dark lanes, each in two related colours, transparent edges | `cloudTex()` |
+
+Also wanted here: a shader for the sun (animated surface, flickering corona, occasional prominence arcs) and an
+atmosphere rim shader for planets. Hook: section 4 and section 6 of `buildSpace()`.
 
 ## E. Textures and backdrop
 
@@ -199,6 +231,28 @@ The simulation calls `addFx(type, x, y, options)` for one-off effects; they are 
 | G24 | Broadside (Leviathan) | All six turrets firing continuous beams with muzzle flashes |
 | G25 | Devour (Worldeater) | The asteroid is dragged into the maw and crushed; green healing pulse across the body |
 | G26 | Worldeater eruption | Body cracks with light from inside, then a huge blast with flying rock |
+
+**Specialist units**
+
+| # | Effect | Request |
+| --- | --- | --- |
+| G40 | Lancer shell | Slow, heavy glowing shell on a visible arc with a long smoke trail and a large ground-burst on impact |
+| G41 | Warden repair | Green welding beam with sparks at the hull being mended. Hook: `updateFeatures()` calls `addFx('laser', ...)` in green |
+| G42 | Picket mark | Thin scanning cone sweeping from the dish; marked enemies get a small red bracket above them. Hook: `drawMarks()`, test `e.markedUntil > G.time` |
+| G43 | Drift Mine | Slow blink while hidden (own mines only), fast red flashing during the 0.6 s arming, sharp blast |
+| G44 | Harpooner shot | A bright lance that crosses the gap in one frame and leaves a fading streak for 0.4 s |
+| G45 | Becalm | A swirling pale-blue vortex over the area for 6 s; slowed ships trail frost streaks. Test `e.slowUntil > G.time` |
+| G46 | Leech drain | Red-pink stream flowing from the victim back to the Leech |
+| G47 | Burrow | Rock dust as the Lurk digs in; a faint shimmer outline when it is hidden; a burst of dust on its ambush volley. Test `hidden(e)` |
+| G48 | Brood birth | A sac swells and bursts on the Broodmother for each Larva; Larvae dissolve into mist when they expire |
+
+**Suns and map features**
+
+| # | Effect | Request |
+| --- | --- | --- |
+| G49 | Sun collectors | A thin stream of golden light flowing from the sun into each working collector; panels and sails glow brighter while collecting |
+| G50 | Corona burn | Ships inside the corona glow orange, smoke, and shed sparks |
+| G51 | Dust cloud | Slow drifting volumetric look with motes that catch the light; ships inside are slightly dimmed |
 
 **Space events** (hooks: `syncEvents()` for 3D objects, `drawEvent()` for the warning markers)
 

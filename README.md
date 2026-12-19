@@ -39,6 +39,7 @@ Stations covered by two fields are reinforced. Kill a Reactor and everything it 
 - **Brace** (Frigate, Battlecruiser): lock in place for more range and less damage taken.
 - **Overcharge** (Reactor): stations in the field work 50% faster for 20 s, then the Reactor goes dark for 15 s.
 - **Bulkheads** (Command Station): nearby stations take half damage for 8 s.
+- Specialists: **Lancer** (artillery that braces by itself and shells from very far away, but cannot hit anything close), **Warden** (unarmed repair ship), **Picket** (unarmed scout: enemies near it take 25% more damage, and it reveals hidden units).
 - Shield: **Aegis Pylon**. Supreme unit: **Sovereign**, a dreadnought with a siege cannon and an orbital **Barrage**.
 
 ### Driftwake Caravan: a base that flies
@@ -48,6 +49,7 @@ Haulers anchor right beside the rocks, and Tugs salvage wrecks twice as fast.
 
 - Ships: Tug, Skiff (fires while moving, double damage to workers), Cutter, Windjammer.
 - **Slipstream** (Ark): nearby ships move 60% faster for 6 s with weapons offline. An escape tool.
+- Specialists: **Sower** (lays hidden Drift Mines), **Harpooner** (long-range marksman, +60% against capital ships and supreme units), **Squall** (unarmed; **Becalm** slows enemy ships in an area to a quarter speed).
 - Shield: **Veil Raft** (works only while anchored). Supreme unit: **Leviathan**, six beams at once, with a **Broadside** that triples its fire rate.
 
 ### The Marrow: a hive inside the rocks
@@ -57,6 +59,7 @@ Grubs burrow into asteroids and grow into stations; the Grub is consumed. Bores 
 - Swarm: Mite pairs, Shard pairs, the Maw, and the **Fuse**, a suicide drone that arms and explodes.
 - **Gorge** (Bore): triple yield for 15 s, but it takes double damage.
 - **Slingstone** (Bore): hurl the Bore and its rock across the map as an area bomb.
+- Specialists: **Leech** (heals itself for the damage it deals), **Lurk** (**Burrow** to turn invisible; its first volley from hiding deals 2.5 times the damage), **Broodmother** (births free, short-lived Larvae while it fights).
 - Shield: **Carapace**. Supreme unit: **Worldeater**, a living moon that chews through stations, **Devours** asteroids to heal and erupts when it dies.
 
 ## Shields and supreme units
@@ -66,6 +69,19 @@ Grubs burrow into asteroids and grow into stations; the Grub is consumed. Bores 
   A shield that is not being hit recharges after 5 seconds.
 - Each faction has one supreme unit. It costs 1300 to 1500 ore and 800 to 900 crystal, takes 10 supply and two minutes to build,
   and can break a defended base on its own.
+
+## Suns, dust and debris
+
+- **Suns** sit in neutral space. A sun collector built in the band around a sun gives 1 crystal per second forever.
+  Each sun has room for four collectors, shared by all players, so suns are worth fighting over. Ships inside the corona burn.
+  - Meridian Charter: **Solar Array** (built by a Miner Drone, needs no power field).
+  - Driftwake Caravan: **Sunsail** (built at the Ark, flown to the sun and anchored).
+  - The Marrow: **Sunroot** (grown by a Grub in one of the ember rocks that circle every sun; it does not eat the rock).
+- **Dust clouds**: ships inside take 30% less damage.
+- **Debris fields**: neutral wreckage that harvesters can salvage for ore.
+- Hidden units (Drift Mines, burrowed Lurks) are only seen from very close, or by a Picket.
+
+The backdrop of nebulae, planets, a galaxy and bright stars is decoration and changes with the map seed.
 
 ## Space events
 
@@ -106,6 +122,8 @@ Every game generates a new random map. The **Map layout** section of the menu co
 | Home field | Small, Normal, Large (asteroids next to each start) |
 | Rich centre field | Yes / No |
 | Starting ore | 50, 150, 500, 2000 |
+| Suns | None, Few, Normal, Many |
+| Dust and debris | None, Normal, Lots |
 | Space events | Off, Calm, Normal, Chaotic |
 | Map seed | Leave blank for a new map each game, or type a number or word to get the same map again |
 
@@ -133,9 +151,11 @@ All of these numbers are in `DIFFICULTY` in `js/config.js`.
 | --- | --- |
 | `js/config.js` | All game data: map sizes and options, factions, units, stations, abilities, events, difficulty, `LIGHTING`, `MODEL_FILES` |
 | `js/game.js` | Simulation: map generation, orders, movement, combat, shields, abilities, economy, fog of war |
+| `js/features.js` | Suns, dust clouds, debris, and the specialist unit rules (repair, marking, mines, hidden units, spawners) |
 | `js/events.js` | Space events |
 | `js/ai.js` | Computer opponents |
 | `js/models.js` | Placeholder 3D models, one builder per unit and station type |
+| `js/space.js` | Backdrop (nebulae, planets, galaxy, stars), suns and dust clouds |
 | `js/render.js` | three.js scene, camera, lighting, effects, fog, HUD overlay, minimap |
 | `js/ui.js` | Mouse / keyboard input, selection, command card |
 | `js/main.js` | Menu and main loop |
