@@ -6,13 +6,19 @@ let acc = 0, last = 0, frame = 0, endShown = false;
 
 function startGame() {
   const map = document.querySelector('input[name=map]:checked').value;
-  newGame({ map, ai: +$('aiCount').value, difficulty: $('difficulty').value });
+  const gen = {}; for (const k in MAP_OPTIONS) gen[k] = $('opt_' + k).value;
+  const seedText = $('seed').value.trim();
+  let seed = 0;                                   // blank = new random map; text is hashed so any word works
+  if (/^\d+$/.test(seedText)) seed = +seedText % 2147483647;
+  else for (const ch of seedText) seed = (seed * 31 + ch.charCodeAt(0)) % 2147483647;
+  newGame({ map, ai: +$('aiCount').value, difficulty: $('difficulty').value, gen, seed });
   UI.sel = []; UI.mode = null; UI.groups = {}; UI.cardSig = '?'; UI.paused = false; endShown = false;
   cam.zoom = 1;
   const p = G.players[G.human]; centerCam(p.start.x, p.start.y);
   $('menu').style.display = 'none'; $('end').style.display = 'none'; $('paused').style.display = 'none';
   $('hud').style.display = 'block';
-  say('Mission start: ' + MAP_SIZES[map].label + ' sector, ' + (G.players.length - 1) + ' rival fleet(s)');
+  say('Mission start: ' + MAP_SIZES[map].label + ' sector, ' + (G.players.length - 1) + ' rival fleet(s) · map seed ' + G.seed);
+  $('seedLabel').textContent = 'Seed ' + G.seed;
 }
 function showMenu() { G = null; $('menu').style.display = 'flex'; $('end').style.display = 'none'; $('hud').style.display = 'none'; }
 
@@ -46,6 +52,17 @@ window.addEventListener('load', () => {
   initRender(); initUI();
   document.querySelectorAll('input[name=map]').forEach(r => r.addEventListener('change', syncAiOptions));
   syncAiOptions();
+  const box = $('mapOptions');
+  for (const k in MAP_OPTIONS) {
+    const o = MAP_OPTIONS[k], lab = document.createElement('label'), sel = document.createElement('select');
+    lab.className = 'field'; lab.textContent = o.label; sel.id = 'opt_' + k;
+    for (const c in o.choices) sel.add(new Option(o.choices[c], c));
+    sel.value = o.def; lab.appendChild(sel); box.appendChild(lab);
+  }
+  $('randomize').addEventListener('click', () => {
+    for (const k in MAP_OPTIONS) { if (k === 'startRes') continue; const ks = Object.keys(MAP_OPTIONS[k].choices); $('opt_' + k).value = ks[Math.floor(Math.random() * ks.length)]; }
+    $('seed').value = '';
+  });
   $('start').addEventListener('click', startGame);
   $('toMenu').addEventListener('click', showMenu);
   $('quit').addEventListener('click', showMenu);

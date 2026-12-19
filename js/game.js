@@ -21,7 +21,8 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 function newGame(opts) {
   const ms = MAP_SIZES[opts.map];
-  const R = makeRng(opts.seed || (Date.now() & 0xffffff));
+  const seed = opts.seed || (1 + Math.floor(Math.random() * 999999));
+  const R = makeRng(seed);
   const nPlayers = 1 + Math.min(opts.ai, ms.maxAI);
   const diff = DIFFICULTY[opts.difficulty] || DIFFICULTY.normal;
   const fw = Math.ceil(ms.size / FOG_CELL);
@@ -31,46 +32,83 @@ function newGame(opts) {
     fog: { w: fw, visible: new Uint8Array(fw * fw), explored: new Uint8Array(fw * fw), t: 0, dirty: true },
     checkT: 0,
   };
+  // --- map generator settings (see MAP_OPTIONS in config.js)
+  const gen = {}; for (const k in MAP_OPTIONS) gen[k] = (opts.gen && opts.gen[k] in MAP_OPTIONS[k].choices) ? opts.gen[k] : MAP_OPTIONS[k].def;
+  const val = k => MAP_OPTIONS[k].v[gen[k]];
+  G.gen = gen; G.seed = seed; G.rich = val('rich');
+  const crystalN = n => Math.max(gen.crystal === 'scarce' ? 0 : 1, Math.round(n * val('crystal')));
+
   const c = ms.size / 2, rad = ms.size / 2 - 520, a0 = R() * Math.PI * 2;
   const starts = [];
-  for (let i = 0; i < nPlayers; i++) {
-    const ang = a0 + i * Math.PI * 2 / nPlayers;
-    const px = c + Math.cos(ang) * rad, py = c + Math.sin(ang) * rad;
-    starts.push({ x: px, y: py });
+  if (gen.layout === 'scattered') {
+    // random spots, as far apart as the map allows
+    let minD = ms.size * 1.1 / Math.sqrt(nPlayers), tries = 0;
+    while (starts.length < nPlayers) {
+      const x = 520 + R() * (ms.size - 1040), y = 520 + R() * (ms.size - 1040);
+      if (starts.every(s => Math.hypot(s.x - x, s.y - y) >= minD)) starts.push({ x, y });
+      else if (++tries % 40 === 0) minD *= 0.93;
+    }
+  } else {
+    for (let i = 0; i < nPlayers; i++) {
+      const ang = a0 + i * Math.PI * 2 / nPlayers;
+      starts.push({ x: c + Math.cos(ang) * rad, y: c + Math.sin(ang) * rad });
+    }
+  }
+  starts.forEach((st, i) => {
+    const px = st.x, py = st.y, ang = Math.atan2(py - c, px - c);
     G.players.push({
       id: i, color: PLAYER_COLORS[i], name: PLAYER_NAMES[i], isAI: i > 0, alive: true,
-      res: { ore: START_RES.ore, crystal: START_RES.crystal }, gather: i > 0 ? diff.gather : 1,
+      res: { ore: val('startRes'), crystal: 0 }, gather: i > 0 ? diff.gather : 1,
       alert: null, start: { x: px, y: py },
       ai: { t: R() * diff.think, think: diff.think, wave: diff.wave, grace: diff.grace, attacking: false, target: null },
     });
     const cmd = spawn('building', 'command', i, px, py);
     cmd.built = true; cmd.progress = 1;
     // home asteroid field: an arc behind the base (away from map centre)
-    asteroidArc(px, py, ang, 290, 8, 2, R);
+    asteroidArc(px, py, ang, 290, val('home'), Math.max(1, crystalN(2)), R);
     for (let k = 0; k < 5; k++) {
       const a = ang + Math.PI + (k - 2) * 0.35;
       spawn('unit', 'miner', i, px + Math.cos(a) * 80, py + Math.sin(a) * 80);
     }
-  }
-  // expansion fields
+  });
+
+  // --- neutral asteroids
   const fields = starts.map(s => ({ x: s.x, y: s.y, r: 800 }));
-  fields.push({ x: c, y: c, r: 500 });
-  asteroidArc(c, c, R() * 6.28, 250, 6, 5, R);       // rich centre field
-  let tries = 0, made = 0;
-  while (made < ms.fields && tries++ < 600) {
+  if (gen.centre === 'on' && !starts.some(s => Math.hypot(s.x - c, s.y - c) < 900)) {
+    fields.push({ x: c, y: c, r: 500 });
+    asteroidArc(c, c, R() * 6.28, 250, 6, Math.max(2, crystalN(5)), R);
+  }
+  const nFields = Math.max(1, Math.round(ms.fields * val('fields')));
+  const share = { clusters: [1, 0, 0], belt: [0.15, 0.85, 0], scattered: [0, 0, 1], mixed: [0.4, 0.3, 0.3] }[gen.pattern];
+  const crystalChance = 0.16 * val('crystal');
+  const freeSpot = (x, y) => x > 80 && y > 80 && x < ms.size - 80 && y < ms.size - 80 &&
+    !starts.some(s => Math.hypot(s.x - x, s.y - y) < 460) && !G.ents.some(e => Math.hypot(e.x - x, e.y - y) < e.r + 50);
+  const rock = (x, y) => { if (freeSpot(x, y)) spawn('asteroid', R() < crystalChance ? 'crystal' : 'ore', -1, x, y); };
+
+  let tries = 0, made = 0;                                   // clusters: arcs with room for a station inside
+  const nClusters = Math.round(nFields * share[0]);
+  while (made < nClusters && tries++ < 600) {
     const x = 350 + R() * (ms.size - 700), y = 350 + R() * (ms.size - 700);
     if (fields.some(f => Math.hypot(f.x - x, f.y - y) < f.r + 250)) continue;
     fields.push({ x, y, r: 520 });
-    asteroidArc(x, y, R() * 6.28, 250, 5 + Math.floor(R() * 3), 1 + Math.floor(R() * 2), R);
+    asteroidArc(x, y, R() * 6.28, 250, 5 + Math.floor(R() * 3), crystalN(1 + Math.floor(R() * 2)), R);
     made++;
   }
-  // lone drifting rocks
-  for (let i = 0; i < ms.size / 260; i++) {
+  const nBelt = Math.round(nFields * share[1] * 7);          // belt: rings of rock around the centre
+  const rings = ms.size > 6000 ? [0.4, 0.75] : [0.58];
+  for (let i = 0; i < nBelt; i++) {
+    const ring = rings[i % rings.length] * (ms.size / 2 - 300), a = R() * 6.28, rr = ring + (R() + R() - 1) * 190;
+    rock(c + Math.cos(a) * rr, c + Math.sin(a) * rr);
+  }
+  const nLoose = Math.round(nFields * share[2] * 7);         // scattered: loose rocks everywhere
+  for (let i = 0; i < nLoose; i++) rock(100 + R() * (ms.size - 200), 100 + R() * (ms.size - 200));
+
+  // small drifting rocks, in every pattern
+  for (let i = 0; i < ms.size / 260 * val('fields'); i++) {
     const x = 100 + R() * (ms.size - 200), y = 100 + R() * (ms.size - 200);
-    if (starts.some(s => Math.hypot(s.x - x, s.y - y) < 420)) continue;
-    if (G.ents.some(e => Math.hypot(e.x - x, e.y - y) < e.r + 60)) continue;
-    const a = spawn('asteroid', R() < 0.85 ? 'ore' : 'crystal', -1, x, y);
-    a.amount = 200 + Math.floor(R() * 300); a.r *= 0.7;
+    if (!freeSpot(x, y)) continue;
+    const a = spawn('asteroid', R() < crystalChance ? 'crystal' : 'ore', -1, x, y);
+    a.amount = Math.round((200 + Math.floor(R() * 300)) * G.rich); a.maxAmount = a.amount; a.r *= 0.7;
   }
   for (let i = 0; i < ms.size / 700; i++) {
     G.nebulae.push({ x: R() * ms.size, y: R() * ms.size, r: 400 + R() * 700, hue: Math.floor(180 + R() * 160) });
@@ -105,7 +143,7 @@ function spawn(kind, type, owner, x, y) {
   } else if (kind === 'building') {
     Object.assign(e, { built: false, progress: 0, queue: [], prodT: 0, rally: null, acqT: 0, aim: null, angle: 0 });
   } else {
-    e.amount = def.amount; e.maxAmount = def.amount;
+    e.amount = e.maxAmount = Math.round(def.amount * (G.rich || 1));
     e.shape = []; for (let i = 0; i < 10; i++) e.shape.push(0.75 + G.rand() * 0.35);
     e.spin = (G.rand() - 0.5) * 0.1;
   }

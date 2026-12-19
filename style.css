@@ -39,7 +39,7 @@ button.ghost { background: transparent; }
   background: radial-gradient(circle at 50% 30%, #14243d, #05070d 70%); }
 .overlay.clear { display: none; background: #05070daa; }
 #paused { pointer-events: none; }
-.panel { width: min(560px, 92vw); padding: 28px 32px; background: #0d1524; border: 1px solid #24405f; border-radius: 8px; text-align: center; }
+.panel { width: min(640px, 94vw); max-height: 96vh; overflow-y: auto; padding: 22px 32px; background: #0d1524; border: 1px solid #24405f; border-radius: 8px; text-align: center; }
 .panel.small { width: min(420px, 92vw); }
 h1 { margin: 0 0 4px; font-size: 34px; letter-spacing: 1px; color: #fff; }
 h1.win { color: #5dff8a; } h1.lose { color: #ff5a4a; }
@@ -57,3 +57,7 @@ select { font: inherit; color: #dbe6f5; background: #16263c; border: 1px solid #
 #start:hover { background: #258a4d; }
 .help { margin: 0; padding: 0; list-style: none; text-align: left; color: #8fa6c2; font-size: 12.5px; }
 .help li { padding: 2px 0; } .help b { color: #dbe6f5; }
+#mapOptions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+input[type=text] { font: inherit; color: #dbe6f5; background: #16263c; border: 1px solid #2b5a8a; border-radius: 4px; padding: 7px; width: 100%; }
+#randomize { flex: none; align-self: flex-end; height: 34px; }
+h3 { margin-top: 16px; }

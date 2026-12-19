@@ -17,6 +17,18 @@ const DIFFICULTY = {
   hard:   { label: 'Hard',   gather: 1.35, wave: 12, grace: 210, think: 0.7 },
 };
 
+/* Map generator options shown in the menu. `v` is the value the generator uses. */
+const MAP_OPTIONS = {
+  layout:   { label: 'Start positions', def: 'ring',    choices: { ring: 'Ring (evenly spaced)', scattered: 'Scattered (random)' } },
+  pattern:  { label: 'Asteroid pattern', def: 'clusters', choices: { clusters: 'Clusters', belt: 'Asteroid belt', scattered: 'Scattered rocks', mixed: 'Mixed' } },
+  fields:   { label: 'Asteroid density', def: 'normal', choices: { few: 'Sparse', normal: 'Normal', many: 'Dense' },           v: { few: 0.5, normal: 1, many: 1.7 } },
+  rich:     { label: 'Asteroid richness', def: 'normal', choices: { poor: 'Poor', normal: 'Normal', rich: 'Rich' },            v: { poor: 0.5, normal: 1, rich: 2 } },
+  crystal:  { label: 'Crystal',          def: 'normal', choices: { scarce: 'Scarce', normal: 'Normal', abundant: 'Abundant' }, v: { scarce: 0.4, normal: 1, abundant: 2 } },
+  home:     { label: 'Home field',       def: 'normal', choices: { small: 'Small', normal: 'Normal', large: 'Large' },        v: { small: 5, normal: 8, large: 12 } },
+  centre:   { label: 'Rich centre field', def: 'on',    choices: { on: 'Yes', off: 'No' } },
+  startRes: { label: 'Starting ore',     def: 'normal', choices: { low: '50', normal: '150', high: '500', huge: '2000' },     v: { low: 50, normal: 150, high: 500, huge: 2000 } },
+};
+
 const PLAYER_COLORS = ['#4aa8ff', '#ff5a4a', '#59d66a', '#f2c53d', '#c06bff', '#ff8ad0', '#3fe0d0', '#ff9a3d'];
 const PLAYER_NAMES = ['You', 'Crimson Fleet', 'Verdant Pact', 'Solar Union', 'Violet Order', 'Rose Armada', 'Teal Syndicate', 'Amber Clan'];
 

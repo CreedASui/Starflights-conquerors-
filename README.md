@@ -23,6 +23,25 @@ No build step and no dependencies: open `index.html` in a browser.
 | Ctrl+1-9 / 1-9 | Save / recall a control group |
 | P, Esc | Pause, cancel |
 
+## Map generation
+
+Every game generates a new random map. The **Map layout** section of the menu controls how:
+
+| Option | Choices |
+| --- | --- |
+| Start positions | Ring (evenly spaced around the map) or Scattered (random) |
+| Asteroid pattern | Clusters, Asteroid belt, Scattered rocks, or Mixed |
+| Asteroid density | Sparse, Normal, Dense |
+| Asteroid richness | Poor, Normal, Rich (how much each asteroid holds) |
+| Crystal | Scarce, Normal, Abundant |
+| Home field | Small, Normal, Large (asteroids next to each start) |
+| Rich centre field | Yes / No |
+| Starting ore | 50, 150, 500, 2000 |
+| Map seed | Leave blank for a new map each game, or type a number or word to get the same map again |
+
+The seed of the current map is shown in the top bar. **Randomize options** rolls every layout option at once.
+The options and their values are defined in `MAP_OPTIONS` in `js/config.js`.
+
 ## Code layout
 
 | File | Contents |
