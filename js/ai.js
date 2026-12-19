@@ -41,6 +41,16 @@ function aiThink(p) {
 
   // --- economy: put idle harvesters to work, a quarter of them on crystal
   const harvesters = workers.filter(u => u.def.carry);
+  // Keep one dedicated hauler after the first yard. Existing metal reserves
+  // cover at least one supreme order before we send a worker farther afield.
+  if (count(role.yard) && harvesters.length>=5 && p.res.iridium<48 &&
+      !harvesters.some(u=>u.order?.rtype==='iridium')){
+    const m=harvesters.find(u=>!u.carry && (!u.order || (u.order.type==='harvest' && u.order.rtype==='ore')));
+    if(m){
+      const vein=nearestAsteroid(home,'iridium',G.size*.72);
+      if(vein && holeDanger(vein.x,vein.y)>600)cmdHarvest([m],vein);
+    }
+  }
   const onCrystal = harvesters.filter(m => m.order && m.order.rtype === 'crystal').length;
   let wantCrystal = count(role.yard) > 0 ? Math.floor(harvesters.length / 4) - onCrystal : 0;
   if (wantCrystal > 0) {                 // nobody is idle: move a few ore harvesters over to crystal
@@ -112,7 +122,7 @@ function aiThink(p) {
       const SU = UNITS[role.supreme];
       if (supremes < 1 && D.supremeAt && G.time > D.supremeAt && hasBuilding(p.id, SU.requires) && supFree >= SU.supply) {
         if (canAfford(p, SU.cost)) { if (!cmdTrain(y, role.supreme)) { supremes++; supFree -= SU.supply; } continue; }
-        if (p.res.ore > SU.cost.ore * 0.6 && p.res.crystal > (SU.cost.crystal || 0) * 0.6 && army.length >= 8) continue;      // close: save up instead of spending
+        if (p.res.iridium >= SU.cost.iridium && p.res.ore > SU.cost.ore * 0.6 && p.res.crystal > (SU.cost.crystal || 0) * 0.6 && army.length >= 8) continue;      // close: save up instead of spending
       }
       if (fleetSup >= fleetCap) continue;
       let r = G.rand(), pick = role.light;
@@ -123,7 +133,9 @@ function aiThink(p) {
       }
       for (const k of ['heavy', 'mid', 'extra', 'light']) {
         const w = F.ai.mix[k] || 0, t = role[k];
-        if (r < w && t && canAfford(p, UNITS[t].cost) && (!UNITS[t].requires || hasBuilding(p.id, UNITS[t].requires))) { pick = t; break; }
+        const reserve=k==='heavy' && D.supremeAt && G.time>D.supremeAt-160 && !supremes &&
+          p.res.iridium<SU.cost.iridium+UNITS[role.heavy].cost.iridium;
+        if (!reserve && r < w && t && canAfford(p, UNITS[t].cost) && (!UNITS[t].requires || hasBuilding(p.id, UNITS[t].requires))) { pick = t; break; }
         r -= w;
       }
       if (canAfford(p, UNITS[pick].cost)) { cmdTrain(y, pick); fleetSup += UNITS[pick].supply * (UNITS[pick].count || 1); }
@@ -305,7 +317,7 @@ function aiBuildMarrow(p, c) {
   const free = (pos, type, maxD) => {
     let best = null, bd = maxD;
     for (const a of G.ents) {
-      if (a.kind !== 'asteroid' || !canHost(a) || (type && a.type !== type) || a.def.gives === 'ore' && a.type === 'wreck') continue;
+      if (a.kind !== 'asteroid' || !canHost(a) || (!type && a.type==='iridium') || (type && a.type !== type) || a.def.gives === 'ore' && a.type === 'wreck') continue;
       if (holeDanger(a.x, a.y) < 480 || skip[a.id] > G.time) continue;
       if (workers.some(w => w.order && w.order.type === 'build' && w.order.host === a.id)) continue;
       const d = dist(a, pos); if (d < bd) { bd = d; best = a; }
@@ -321,6 +333,12 @@ function aiBuildMarrow(p, c) {
     if (cradles < 1 && bores >= 4) return can('cradle') ? ['cradle', spot()] : ['save'];
     const low = sup.cap - sup.used <= 3 && sup.cap < MAX_SUPPLY;
     const rock = (cradles && bores % 4 === 3 ? nearHive('crystal', 800) : null) || nearHive('ore', 800) || nearHive(null, 800) || (low ? nearHive(null, 1400) : null);
+    if(cradles && bores>=5 && p.res.iridium<48 &&
+       !blds.some(b=>b.type==='bore' && getEnt(b.host)?.type==='iridium') &&
+       !workers.some(w=>getEnt(w.order?.host)?.type==='iridium')){
+      const seam=nearHive('iridium',G.size*.72);
+      if(seam)return ['bore',seam];
+    }
     if (bores < 5 || low) { if (rock) return ['bore', rock]; }
     if (count('spine') < 1 && G.time > 150 && can('spine')) return ['spine', spot()];
     if (count('deepvein') < 1 && bores >= 7 && can('deepvein')) return ['deepvein', spot()];
@@ -427,7 +445,7 @@ function aiAbilities(p, c) {
   // Slingstone: while attacking, hurl a spent or nearly spent Bore at an enemy station in reach
   if (s.attacking && G.time - s.lastSling > 20) {
     const A = ABILITIES.slingstone;
-    const bores = c.blds.filter(b => hasAbility(b, 'slingstone') && !b.sling && (!b.host || (getEnt(b.host) || {}).amount < 400));
+    const bores = c.blds.filter(b => hasAbility(b, 'slingstone') && !b.sling && (!b.host || (getEnt(b.host)?.type!=='iridium' && (getEnt(b.host) || {}).amount < 400)));
     if (bores.length && (p.res.crystal >= A.cost.crystal || bores.some(b => !b.host))) {
       for (const e of G.ents) {
         if (e.owner < 0 || e.owner === p.id || e.kind !== 'building') continue;

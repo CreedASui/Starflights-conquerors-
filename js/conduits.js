@@ -2,6 +2,7 @@
 
 // Instance all solid rails, collars, cables and lit cores in two draws.
 // Only rebuild transforms when a visible network changes, never per camera pan.
+const LINK_WIDTH = .75;
 let conduits;
 function initConduits() {
   const arteries=initArteries();
@@ -34,6 +35,8 @@ function initConduits() {
       const faction=G.players[a.owner].faction,dx=(b.x-a.x)/d,dz=(b.y-a.y)/d;
       if(faction==='marrow')continue;
       function rail(t,u,offset,endOffset,height,endHeight,radius,color,lit=false) {
+        offset*=LINK_WIDTH;endOffset*=LINK_WIDTH;radius*=LINK_WIDTH;
+        height*=LINK_WIDTH;endHeight*=LINK_WIDTH;
         const m=pools[+lit].mesh;
         const x=a.x+t*dx-offset*dz,z=a.y+t*dz+offset*dx;
         axis.set((u-t)*dx-(endOffset-offset)*dz,endHeight-height,(u-t)*dz+(endOffset-offset)*dx);
@@ -189,7 +192,7 @@ function initArteries() {
           axis+=vec2(cos(twist),sin(twist))*(r+1.15+1.44*sin(bend*2.));
           r=1.09+.41*valve+.53*pulse;
         }
-        vec4 mv=modelViewMatrix*instanceMatrix*vec4(u,axis+r*dir,1.);
+        vec4 mv=modelViewMatrix*instanceMatrix*vec4(u,(axis+r*dir)*${LINK_WIDTH},1.);
         surface=normalMatrix*mat3(instanceMatrix)*vec3(0.,dir);
         viewDir=-mv.xyz;
         skin=vec4(d,offset,pulse,strand);

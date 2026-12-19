@@ -102,13 +102,13 @@ const UNITS = {
     desc: 'Mid-range missile ship. Can Brace for extra range.',
   },
   cruiser: {
-    name: 'Battlecruiser', key: 'c', cost: { ore: 300, crystal: 150 }, supply: 4, hp: 560, speed: 78, radius: 23,
+    name: 'Battlecruiser', key: 'c', cost: { ore: 300, crystal: 150, iridium: 8 }, supply: 4, hp: 560, speed: 78, radius: 23,
     buildTime: 36, sight: 460, dmg: 48, range: 310, cooldown: 1.8, weapon: 'plasma', shotSpeed: 360, splash: 45,
     requires: 'lab', ability: ['brace'],
     desc: 'Heavy capital ship with splash damage. Requires a Research Lab.',
   },
   sovereign: {
-    name: 'Sovereign', key: 'v', cost: { ore: 1500, crystal: 900 }, supply: 10, hp: 6500, speed: 46, radius: 56,
+    name: 'Sovereign', key: 'v', cost: { ore: 1500, crystal: 900, iridium: 32 }, supply: 10, hp: 6500, speed: 46, radius: 56,
     buildTime: 120, sight: 560, dmg: 170, range: 430, cooldown: 2.4, weapon: 'plasma', shotSpeed: 340, splash: 110,
     requires: 'lab', supreme: true, ability: ['barrage'],
     desc: 'SUPREME UNIT. Dreadnought with a siege cannon and an orbital Barrage. Requires a Research Lab.',
@@ -146,13 +146,13 @@ const UNITS = {
     desc: 'Fast missile ship.',
   },
   windjammer: {
-    name: 'Windjammer', key: 'w', cost: { ore: 280, crystal: 140 }, supply: 4, hp: 440, speed: 100, radius: 22,
+    name: 'Windjammer', key: 'w', cost: { ore: 280, crystal: 140, iridium: 8 }, supply: 4, hp: 440, speed: 100, radius: 22,
     buildTime: 34, sight: 460, dmg: 40, range: 280, cooldown: 1.7, weapon: 'plasma', shotSpeed: 380, splash: 40,
     requires: 'chartroom',
     desc: 'Quick capital ship. Requires an anchored Chartroom.',
   },
   leviathan: {
-    name: 'Leviathan', key: 'l', cost: { ore: 1400, crystal: 850 }, supply: 10, hp: 6000, speed: 72, radius: 54,
+    name: 'Leviathan', key: 'l', cost: { ore: 1400, crystal: 850, iridium: 32 }, supply: 10, hp: 6000, speed: 72, radius: 54,
     buildTime: 115, sight: 600, dmg: 15, range: 310, cooldown: 0.4, weapon: 'laser', salvo: 6, moveFire: true,
     requires: 'chartroom', supreme: true, ability: ['broadside'],
     desc: 'SUPREME UNIT. Gunship that fires six beams at once, even while moving. Requires a Chartroom.',
@@ -200,7 +200,7 @@ const UNITS = {
     desc: 'Suicide drone. Arms for 1 second, then blasts everything nearby.',
   },
   maw: {
-    name: 'Maw', key: 'w', cost: { ore: 260, crystal: 120 }, supply: 4, hp: 620, speed: 85, radius: 22,
+    name: 'Maw', key: 'w', cost: { ore: 260, crystal: 120, iridium: 8 }, supply: 4, hp: 620, speed: 85, radius: 22,
     buildTime: 32, sight: 420, dmg: 30, range: 150, cooldown: 0.8, weapon: 'laser', requires: 'deepvein',
     desc: 'Short-range brawler with a huge hull. Requires a Deepvein.',
   },
@@ -226,7 +226,7 @@ const UNITS = {
     desc: 'Short-lived biter born from a Broodmother.',
   },
   worldeater: {
-    name: 'Worldeater', key: 'e', cost: { ore: 1300, crystal: 800 }, supply: 10, hp: 8500, speed: 42, radius: 58,
+    name: 'Worldeater', key: 'e', cost: { ore: 1300, crystal: 800, iridium: 32 }, supply: 10, hp: 8500, speed: 42, radius: 58,
     buildTime: 125, sight: 520, dmg: 95, range: 190, cooldown: 0.6, weapon: 'laser', vsStation: 1.5,
     requires: 'deepvein', supreme: true, ability: ['devour'], deathBlast: { r: 230, dmg: 320 },
     desc: 'SUPREME UNIT. A living moon that chews through stations, eats asteroids to heal, and erupts when it dies. Requires a Deepvein.',
@@ -447,6 +447,8 @@ const ABILITIES = {
 };
 
 const ASTEROIDS = {
+  iridium: { name:'Iridium Vein', radius:26, amount:112, color:'#b6ff79',
+    load:2, mineTime:3, boreRate:.25, desc:'Rare metal for heavy and supreme units.' },
   relic: {name:'Research Asteroid', radius:29, amount:1, color:'#ca97ff',
     desc:'Keep an active station within 225 to gain 0.8 RP/s. Rivals in range interrupt collection.'},
   ore:     { name: 'Ore Asteroid',     radius: 24, amount: 1500, color: '#8d7b68' },
@@ -480,8 +482,8 @@ const EVENTS = {
                msg: 'Singularity detected: a black hole will cross the marked path' },
   comet:     { name: 'Comet',           hazard: false, color: '#52d9ff', weight: 3, warn: 30, speed: 140, every: 400, amount: 350, cool: 40,
                msg: 'Comet inbound: it will leave crystal fragments along its trail' },
-  flare:     { name: 'Solar flare',     hazard: true,  color: '#f2c53d', weight: 3, warn: 30, speed: 800, hpLoss: 0.2, offline: 6, shadow: 240,
-               msg: 'Solar flare incoming: shelter ships behind asteroids or stations' },
+  flare:     { name: 'Solar pulse',     hazard: true,  color: '#f2c53d', weight: 3, warn: 18, period: 8, pulses: 3, radius: 620, growth: .95,
+               msg: 'Solar pulse incoming · move ships outside the dashed ring' },
   wormhole:  { name: 'Wormhole',        hazard: false, color: '#c06bff', weight: 2, warn: 40, dur: 120, mouth: 60, trigger: 40, lock: 6, offline: 2,
                msg: 'A wormhole pair is forming: a shortcut across the map' },
   meteors:   { name: 'Meteor shower',   hazard: true,  color: '#f2c53d', weight: 3, warn: 25, dur: 20, rate: 2.5, halfLen: 800, halfWid: 250, blastR: 70, fuse: 1.2, dmg: 60, vsStation: 0.5, leave: 400,
@@ -497,7 +499,7 @@ const EVENTS = {
 ------------------------------------------------------------------- */
 const LIGHTING = {
   background: '#03050b',
-  exposure: 0.83, shadows: true, bloomStrength: 0.46, bloomRadius: 0.32, bloomThreshold: 1.28,                       // overall brightness
+  exposure: 0.83, shadows: true, bloomStrength: 0.36, bloomRadius: 0.23, bloomThreshold: 1.41,                       // overall brightness
   skyColor: '#9fb6ff', groundColor: '#1a1026', ambient: .76,     // soft fill light from above / below
   sunColor: '#ffe4bd', sun: 2.07, sunDir: [-1, .83, .33],          // the main star: colour, strength, direction (x, up, z)
   rimColor: '#8ccfff', rim: 1.34,                                   // cool back light that outlines hulls
@@ -520,7 +522,7 @@ const LIGHTING = {
    "python3 -m http.server"; opening index.html directly shows placeholders.)
 ------------------------------------------------------------------- */
 const MODEL_FILES = {
-  ...Object.fromEntries(['relic',...Object.values(BLUEPRINTS).flat(),...BLUEPRINTS.caravan.map(k=>k+'_p')]
+  ...Object.fromEntries(['iridium','relic',...Object.values(BLUEPRINTS).flat(),...BLUEPRINTS.caravan.map(k=>k+'_p')]
     .map(k=>[k,'assets/models/'+k+'.glb'])),
   aegis: 'assets/models/aegis.glb',
   ark: 'assets/models/ark.glb',

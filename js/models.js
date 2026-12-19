@@ -267,6 +267,10 @@ const BUILD = {
     for (let i = 0; i < 5; i++) { const a = i * 1.257; P(g, 'cone', mat('#d8a63a', { metalness: 0.2, roughness: 0.6, emissive: '#5a3a00', emissiveIntensity: 0.6 }), r * 0.3, r * 1.4, r * 0.3, Math.cos(a) * r * 0.45, r * 1.2, Math.sin(a) * r * 0.45, Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5); }
     g.userData.core = P(g, 'sph', team, r * 0.35, r * 0.35, r * 0.35, 0, r * 0.9); P(g, 'lump', FLESHM(), r * 0.6, r * 0.4, r * 0.6, 0, r * 0.6);
   },
+  iridium(g,r,team,e) {
+    P(g,GEO.rocks[e.id%6],mat('#566674'),r,r,r);
+    for(let j=-2;j<=2;j++)P(g,'hex',glow('#b6ff79',.6),r*.17,r*.41,r*.19,r*j*.29,r*.57,0,.45);
+  },
   ore(g, r, team, e) {
     P(g, GEO.rocks[e.id % 6], mat('#6a5a49', { metalness: 0.15, roughness: 0.95 }), r * 1.1, r * 1.1, r * 1.1);
     for (let i = 0; i < 3; i++) P(g, 'box', mat('#d1b086', { metalness: 0.8, roughness: 0.3 }), r * 0.2, r * 0.2, r * 0.2, Math.cos(i * 2.1 + e.id) * r * 0.55, r * 0.45, Math.sin(i * 2.1 + e.id) * r * 0.55, i, i, 0);

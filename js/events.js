@@ -116,31 +116,24 @@ const EVENT_IMPL = {
     },
   },
 
-  /* A wave sweeps the whole map from one side. Ships caught in the open lose hull and their weapons
-     shut down; anything in the shadow of an asteroid or station is safe. */
+  // One seeded star expands and contracts. Its normal corona handles all
+  // damage and knockback, including ships entering after the first pulse.
   flare: {
-    place(ev, R) { ev.dir = Math.floor(R() * 4); ev.pos = -200; return true; },     // 0: moving +y, 1: -y, 2: +x, 3: -x
-    start(ev) { ev.t = (G.size + 400) / EVENTS.flare.speed; ev.total = ev.t; },
-    tick(ev) {
-      const C = EVENTS.flare, prev = ev.pos;
-      ev.pos = -200 + (G.size + 400) * (1 - ev.t / ev.total);
-      const vert = ev.dir < 2, flip = ev.dir % 2 === 1;
-      const along = e => { const v = vert ? e.y : e.x; return flip ? G.size - v : v; };
-      const side = e => vert ? e.x : e.y;
-      for (const u of G.ents) {
-        if (u.kind !== 'unit' || u.dead) continue;
-        const a = along(u); if (a <= prev || a > ev.pos) continue;
-        let safe = false;
-        for (const ob of near(u.x, u.y, C.shadow + 60)) {
-          if (ob.kind === 'unit') continue;
-          const up = a - along(ob);
-          if (up > 0 && up <= C.shadow + ob.r && Math.abs(side(ob) - side(u)) <= ob.r + 20) { safe = true; break; }
-        }
-        if (safe) continue;
-        u.hp = Math.max(1, u.hp - u.maxHp * C.hpLoss); u.offUntil = Math.max(u.offUntil, G.time + C.offline); u.lastHit = G.time;
-        addFx('hit', u.x, u.y, { life: 0.4 });
-      }
+    place(ev,R) {
+      if(!G.suns.length)return false;
+      ev.star=G.suns[Math.floor(R()*G.suns.length)];
+      ev.x=ev.star.x; ev.y=ev.star.y;
+      return true;
     },
+    start(ev) {
+      ev.t=ev.total=EVENTS.flare.period*EVENTS.flare.pulses;
+      ev.star.pulse=0;
+    },
+    tick(ev) {
+      const phase=(ev.total-ev.t)/EVENTS.flare.period;
+      ev.star.pulse=.5-.5*Math.cos(2*Math.PI*phase);
+    },
+    end(ev) { delete ev.star.pulse; },
   },
 
   /* Two linked mouths: a ship entering one leaves the other. A temporary shortcut. */
@@ -274,6 +267,7 @@ function announceEvent() {
   for (const k in EVENTS) {
     const C = EVENTS[k];
     if (k === E.last) continue;
+    if (k === 'flare' && (!G.suns.length || G.events.some(ev=>ev.type==='flare'))) continue;
     if (C.hazard && (G.time < rate.hazardsFrom || (hazardLive && !rate.overlap))) continue;
     if (k === 'blackhole' && (G.time < rate.holeFrom || G.time - E.lastHole < rate.holeGap || G.events.some(ev => ev.type === 'blackhole'))) continue;
     for (let i = 0; i < C.weight; i++) pool.push(k);
