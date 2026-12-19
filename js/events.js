@@ -65,7 +65,7 @@ const EVENT_IMPL = {
           if (d < C.pull) { const s = C.pullSpeed * (1 - d / C.pull) * dt; e.x += dx / d * s; e.y += dy / d * s; }
         } else if (e.kind === 'building') {
           if (d < C.burnR + e.r) damage(e, C.burn * dt / takenMult(e), null, true);   // gravity ignores shields
-        } else if (d < C.capture && !e.host && !e.held && !e.ember) {      // a sun keeps its ember rocks
+        } else if (d < C.capture && !e.host && !e.held && !e.ember && e.type !== 'relic') {      // a sun keeps its ember rocks
           if (e.amount < C.swallowBelow || e.type === 'wreck') { kill(e); addFx('ring', e.x, e.y, { size: 20, life: 0.4, color: '#c06bff', shrink: true }); }
           else { e.held = true; e.orbA = Math.atan2(e.y - ev.y, e.x - ev.x); ev.rocks.push(e.id); }
         }
@@ -247,7 +247,7 @@ const EVENT_IMPL = {
         const x = 300 + R() * (G.size - 600), y = 300 + R() * (G.size - 600);
         let best = null, bd = 900;
         for (const a of G.ents) {
-          if (a.kind !== 'asteroid' || a.held || a.def.gives) continue;
+          if (a.kind !== 'asteroid' || a.held || a.type === 'relic' || a.def.gives) continue;
           const d = Math.hypot(a.x - x, a.y - y); if (d < bd) { bd = d; best = a; }
         }
         if (!best || !farFromStarts(best.x, best.y, 900)) continue;
@@ -259,7 +259,7 @@ const EVENT_IMPL = {
     start(ev) {
       const C = EVENTS.surge;
       ev.t = C.dur;
-      for (const a of G.ents) if (a.kind === 'asteroid' && Math.hypot(a.x - ev.x, a.y - ev.y) <= C.radius) a.surgeUntil = G.time + C.dur;
+      for (const a of G.ents) if (a.kind === 'asteroid' && a.type !== 'relic' && Math.hypot(a.x - ev.x, a.y - ev.y) <= C.radius) a.surgeUntil = G.time + C.dur;
     },
     tick() {},
   },

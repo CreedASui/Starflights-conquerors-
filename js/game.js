@@ -134,6 +134,8 @@ function newGame(opts) {
   updateShields(0);
   updateFog();
   initEvents(gen.events, seed);
+  initResearch();
+  rebuildGrid();
   return G;
 }
 
@@ -219,7 +221,7 @@ function hasBuilding(pid, type) { return G.ents.some(e => e.owner === pid && e.t
 function say(text) { G.messages.push({ text, time: G.time }); if (G.messages.length > 5) G.messages.shift(); }
 
 /* ---- asteroids: who may mine or burrow ---- */
-const minable = a => !a.host && !a.held && !(a.coolUntil > G.time);
+const minable = a => a.type !== 'relic' && !a.host && !a.held && !(a.coolUntil > G.time);
 const canHost = a => minable(a) && a.type !== 'wreck';
 function hostAt(x, y) {                       // the free asteroid under a point, for burrowing
   let best = null, bd = Infinity;
@@ -258,6 +260,7 @@ function updatePower() {
 // returns the reason a station cannot go here, or null if it can
 function placeError(btype, x, y, pid, self) {   // self: the builder being ordered, whose own pending site does not count
   const d = BUILDINGS[btype];
+  if (d.tech && !G.players[pid].tech.has(d.tech)) return 'Research ' + d.name + ' first';
   const claimed = (px, py, rr) => G.ents.some(e => e.kind === 'unit' && e !== self && !e.dead && e.order && e.order.type === 'build' &&
     Math.hypot(e.order.x - px, e.order.y - py) < rr + BUILDINGS[e.order.btype].radius);
   if (d.needsHost) {
@@ -325,7 +328,7 @@ function cmdStop(units) { for (const u of units) setOrder(u, null); }
 // returns an error string, or null on success
 function cmdBuild(u, btype, x, y) {
   const d = BUILDINGS[btype], p = G.players[u.owner];
-  if (!u.def.builder || d.faction !== p.faction) return 'Cannot build that';
+  if (!u.def.builder || !FACTIONS[p.faction].builds.includes(btype) || d.faction !== p.faction) return 'Cannot build that';
   if (d.requires && !hasBuilding(u.owner, d.requires)) return 'Requires ' + BUILDINGS[d.requires].name;
   const err = placeError(btype, x, y, u.owner, u);
   if (err) return err;
@@ -339,6 +342,8 @@ function cmdBuild(u, btype, x, y) {
 }
 function cmdTrain(b, utype) {
   const d = UNITS[utype], p = G.players[b.owner], n = d.count || 1;
+  if (!b.def.produces?.includes(utype)) return 'Cannot train that here';
+  if (d.deploysTo && BUILDINGS[d.deploysTo].tech && !p.tech.has(d.deploysTo)) return 'Research ' + BUILDINGS[d.deploysTo].name + ' first';
   if (!b.built) return 'Still under construction';
   if (b.switchT > 0) return 'Busy';
   if (!b.powered) return 'No power: build a Reactor nearby';
@@ -430,7 +435,7 @@ function cmdAbility(ents, key, target) {
         break;
       case 'devour': {
         let best = null, bd = A.range + e.r;
-        for (const a of near(e.x, e.y, A.range + e.r + 60)) { if (a.kind !== 'asteroid' || a.host || a.held) continue; const dd = dist(a, e); if (dd < bd) { bd = dd; best = a; } }
+        for (const a of near(e.x, e.y, A.range + e.r + 60)) { if (a.kind !== 'asteroid' || a.type === 'relic' || a.host || a.held) continue; const dd = dist(a, e); if (dd < bd) { bd = dd; best = a; } }
         if (!best) { err = 'No free asteroid in reach'; continue; }
         addFx('laser', e.x, e.y, { x2: best.x, y2: best.y, color: '#78ffdc', life: 0.4, wide: true });
         kill(best); e.hp = Math.min(e.maxHp, e.hp + A.heal);
@@ -475,6 +480,7 @@ function morph(e, kind, type) {
   e.kind = kind; e.type = type; e.def = kind === 'unit' ? UNITS[type] : BUILDINGS[type];
   e.r = e.def.radius; e.maxHp = e.def.hp; e.hp = e.maxHp * frac; e.aim = null; e.cd = 0;
   if (kind === 'unit') setUnitFields(e); else setBuildingFields(e, true);
+  e.linked = false; e.researchRate = 0;
   e.powered = true;          // shield strength and its collapse timer carry over a re-anchor
 }
 
@@ -873,10 +879,11 @@ function updateBuilding(b, dt) {
     }
   }
   if (!b.powered) return;
+  if (d.tech) updateResearchStation(b,p,dt);
   const rate = (b.boost ? 1.2 : 1) * (b.oc ? ABILITIES.overcharge.rate : 1);
   if (b.queue.length) {
     const ud = UNITS[b.queue[0]];
-    b.prodT += dt * rate;
+    b.prodT += dt * rate * (d.factory || 1) * (b.linked ? 1 + productionBonus(p) : 1);
     if (b.prodT >= ud.buildTime) {
       b.prodT = 0;
       const type = b.queue.shift(), n = ud.count || 1;
@@ -964,7 +971,8 @@ function isVisible(e) {
 function stepGame(dt) {
   G.time += dt;
   rebuildGrid();
-  if ((G.powerT -= dt) <= 0) { G.powerT = 0.5; updatePower(); }
+  if ((G.powerT -= dt) <= 0) { G.powerT = 0.5; updatePower(); refreshNetwork(); }
+  updateResearch(dt);
   updateShields(dt);
   for (const e of G.ents) {
     if (e.dead) continue;

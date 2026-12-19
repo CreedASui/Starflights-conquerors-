@@ -5,6 +5,7 @@ const STEP = 1 / 30;
 let acc = 0, last = 0, frame = 0, endShown = false;
 
 function startGame() {
+  closeResearch();
   const map = document.querySelector('input[name=map]:checked').value;
   const gen = {}; for (const k in MAP_OPTIONS) gen[k] = $('opt_' + k).value;
   const seedText = $('seed').value.trim();
@@ -21,7 +22,7 @@ function startGame() {
   say('You command ' + FACTIONS[p.faction].name + '. ' + MAP_SIZES[map].label + ' sector, ' + (G.players.length - 1) + ' rival fleet(s) · map seed ' + G.seed);
   $('seedLabel').textContent = 'Seed ' + G.seed;
 }
-function showMenu() { G = null; $('menu').style.display = 'flex'; $('end').style.display = 'none'; $('hud').style.display = 'none'; }
+function showMenu() { closeResearch(); G = null; $('menu').style.display = 'flex'; $('end').style.display = 'none'; $('hud').style.display = 'none'; }
 
 function syncAiOptions() {
   const map = document.querySelector('input[name=map]:checked').value, max = MAP_SIZES[map].maxAI, sel = $('aiCount');
@@ -34,7 +35,7 @@ function syncAiOptions() {
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
-  if (!G) return;
+  if (!G || researchOpen()) return;
   updateCamera(dt);
   if (!UI.paused) { acc += dt; let n = 0; while (acc >= STEP && n++ < 4) { stepGame(STEP); acc -= STEP; } if (acc > STEP) acc = 0; }
   render();

@@ -71,7 +71,7 @@ const FACTIONS = {
     roles: { supply: 'hauler', yard: 'foundry', lab: 'chartroom', turret: 'gunraft', shield: 'veil', light: 'skiff', mid: 'cutter', heavy: 'windjammer', supreme: 'leviathan', sun: 'sunsail' },
     extras: ['sower', 'harpooner', 'squall'], spawned: ['driftmine'],
     ai: { mix: { light: 0.45, mid: 0.3, heavy: 0.25 }, waveMult: 0.9 },
-    desc: 'Nomads. Every station is a ship: build it at the Ark, fly it anywhere and anchor. Fast, fragile raiders that salvage wrecks.',
+    desc: 'Alien nomads who carry entire cities between stars. Build stations at the Ark, fly them anywhere and anchor. Fast, fragile raiders salvage wrecks.',
   },
   marrow: {
     name: 'The Marrow', rule: 'burrow', hq: 'heartrock', worker: 'grub', startWorkers: 5,
@@ -79,7 +79,7 @@ const FACTIONS = {
     roles: { supply: 'bore', yard: 'cradle', lab: 'deepvein', turret: 'spine', shield: 'carapace', light: 'mite', mid: 'shard', heavy: 'maw', extra: 'fuse', supreme: 'worldeater', sun: 'sunroot' },
     extras: ['brood', 'leech', 'lurk'], spawned: ['larva'],
     ai: { mix: { light: 0.35, mid: 0.35, extra: 0.1, heavy: 0.2 }, waveMult: 1.3 },
-    desc: 'Burrowers. Grubs grow stations inside asteroids. Bores eat their rock for income and can be hurled as Slingstones. Cheap swarms and suicide Fuses.',
+    desc: 'A colony with one heartbeat. Grubs burrow into asteroids and grow connected organs. Bores feed on rock and can hurl it at enemies. Overwhelm fleets with swarms and explosive Fuses.',
   },
 };
 
@@ -259,7 +259,7 @@ const BUILDINGS = {
   lab: {
     name: 'Research Lab', key: 'l', cost: { ore: 150, crystal: 100 }, hp: 800, radius: 30, buildTime: 30, sight: 320,
     requires: 'shipyard', needsField: true,
-    desc: 'Unlocks Battlecruisers. Requires a Shipyard.',
+    desc: 'Unlocks Battlecruisers. +1 RP/s, or +1.5 when linked. Requires a Shipyard.',
   },
   turret: {
     name: 'Defense Turret', key: 't', cost: { ore: 125 }, hp: 650, radius: 18, buildTime: 16, sight: 380,
@@ -297,7 +297,7 @@ const BUILDINGS = {
   chartroom: {
     name: 'Chartroom', key: 'c', cost: { ore: 150, crystal: 100 }, hp: 600, radius: 28, buildTime: 30, sight: 320,
     requires: 'foundry', mobile: { speed: 55, radius: 18 }, ability: ['anchor'],
-    desc: 'Unlocks Windjammers while anchored. Requires an anchored Foundry Barge.',
+    desc: 'Unlocks Windjammers while anchored. +1 RP/s, or +1.5 when linked. Requires a Foundry.',
   },
   gunraft: {
     name: 'Gun Raft', key: 'g', cost: { ore: 125 }, hp: 500, radius: 18, buildTime: 16, sight: 380,
@@ -334,7 +334,7 @@ const BUILDINGS = {
   deepvein: {
     name: 'Deepvein', key: 'd', cost: { ore: 150, crystal: 100 }, hp: 700, radius: 26, buildTime: 30, sight: 320,
     supplyGive: 4, needsHost: true, requires: 'cradle',
-    desc: 'Unlocks the Maw. +4 supply. Requires a Cradle.',
+    desc: 'Unlocks the Maw. +4 supply and +1 RP/s, or +1.5 when linked. Requires a Cradle.',
   },
   spine: {
     name: 'Spine', key: 'n', cost: { ore: 100 }, hp: 550, radius: 18, buildTime: 16, sight: 380,
@@ -352,6 +352,52 @@ const BUILDINGS = {
     desc: 'Sun collector. Grow it in one of the ember rocks circling a sun for 1 crystal per second, forever. It does not eat its rock. +4 supply.',
   },
 };
+
+// Each branch has two station blueprints. Use the normal build / train / anchor
+// paths so costs, construction, destruction and fog work just like other stations.
+const BLUEPRINTS = {
+  charter: ['forge','slipway','depot','bastion'],
+  caravan: ['market','corsair','tender','tempest'],
+  marrow: ['gland','hatchery','mender','thorns']
+};
+Object.assign(BUILDINGS, {
+  forge: {name:'Ore Forge', income:{ore:1.5}, desc:'Refines interstellar dust into 1.5 ore per second while linked.'},
+  slipway: {name:'Orbital Slipway', factory:1.35, desc:'Builds Charter warships 35% faster. Ship prerequisites still apply.'},
+  depot: {name:'Repair Depot', mend:12, desc:'Repairs the most damaged friendly ship or station within 270 for 12 hull per second.'},
+  bastion: {name:'Rail Bastion', dmg:75, range:485, cooldown:2.15, weapon:'plasma', shotSpeed:660, splash:44,
+    desc:'Long-range rail artillery. Plasma bursts hit enemies within 44 of impact.'},
+  market: {name:'Drift Market', income:{crystal:0.65}, dropoff:true, desc:'A cargo drop-off that generates 0.65 crystal per second while linked.'},
+  corsair: {name:'Corsair Dock', factory:1.4, desc:'A mobile dock. Builds Caravan warships 40% faster while anchored.'},
+  tender: {name:'Fleet Tender', mend:18, mendKind:'unit', desc:'Repairs the most damaged friendly ship within 270 for 18 hull per second.'},
+  tempest: {name:'Storm Battery', dmg:14, range:355, cooldown:0.85, weapon:'laser', salvo:3,
+    desc:'Splits a broadside between up to three different targets while anchored.'},
+  gland: {name:'Sap Gland', income:{ore:1, crystal:0.35}, desc:'Grows 1 ore and 0.35 crystal per second while linked. Preserves its host rock.'},
+  hatchery: {name:'Brood Nest', factory:1.45, desc:'Hatches Marrow warships 45% faster. Heavy creatures still need a Deepvein.'},
+  mender: {name:'Mender Sac', mend:22, mendKind:'building', desc:'Regrows the most damaged neighboring station within 270 for 22 hull per second.'},
+  thorns: {name:'Thorn Crown', dmg:38, range:390, cooldown:1.25, weapon:'laser', lifesteal:0.4,
+    desc:'Drains enemy hull to heal itself for 40% of the damage dealt.'}
+});
+for (const [f, keys] of Object.entries(BLUEPRINTS)) {
+  const F = FACTIONS[f];
+  keys.forEach((k,i) => {
+    const d = BUILDINGS[k], size = [26,39,25,30][i];
+    Object.assign(d, { faction:f, tech:k, key:['i','j','m','z'][i], radius:size, sight:Math.max(360,(d.range||0)+50),
+      hp:[650,1250,780,950][i], buildTime:[18,32,22,30][i],
+      cost:[{ore:160},{ore:260,crystal:95},{ore:135,crystal:25},{ore:225,crystal:80}][i] });
+    if (d.factory) d.produces = BUILDINGS[F.roles.yard].produces.filter(u => !u.endsWith('_p'));
+    if (d.dmg) d.aims = true;
+    if (F.rule === 'anchor') {
+      d.mobile = {speed:60,radius:Math.round(size*.64)};
+      d.ability = ['anchor'];
+      BUILDINGS.ark.produces.push(k+'_p');
+    } else {
+      F.builds.push(k);
+      if (F.rule === 'grid') d.needsField = true;
+      else { d.needsHost = true; d.supplyGive = 4; }
+    }
+  });
+}
+
 
 // Tag every definition with its faction, and generate the "under way" ship form of each mobile station.
 for (const f in FACTIONS) {
@@ -401,6 +447,8 @@ const ABILITIES = {
 };
 
 const ASTEROIDS = {
+  relic: {name:'Research Asteroid', radius:29, amount:1, color:'#ca97ff',
+    desc:'Keep an active station within 225 to gain 0.8 RP/s. Rivals in range interrupt collection.'},
   ore:     { name: 'Ore Asteroid',     radius: 24, amount: 1500, color: '#8d7b68' },
   crystal: { name: 'Crystal Asteroid', radius: 20, amount: 1000, color: '#52d9ff' },
   wreck:   { name: 'Wreckage',         radius: 12, amount: 0,    color: '#9aa3ad', gives: 'ore' },
@@ -449,16 +497,16 @@ const EVENTS = {
 ------------------------------------------------------------------- */
 const LIGHTING = {
   background: '#03050b',
-  exposure: 0.83, shadows: true, bloomStrength: 0.37, bloomRadius: 0.32, bloomThreshold: 1.28,                       // overall brightness
+  exposure: 0.83, shadows: true, bloomStrength: 0.46, bloomRadius: 0.32, bloomThreshold: 1.28,                       // overall brightness
   skyColor: '#9fb6ff', groundColor: '#1a1026', ambient: .76,     // soft fill light from above / below
-  sunColor: '#fff1d6', sun: 1.52, sunDir: [-0.85, 1, 0.44],          // the main star: colour, strength, direction (x, up, z)
-  rimColor: '#5f8bff', rim: 1.06,                                   // cool back light that outlines hulls
+  sunColor: '#ffe4bd', sun: 2.07, sunDir: [-1, .83, .33],          // the main star: colour, strength, direction (x, up, z)
+  rimColor: '#8ccfff', rim: 1.34,                                   // cool back light that outlines hulls
   explosionColor: '#ffb060', explosionLight: 2.2,                   // flash cast on nearby ships by explosions
   shieldOpacity: 0.11,
   nebula: 0.11,                                                     // strength of the nebulae and colour washes in the backdrop
   sunGlow: 1.1,                                                     // light a map sun casts on ships near it
   borderColor: '#2b5a8a',
-  fov: 40, camDistance: 1500, camTilt: 1.0,                         // camera: field of view, distance at zoom 1, tilt in radians (1.57 = straight down)
+  fov: 40, camDistance: 1140, camTilt: 0.97,                         // camera: field of view, distance at zoom 1, tilt in radians (1.57 = straight down)
 };
 
 /* ------------------------------------------------------------------
@@ -472,6 +520,8 @@ const LIGHTING = {
    "python3 -m http.server"; opening index.html directly shows placeholders.)
 ------------------------------------------------------------------- */
 const MODEL_FILES = {
+  ...Object.fromEntries(['relic',...Object.values(BLUEPRINTS).flat(),...BLUEPRINTS.caravan.map(k=>k+'_p')]
+    .map(k=>[k,'assets/models/'+k+'.glb'])),
   aegis: 'assets/models/aegis.glb',
   ark: 'assets/models/ark.glb',
   ark_p: 'assets/models/ark_p.glb',
@@ -561,8 +611,8 @@ const MODEL_SCALE = {
   grub: 1.3, mite: 1.25, fuse: 1.25, lurk: 1.15, larva: 1.35, worldeater: 1.3,
   ark_p: 2, hauler_p: 1.95, foundry_p: 1.85, chartroom_p: 1.95, gunraft_p: 1.8, veil_p: 2.15, sunsail_p: 1.95,
   // stations
-  aegis: 1.45, solar: 1.4, ark: 1.9, gunraft: 1.45, sunsail: 1.4, bore: 1.1, spine: 1.45, sunroot: 1.45,
-  command: 1.15, chartroom: 1.2, veil: 1.15, heartrock: 1.2, cradle: 1.2, carapace: 1.15,
+  aegis: 1.45, solar: 1.4, ark: 1.55, gunraft: 1.45, sunsail: 1.4, bore: 1.41, spine: 1.45, sunroot: 1.45,
+  command: 1.15, chartroom: 1.2, veil: 1.15, heartrock: 1.38, cradle: 1.42, carapace: 1.36, deepvein: 1.39, hatchery: 1.36,
   // rocks and wrecks (anything not listed is drawn at 1)
   ore: 1.25, crystal: 1.35, hulk: 1.2,
 };
