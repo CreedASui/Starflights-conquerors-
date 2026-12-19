@@ -125,7 +125,7 @@ const UNITS = {
     desc: 'Unarmed repair ship. Mends the most damaged ship or station near it.',
   },
   picket: {
-    name: 'Picket', key: 'p', cost: { ore: 90, crystal: 20 }, supply: 1, hp: 90, speed: 230, radius: 9,
+    name: 'Picket', key: 'k', cost: { ore: 90, crystal: 20 }, supply: 1, hp: 90, speed: 230, radius: 9,
     buildTime: 12, sight: 680, support: true, mark: { range: 320, mult: 1.25 },
     desc: 'Unarmed scout with huge sight. Enemies near it are marked and take 25% more damage. Reveals hidden units.',
   },

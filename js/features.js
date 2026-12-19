@@ -76,15 +76,27 @@ function sunAt(x, y) {
   for (const s of G.suns) { const d = Math.hypot(s.x - x, s.y - y); if (d >= SUN.corona && d <= SUN.ring) return s; }
   return null;
 }
-const collectorsAt = s => G.ents.filter(e => !e.dead && Math.hypot(e.x - s.x, e.y - s.y) <= SUN.ring + 5 &&
-  ((e.kind === 'building' && e.def.sunYield) || (e.kind === 'unit' && e.order && e.order.type === 'build' && BUILDINGS[e.order.btype].sunYield))).length;
+// collectors at a sun: finished ones, ones a builder is on its way to place, and station-ships dropping anchor
+function collectorsAt(s, except) {
+  const at = (x, y) => Math.hypot(x - s.x, y - s.y) <= SUN.ring + 5;
+  let n = 0;
+  for (const e of G.ents) {
+    if (e.dead || e === except) continue;
+    if (e.kind === 'building') { if (e.def.sunYield && at(e.x, e.y)) n++; }
+    else if (e.kind === 'unit') {
+      if (e.order && e.order.type === 'build' && BUILDINGS[e.order.btype].sunYield && at(e.order.x, e.order.y)) n++;
+      else if (e.switchT > 0 && e.switchKind === 'anchor' && e.def.deploysTo && BUILDINGS[e.def.deploysTo].sunYield && at(e.x, e.y)) n++;
+    }
+  }
+  return n;
+}
 // why a station of this type may not stand here because of a sun (null = fine). `self` is the station-ship that is anchoring, if any.
-function sunError(btype, x, y) {
+function sunError(btype, x, y, self) {
   const d = BUILDINGS[btype];
   if (!d.needsSun) return G.suns.some(s => Math.hypot(s.x - x, s.y - y) < SUN.corona + d.radius) ? 'Too close to the sun' : null;
   const s = sunAt(x, y);
   if (!s) return G.suns.length ? 'Must be placed close to a sun' : 'There is no sun on this map';
-  if (collectorsAt(s) >= SUN.slots) return 'This sun already has ' + SUN.slots + ' collectors';
+  if (collectorsAt(s, self) >= SUN.slots) return 'This sun already has ' + SUN.slots + ' collectors';
   return null;
 }
 const inCloud = e => G.clouds.some(c => (e.x - c.x) * (e.x - c.x) + (e.y - c.y) * (e.y - c.y) < c.r * c.r);
@@ -107,7 +119,12 @@ function updateFeatures(dt) {
   for (const s of G.suns) {
     for (const e of near(s.x, s.y, SUN.corona)) {
       if (e.kind !== 'unit' || e.dead) continue;
-      if (Math.hypot(e.x - s.x, e.y - s.y) < SUN.corona) damage(e, SUN.burn * dt / takenMult(e), null, true);
+      const dx = e.x - s.x, dy = e.y - s.y, dd = Math.hypot(dx, dy) || 1;
+      if (dd >= SUN.corona) continue;
+      damage(e, SUN.burn * dt / takenMult(e), null, true);
+      if (e.dead || !e.def.speed) continue;
+      // the corona shoves ships outward and sideways, so anything flying straight at a sun slides around it
+      e.x += (dx / dd * 150 - dy / dd * 170) * dt; e.y += (dy / dd * 150 + dx / dd * 170) * dt;
     }
   }
   for (const u of G.ents) {
@@ -158,7 +175,7 @@ function updateFeatures(dt) {
         if (u.kids.length < d.spawner.max) {
           u.spawnT = d.spawner.every;
           const a = G.rand() * 6.28, k = spawn('unit', d.spawner.type, u.owner, u.x + Math.cos(a) * (u.r + 8), u.y + Math.sin(a) * (u.r + 8));
-          k.dieAt = G.time + d.spawner.life; k.order = { type: 'attack', target: t.id, auto: true, hx: u.x, hy: u.y };
+          k.dieAt = G.time + d.spawner.life; k.order = { type: 'attack', target: t.id };
           u.kids.push(k.id); addFx('ring', k.x, k.y, { size: 12, life: 0.3, color: G.players[u.owner].color });
         }
       }

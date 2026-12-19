@@ -70,5 +70,5 @@ h3 { margin-top: 16px; }
 .cmd.ab { border-color: #b08a3a; }
 .cmd.ab .key { background: #ffd27a; }
 .cmd.big { border-color: #ff8ad0; }
-#card { grid-auto-rows: 46px; }
+#card { grid-auto-rows: 40px; }
 #bottom { height: 200px; }
