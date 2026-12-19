@@ -37,6 +37,8 @@ const MAP_OPTIONS = {
   home:     { label: 'Home field',       def: 'normal', choices: { small: 'Small', normal: 'Normal', large: 'Large' },        v: { small: 5, normal: 8, large: 12 } },
   centre:   { label: 'Rich centre field', def: 'on',    choices: { on: 'Yes', off: 'No' } },
   startRes: { label: 'Starting ore',     def: 'normal', choices: { low: '50', normal: '150', high: '500', huge: '2000' },     v: { low: 50, normal: 150, high: 500, huge: 2000 } },
+  suns:     { label: 'Suns',             def: 'normal', choices: { none: 'None', few: 'Few', normal: 'Normal', many: 'Many' },         v: { none: 0, few: 0.5, normal: 1, many: 2 } },
+  details:  { label: 'Dust and debris',  def: 'normal', choices: { none: 'None', normal: 'Normal', many: 'Lots' },                    v: { none: 0, normal: 1, many: 2 } },
   events:   { label: 'Space events',     def: 'normal', choices: { off: 'Off', calm: 'Calm', normal: 'Normal', chaotic: 'Chaotic' } },
 };
 
@@ -57,22 +59,25 @@ const FOG_CELL = 100;
 const FACTIONS = {
   charter: {
     name: 'Meridian Charter', rule: 'grid', hq: 'command', worker: 'miner', startWorkers: 5,
-    builds: ['command', 'reactor', 'refinery', 'shipyard', 'lab', 'turret', 'aegis'], supplyHint: 'build Power Reactors',
-    roles: { supply: 'reactor', yard: 'shipyard', lab: 'lab', turret: 'turret', shield: 'aegis', light: 'fighter', mid: 'frigate', heavy: 'cruiser', supreme: 'sovereign' },
+    builds: ['command', 'reactor', 'refinery', 'shipyard', 'lab', 'turret', 'aegis', 'solar'], supplyHint: 'build Power Reactors',
+    roles: { supply: 'reactor', yard: 'shipyard', lab: 'lab', turret: 'turret', shield: 'aegis', light: 'fighter', mid: 'frigate', heavy: 'cruiser', supreme: 'sovereign', sun: 'solar' },
+    extras: ['lancer', 'warden', 'picket'], spawned: [],
     ai: { mix: { light: 0.3, mid: 0.4, heavy: 0.3 }, waveMult: 1.0 },
     desc: 'Builders. Stations only work inside the power grid, so Reactors chain your base outward. Sturdy ships that Brace into long-range siege lines.',
   },
   caravan: {
     name: 'Driftwake Caravan', rule: 'anchor', hq: 'ark', worker: 'tug', startWorkers: 5,
     builds: [], supplyHint: 'build Haulers',
-    roles: { supply: 'hauler', yard: 'foundry', lab: 'chartroom', turret: 'gunraft', shield: 'veil', light: 'skiff', mid: 'cutter', heavy: 'windjammer', supreme: 'leviathan' },
+    roles: { supply: 'hauler', yard: 'foundry', lab: 'chartroom', turret: 'gunraft', shield: 'veil', light: 'skiff', mid: 'cutter', heavy: 'windjammer', supreme: 'leviathan', sun: 'sunsail' },
+    extras: ['sower', 'harpooner', 'squall'], spawned: ['driftmine'],
     ai: { mix: { light: 0.45, mid: 0.3, heavy: 0.25 }, waveMult: 0.9 },
     desc: 'Nomads. Every station is a ship: build it at the Ark, fly it anywhere and anchor. Fast, fragile raiders that salvage wrecks.',
   },
   marrow: {
     name: 'The Marrow', rule: 'burrow', hq: 'heartrock', worker: 'grub', startWorkers: 5,
-    builds: ['bore', 'cradle', 'deepvein', 'spine', 'carapace', 'heartrock'], supplyHint: 'grow more stations',
-    roles: { supply: 'bore', yard: 'cradle', lab: 'deepvein', turret: 'spine', shield: 'carapace', light: 'mite', mid: 'shard', heavy: 'maw', extra: 'fuse', supreme: 'worldeater' },
+    builds: ['bore', 'cradle', 'deepvein', 'spine', 'carapace', 'heartrock', 'sunroot'], supplyHint: 'grow more stations',
+    roles: { supply: 'bore', yard: 'cradle', lab: 'deepvein', turret: 'spine', shield: 'carapace', light: 'mite', mid: 'shard', heavy: 'maw', extra: 'fuse', supreme: 'worldeater', sun: 'sunroot' },
+    extras: ['brood', 'leech', 'lurk'], spawned: ['larva'],
     ai: { mix: { light: 0.35, mid: 0.35, extra: 0.1, heavy: 0.2 }, waveMult: 1.3 },
     desc: 'Burrowers. Grubs grow stations inside asteroids. Bores eat their rock for income and can be hurled as Slingstones. Cheap swarms and suicide Fuses.',
   },
@@ -108,6 +113,22 @@ const UNITS = {
     requires: 'lab', supreme: true, ability: ['barrage'],
     desc: 'SUPREME UNIT. Dreadnought with a siege cannon and an orbital Barrage. Requires a Research Lab.',
   },
+  lancer: {
+    name: 'Lancer', key: 'n', cost: { ore: 200, crystal: 100 }, supply: 3, hp: 220, speed: 80, radius: 16,
+    buildTime: 28, sight: 460, dmg: 60, range: 400, cooldown: 3.2, weapon: 'plasma', shotSpeed: 300, splash: 60, vsStation: 1.5,
+    minRange: 150, braceOnly: true, requires: 'lab', ability: ['brace'],
+    desc: 'Artillery. Braces by itself to fire slow shells from very far away (+50% to stations). Cannot hit anything close to it. Requires a Research Lab.',
+  },
+  warden: {
+    name: 'Warden', key: 'w', cost: { ore: 110, crystal: 40 }, supply: 2, hp: 160, speed: 135, radius: 12,
+    buildTime: 16, sight: 400, support: true, repair: { range: 180, rate: 14 },
+    desc: 'Unarmed repair ship. Mends the most damaged ship or station near it.',
+  },
+  picket: {
+    name: 'Picket', key: 'p', cost: { ore: 90, crystal: 20 }, supply: 1, hp: 90, speed: 230, radius: 9,
+    buildTime: 12, sight: 680, support: true, mark: { range: 320, mult: 1.25 },
+    desc: 'Unarmed scout with huge sight. Enemies near it are marked and take 25% more damage. Reveals hidden units.',
+  },
   /* ---- Driftwake Caravan ---- */
   tug: {
     name: 'Tug', key: 't', cost: { ore: 50 }, supply: 1, hp: 55, speed: 125, radius: 10,
@@ -136,6 +157,26 @@ const UNITS = {
     requires: 'chartroom', supreme: true, ability: ['broadside'],
     desc: 'SUPREME UNIT. Gunship that fires six beams at once, even while moving. Requires a Chartroom.',
   },
+  sower: {
+    name: 'Sower', key: 'o', cost: { ore: 130, crystal: 40 }, supply: 2, hp: 130, speed: 160, radius: 12,
+    buildTime: 16, sight: 400, dmg: 5, range: 150, cooldown: 0.6, weapon: 'laser', moveFire: true, ability: ['sow'],
+    desc: 'Minelayer. Drops hidden Drift Mines that blow up when an enemy comes close.',
+  },
+  driftmine: {
+    name: 'Drift Mine', cost: {}, supply: 0, hp: 25, speed: 0, radius: 6, buildTime: 1, sight: 110,
+    dmg: 110, range: 55, cooldown: 99, weapon: 'fuse', blastR: 95, armTime: 0.6, vsStation: 0.3, mine: true, life: 200,
+    desc: 'Hidden until an enemy is close. Explodes 0.6 s after one comes near.',
+  },
+  harpooner: {
+    name: 'Harpooner', key: 'h', cost: { ore: 160, crystal: 70 }, supply: 2, hp: 120, speed: 150, radius: 12,
+    buildTime: 20, sight: 480, dmg: 75, range: 350, cooldown: 3.0, weapon: 'laser', vsHeavy: 1.6,
+    desc: 'Long-range marksman. One heavy shot every 3 s, +60% against capital ships and supreme units.',
+  },
+  squall: {
+    name: 'Squall', key: 'q', cost: { ore: 150, crystal: 90 }, supply: 2, hp: 170, speed: 140, radius: 13,
+    buildTime: 20, sight: 440, support: true, ability: ['becalm'], requires: 'chartroom',
+    desc: 'Unarmed storm ship. Becalm pins enemy ships in place so raiders can run them down. Requires a Chartroom.',
+  },
   /* ---- The Marrow ---- */
   grub: {
     name: 'Grub', key: 'g', cost: { ore: 40 }, supply: 1, hp: 45, speed: 120, radius: 9,
@@ -162,6 +203,27 @@ const UNITS = {
     name: 'Maw', key: 'w', cost: { ore: 260, crystal: 120 }, supply: 4, hp: 620, speed: 85, radius: 22,
     buildTime: 32, sight: 420, dmg: 30, range: 150, cooldown: 0.8, weapon: 'laser', requires: 'deepvein',
     desc: 'Short-range brawler with a huge hull. Requires a Deepvein.',
+  },
+  leech: {
+    name: 'Leech', key: 'l', cost: { ore: 110, crystal: 30 }, supply: 2, hp: 200, speed: 170, radius: 11,
+    buildTime: 15, sight: 380, dmg: 12, range: 115, cooldown: 0.6, weapon: 'laser', lifesteal: 1,
+    desc: 'Fast biter that heals itself for all the damage it deals.',
+  },
+  lurk: {
+    name: 'Lurk', key: 'k', cost: { ore: 150, crystal: 60 }, supply: 2, hp: 180, speed: 120, radius: 12,
+    buildTime: 20, sight: 420, dmg: 34, range: 260, cooldown: 1.4, weapon: 'missile', shotSpeed: 460, ambush: 2.5, ability: ['burrow'],
+    desc: 'Ambusher. Burrow to become invisible; its first volley from hiding deals 2.5 times the damage.',
+  },
+  brood: {
+    name: 'Broodmother', key: 'b', cost: { ore: 220, crystal: 110 }, supply: 3, hp: 380, speed: 90, radius: 18,
+    buildTime: 30, sight: 460, dmg: 8, range: 380, cooldown: 1.5, weapon: 'missile', shotSpeed: 380, requires: 'deepvein',
+    spawner: { type: 'larva', every: 5, max: 6, life: 16 },
+    desc: 'Living carrier. While fighting it births free short-lived Larvae, up to six at a time. Requires a Deepvein.',
+  },
+  larva: {
+    name: 'Larva', cost: {}, supply: 0, hp: 30, speed: 220, radius: 6, buildTime: 1, sight: 300,
+    dmg: 5, range: 90, cooldown: 0.5, weapon: 'laser', temp: true,
+    desc: 'Short-lived biter born from a Broodmother.',
   },
   worldeater: {
     name: 'Worldeater', key: 'e', cost: { ore: 1300, crystal: 800 }, supply: 10, hp: 8500, speed: 42, radius: 58,
@@ -191,7 +253,7 @@ const BUILDINGS = {
   },
   shipyard: {
     name: 'Shipyard', key: 'y', cost: { ore: 150 }, hp: 1400, radius: 40, buildTime: 26, sight: 360,
-    produces: ['fighter', 'frigate', 'cruiser', 'sovereign'], needsField: true,
+    produces: ['fighter', 'frigate', 'picket', 'warden', 'lancer', 'cruiser', 'sovereign'], needsField: true,
     desc: 'Builds warships.',
   },
   lab: {
@@ -209,10 +271,15 @@ const BUILDINGS = {
     requires: 'shipyard', needsField: true, shield: { radius: 280, hp: 1000, regen: 30, delay: 5, down: 22 },
     desc: 'Projects a shield bubble that absorbs damage to everything of yours inside. It collapses when drained and reboots after 22 s.',
   },
+  solar: {
+    name: 'Solar Array', key: 'o', cost: { ore: 150 }, hp: 500, radius: 24, buildTime: 25, sight: 320,
+    needsSun: true, sunYield: 1,
+    desc: 'Sun collector. Must be built close to a sun, with or without a power field. Gives 1 crystal per second, forever.',
+  },
   /* ---- Driftwake Caravan: `mobile` stations are trained as ships and anchored ---- */
   ark: {
     name: 'Ark', key: 'r', cost: { ore: 400 }, hp: 2200, radius: 48, buildTime: 45, sight: 480,
-    produces: ['tug', 'hauler_p', 'foundry_p', 'chartroom_p', 'gunraft_p', 'veil_p'], dropoff: true, supplyGive: 12,
+    produces: ['tug', 'hauler_p', 'foundry_p', 'chartroom_p', 'gunraft_p', 'veil_p', 'sunsail_p'], dropoff: true, supplyGive: 12,
     dmg: 6, range: 300, cooldown: 1.0, weapon: 'laser', lowThreat: true,
     mobile: { speed: 40, radius: 30 }, ability: ['anchor', 'slipstream'],
     desc: 'Mothership. Builds Tugs and station-ships, receives cargo, +12 supply.',
@@ -224,7 +291,7 @@ const BUILDINGS = {
   },
   foundry: {
     name: 'Foundry Barge', key: 'f', cost: { ore: 175 }, hp: 1000, radius: 38, buildTime: 26, sight: 360,
-    produces: ['skiff', 'cutter', 'windjammer', 'leviathan', 'ark_p'], mobile: { speed: 55, radius: 24 }, ability: ['anchor'],
+    produces: ['skiff', 'cutter', 'sower', 'harpooner', 'squall', 'windjammer', 'leviathan', 'ark_p'], mobile: { speed: 55, radius: 24 }, ability: ['anchor'],
     desc: 'Builds warships while anchored. Can also build a new Ark.',
   },
   chartroom: {
@@ -242,6 +309,11 @@ const BUILDINGS = {
     requires: 'foundry', mobile: { speed: 60, radius: 15 }, ability: ['anchor'], shield: { radius: 250, hp: 800, regen: 30, delay: 5, down: 20 },
     desc: 'Mobile shield bubble. Only projects while anchored; collapses when drained and reboots after 20 s.',
   },
+  sunsail: {
+    name: 'Sunsail', key: 'u', cost: { ore: 150 }, hp: 420, radius: 24, buildTime: 25, sight: 320,
+    needsSun: true, sunYield: 1, mobile: { speed: 70, radius: 15 }, ability: ['anchor'],
+    desc: 'Sun collector. Anchor it close to a sun for 1 crystal per second, forever.',
+  },
   /* ---- The Marrow: `needsHost` stations grow inside an asteroid ---- */
   heartrock: {
     name: 'Heartrock', key: 'h', cost: { ore: 300 }, hp: 2400, radius: 44, buildTime: 45, sight: 480,
@@ -256,7 +328,7 @@ const BUILDINGS = {
   },
   cradle: {
     name: 'Cradle', key: 'c', cost: { ore: 150 }, hp: 1200, radius: 30, buildTime: 26, sight: 360,
-    produces: ['mite', 'shard', 'fuse', 'maw', 'worldeater'], supplyGive: 4, needsHost: true,
+    produces: ['mite', 'shard', 'fuse', 'leech', 'lurk', 'brood', 'maw', 'worldeater'], supplyGive: 4, needsHost: true,
     desc: 'Hatches warships. +4 supply.',
   },
   deepvein: {
@@ -274,13 +346,18 @@ const BUILDINGS = {
     supplyGive: 4, needsHost: true, requires: 'cradle', shield: { radius: 260, hp: 900, regen: 35, delay: 5, down: 24 },
     desc: 'Grows a shield shell over nearby stations and ships. It cracks when drained and regrows after 24 s. +4 supply.',
   },
+  sunroot: {
+    name: 'Sunroot', key: 'u', cost: { ore: 120 }, hp: 450, radius: 20, buildTime: 25, sight: 320,
+    supplyGive: 4, needsHost: true, needsSun: true, sunYield: 1,
+    desc: 'Sun collector. Grow it in one of the ember rocks circling a sun for 1 crystal per second, forever. It does not eat its rock. +4 supply.',
+  },
 };
 
 // Tag every definition with its faction, and generate the "under way" ship form of each mobile station.
 for (const f in FACTIONS) {
   const F = FACTIONS[f], r = F.roles;
-  for (const k of [F.hq, r.supply, r.yard, r.lab, r.turret, r.shield].concat(F.builds)) BUILDINGS[k].faction = f;
-  for (const k of [F.worker, r.light, r.mid, r.heavy, r.extra, r.supreme]) if (k) UNITS[k].faction = f;
+  for (const k of [F.hq, r.supply, r.yard, r.lab, r.turret, r.shield, r.sun].concat(F.builds)) BUILDINGS[k].faction = f;
+  for (const k of [F.worker, r.light, r.mid, r.heavy, r.extra, r.supreme].concat(F.extras, F.spawned)) if (k) UNITS[k].faction = f;
 }
 for (const k in BUILDINGS) {
   const b = BUILDINGS[k]; if (!b.mobile) continue;
@@ -315,6 +392,12 @@ const ABILITIES = {
   devour:     { name: 'Devour', key: 'e', cd: 25, range: 260, heal: 1200,
                 tip: 'Eat the nearest free asteroid within 260 to restore 1200 hull.' },
   detonate:   { name: 'Detonate', key: 't', tip: 'Arm now: explodes after 1 second.' },
+  sow:        { name: 'Sow mine', key: 'e', cd: 14,
+                tip: 'Drop a hidden Drift Mine here. It lasts 200 s and explodes when an enemy comes close.' },
+  becalm:     { name: 'Becalm', key: 'c', cd: 35, range: 520, radius: 180, dur: 6, slow: 0.25, target: true,
+                tip: 'Then click a point within 520: enemy ships there move at a quarter speed for 6 s.' },
+  burrow:     { name: 'Burrow', key: 'u', switchTime: 1.5,
+                tip: 'Toggle. Burrowed: invisible until an enemy is very close, cannot move, first volley deals 2.5 times damage.' },
 };
 
 const ASTEROIDS = {
@@ -324,6 +407,14 @@ const ASTEROIDS = {
   hulk:    { name: 'Derelict Hulk',    radius: 38, amount: 900,  color: '#aab4c0', gives: 'ore' },
 };
 const WRECK_VALUE = 0.3, WRECK_LIFE = 150;
+/* Map features.
+     SUN   - a star in neutral space. Sun collectors placed between its corona and `ring` give crystal forever
+             (at most `slots` collectors per sun, all players together). Ships inside the corona burn.
+     CLOUD - a dust cloud: ships inside take `cover` times the normal damage.
+     HIDE  - how close an enemy must come to see a Drift Mine or a burrowed Lurk. */
+const SUN = { radius: 150, corona: 185, ring: 440, slots: 4, burn: 14, embers: 5 };
+const CLOUD = { cover: 0.7 };
+const HIDE = { reveal: 130, shown: 2.5 };
 const UNLOAD_TIME = 0.8;      // seconds a harvester spends docked at a drop-off
 
 /* ------------------------------------------------------------------
@@ -364,7 +455,8 @@ const LIGHTING = {
   rimColor: '#5f8bff', rim: 0.55,                                   // cool back light that outlines hulls
   explosionColor: '#ffb060', explosionLight: 2.2,                   // flash cast on nearby ships by explosions
   shieldOpacity: 0.11,
-  nebula: 0.55,
+  nebula: 0.55,                                                     // strength of the nebulae and colour washes in the backdrop
+  sunGlow: 1.1,                                                     // light a map sun casts on ships near it
   borderColor: '#2b5a8a',
   fov: 40, camDistance: 1500, camTilt: 1.0,                         // camera: field of view, distance at zoom 1, tilt in radians (1.57 = straight down)
 };

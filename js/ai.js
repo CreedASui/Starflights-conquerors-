@@ -14,7 +14,7 @@ function aiThink(p) {
   const packed = units.filter(u => u.def.deploysTo);
   if (!blds.length && !packed.length) return;
   const workers = units.filter(u => u.def.carry || u.def.builder);
-  const army = units.filter(u => u.def.dmg);
+  const army = units.filter(u => (u.def.dmg || u.def.support) && !u.def.mine && !u.def.temp && !u.def.carry && !u.def.deploysTo);
   const hqs = blds.filter(b => b.type === F.hq && b.built);
   const home = hqs[0] || blds[0] || packed[0];
   const dropoffs = blds.filter(isDropoff);
@@ -108,6 +108,11 @@ function aiThink(p) {
       }
       if (fleetSup >= fleetCap) continue;
       let r = G.rand(), pick = role.light;
+      if (G.rand() < 0.3) {                         // sometimes a specialist instead; never more than two of each unarmed kind
+        const x = F.extras[Math.floor(G.rand() * F.extras.length)], xd = UNITS[x];
+        const have = units.filter(u => u.type === x).length + blds.reduce((n, b) => n + b.queue.filter(q => q === x).length, 0);
+        if (canAfford(p, xd.cost) && (!xd.requires || hasBuilding(p.id, xd.requires)) && have < (xd.support ? 2 : 6)) { cmdTrain(y, x); fleetSup += xd.supply; continue; }
+      }
       for (const k of ['heavy', 'mid', 'extra', 'light']) {
         const w = F.ai.mix[k] || 0, t = role[k];
         if (r < w && t && canAfford(p, UNITS[t].cost) && (!UNITS[t].requires || hasBuilding(p.id, UNITS[t].requires))) { pick = t; break; }
@@ -118,6 +123,23 @@ function aiThink(p) {
   }
 
   aiAbilities(p, { army, blds, units });
+  if (D.abilities) aiSpecials(p, { army });
+
+  // --- sun collectors: tap the nearest sun once the base is running
+  if (G.time > 240 && G.suns.length && F.rule !== 'burrow' && count(role.sun) < 2 && p.res.crystal < 500 && p.res.ore >= BUILDINGS[role.sun].cost.ore + 50) {
+    const sun = aiSun(p, home, 3600);
+    if (sun && F.rule === 'grid') {
+      const builder = workers.find(m => !m.order) || workers.find(m => m.order.type === 'harvest' && !m.carry);
+      const a0 = Math.atan2(home.y - sun.y, home.x - sun.x);
+      for (let i = 0; builder && i < 12; i++) {
+        const a = a0 + (G.rand() - 0.5) * 2.4, d = SUN.corona + 50 + G.rand() * (SUN.ring - SUN.corona - 80);
+        if (!cmdBuild(builder, role.sun, sun.x + Math.cos(a) * d, sun.y + Math.sin(a) * d)) break;
+      }
+    } else if (sun && F.rule === 'anchor') {
+      const ark = hqs.find(b => !(b.switchT > 0));
+      if (ark && !ark.queue.length) cmdTrain(ark, role.sun + '_p');
+    }
+  }
 
   // --- fleet control
   const c = G.size / 2, hd = Math.hypot(c - home.x, c - home.y) || 1;
@@ -235,15 +257,27 @@ function aiBuildCaravan(p, c) {
       const rock = homeRock || aiFreshField(p, home, blds) || nearestAsteroid(home, 'ore', 1500);
       if (rock) { anchor = rock; minD = rock.r + def.radius + 24; maxD = minD + 60; }
     } else if (t === 'ark') { anchor = u; minD = 0; maxD = 300; }
+    else if (def.needsSun) {
+      const sun = aiSun(p, home, 6000);
+      if (!sun) continue;
+      anchor = sun; minD = SUN.corona + 45; maxD = SUN.ring - 35;
+    }
     if (anchor === u && roomFor(t, u.x, u.y)) { if (!cmdAbility([u], 'anchor')) continue; }
     for (let i = 0; i < 30; i++) {
       const a = G.rand() * 6.28, d = minD + G.rand() * (maxD - minD);
       const x = clamp(anchor.x + Math.cos(a) * d, 80, G.size - 80), y = clamp(anchor.y + Math.sin(a) * d, 80, G.size - 80);
-      if (!c.safe(x, y) || !roomFor(t, x, y)) continue;
+      if (!c.safe(x, y) || !roomFor(t, x, y) || sunError(t, x, y)) continue;
       if (i < 20 && !aiPathClear(u, x, y)) continue;        // prefer a site it can fly straight to
       if (packed.some(o => o !== u && o.aiSite && Math.hypot(o.aiSite.x - x, o.aiSite.y - y) < 110)) continue;
       u.aiSite = { x, y }; setOrder(u, { type: 'move', x, y });
       break;
+    }
+    if (!u.aiSite && !def.needsSun && t !== 'ark') {          // nowhere good: settle next to home rather than drift forever
+      for (let i = 0; i < 20; i++) {
+        const a = G.rand() * 6.28, d = 120 + G.rand() * 380, x = clamp(home.x + Math.cos(a) * d, 80, G.size - 80), y = clamp(home.y + Math.sin(a) * d, 80, G.size - 80);
+        if (!roomFor(t, x, y) || sunError(t, x, y)) continue;
+        u.aiSite = { x, y }; setOrder(u, { type: 'move', x, y }); break;
+      }
     }
   }
 }
@@ -277,6 +311,10 @@ function aiBuildMarrow(p, c) {
     if (count('spine') < 1 && G.time > 150 && can('spine')) return ['spine', spot()];
     if (count('deepvein') < 1 && bores >= 7 && can('deepvein')) return ['deepvein', spot()];
     if (count('carapace') < 1 && G.time > 300 && can('carapace')) return ['carapace', spot()];
+    if (G.time > 240 && G.suns.length && count('sunroot') < 2 && p.res.crystal < 500 && can('sunroot')) {      // tap a sun through one of its ember rocks
+      const sun = aiSun(p, home, 3600), er = sun && free(sun, null, SUN.ring);
+      if (er && !sunError('sunroot', er.x, er.y)) return ['sunroot', er];
+    }
     if (rock && liveBores < D.workers) return ['bore', rock];
     if (cradles < Math.min(2, D.yards) && p.res.ore > 400) return ['cradle', spot()];
     if (count('spine') < 3 && p.res.ore > 350) return ['spine', spot()];

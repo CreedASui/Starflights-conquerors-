@@ -262,6 +262,71 @@ const BUILD = {
   },
 
   /* ---------- neutral ---------- */
+  /* ---------- specialist ships ---------- */
+  lancer(g, r, team) {              // artillery: one very long barrel on a low chassis with outriggers
+    P(g, 'box', STEEL(), r * 1.6, r * 0.5, r * 0.9, -r * 0.3); P(g, 'cyl', DARKM(), r * 0.16, r * 2.6, r * 0.16, r * 0.7, r * 0.4, 0, 0, 0, AX);
+    P(g, 'cyl', STEEL2(), r * 0.26, r * 0.5, r * 0.26, r * 1.9, r * 0.4, 0, 0, 0, AX); P(g, 'box', team, r * 0.6, r * 0.3, r * 0.95, -r * 0.6, r * 0.3);
+    for (const z of [-1, 1]) P(g, 'box', STEEL2(), r * 0.25, r * 0.15, r * 1.0, -r * 0.3, -r * 0.15, r * 0.8 * z, 0, 0.5 * z);
+  },
+  warden(g, r, team) {              // repair ship: round hull, two arms, green repair emitter
+    P(g, 'sph', STEEL2(), r * 0.85, r * 0.6, r * 0.85); P(g, 'ring', team, r * 0.95, r * 0.95, r * 0.95, 0, 0, 0, AX);
+    for (const z of [-1, 1]) P(g, 'box', STEEL(), r * 1.3, r * 0.14, r * 0.14, r * 0.5, 0, r * 0.55 * z, 0, -0.35 * z);
+    g.userData.core = P(g, 'sph', glow('#6dffa0', 1.8), r * 0.28, r * 0.28, r * 0.28, r * 1.15);
+  },
+  picket(g, r, team) {              // scout: needle hull under a big spinning sensor dish
+    P(g, 'cone', STEEL(), r * 0.28, r * 2.6, r * 0.28, 0, 0, 0, 0, 0, -AX); P(g, 'box', team, r * 0.5, r * 0.08, r * 1.5, -r * 0.7);
+    g.userData.spin = P(g, 'ring', STEEL2(), r * 0.9, r * 0.9, r * 0.9, 0, r * 0.55, 0, AX); g.userData.spinRate = 2.5; g.userData.spinFlat = true;
+    P(g, 'sph', glow('#ffe27a', 1.6), r * 0.2, r * 0.2, r * 0.2, 0, r * 0.55);
+  },
+  sower(g, r, team) {               // minelayer: flat barge with a rack of mines on the stern
+    P(g, 'box', COPPER(), r * 2.0, r * 0.4, r * 1.1); P(g, 'wedge', COPPER2(), r * 0.55, r * 0.8, r * 0.3, r * 1.3, 0, 0, 0, AX / 2, -AX);
+    for (const z of [-0.35, 0.35]) for (const x of [-0.7, -0.2]) P(g, 'sph', DARKM(), r * 0.22, r * 0.22, r * 0.22, r * x, r * 0.38, r * z);
+    P(g, 'box', team, r * 0.3, r * 0.45, r * 1.15, r * 0.5);
+  },
+  driftmine(g, r, team) {
+    P(g, 'lump', DARKM(), r, r, r); g.userData.core = P(g, 'sph', team, r * 0.45, r * 0.45, r * 0.45, 0, r * 0.75);
+    for (let i = 0; i < 4; i++) P(g, 'cone', COPPER2(), r * 0.2, r * 0.9, r * 0.2, Math.cos(i * AX) * r, 0, Math.sin(i * AX) * r, i % 2 ? (i === 1 ? AX : -AX) : 0, 0, i % 2 ? 0 : (i === 0 ? -AX : AX));
+  },
+  harpooner(g, r, team) {           // marksman: slim hull, one long harpoon rail, tall sail fin
+    P(g, 'box', COPPER(), r * 1.8, r * 0.4, r * 0.5); P(g, 'cyl', COPPER2(), r * 0.09, r * 3.0, r * 0.09, r * 0.6, r * 0.3, 0, 0, 0, AX);
+    P(g, 'cone', BONE(), r * 0.16, r * 0.5, r * 0.16, r * 2.2, r * 0.3, 0, 0, 0, -AX); P(g, 'box', team, r * 0.9, r * 1.1, r * 0.06, -r * 0.5, r * 0.7);
+  },
+  squall(g, r, team) {              // storm ship: ring of vanes spinning around a glowing storm core
+    P(g, 'cyl', COPPER(), r * 0.45, r * 1.8, r * 0.45, 0, 0, 0, 0, 0, AX);
+    g.userData.spin = P(g, 'thick', COPPER2(), r * 0.95, r * 0.95, r * 0.95, 0, r * 0.1, 0, AX); g.userData.spinRate = 1.8; g.userData.spinFlat = true;
+    g.userData.core = P(g, 'sph', glow('#9fd8ff', 1.8), r * 0.4, r * 0.4, r * 0.4, 0, r * 0.45); P(g, 'box', team, r * 0.4, r * 0.1, r * 1.2, -r * 0.8);
+  },
+  leech(g, r, team) {               // long segmented body with a ring mouth
+    for (let i = 0; i < 4; i++) P(g, 'sph', i % 2 ? FLESH2M() : FLESHM(), r * (0.6 - i * 0.08), r * (0.5 - i * 0.07), r * (0.6 - i * 0.08), r * (0.7 - i * 0.6));
+    P(g, 'ring', BONE(), r * 0.42, r * 0.42, r * 0.42, r * 1.2, 0, 0, 0, AX); P(g, 'sph', team, r * 0.2, r * 0.2, r * 0.2, r * 0.6, r * 0.45);
+  },
+  lurk(g, r, team) {                // low flat body, fan of back spines
+    P(g, 'lump', FLESHM(), r * 1.1, r * 0.4, r * 0.9);
+    for (let i = -2; i <= 2; i++) P(g, 'cone', BONE(), r * 0.12, r * 1.3, r * 0.12, -r * 0.2, r * 0.5, r * 0.3 * i, 0.35 * i, 0, -0.5);
+    P(g, 'sph', team, r * 0.22, r * 0.18, r * 0.22, r * 0.75, r * 0.25, r * 0.3); P(g, 'sph', team, r * 0.22, r * 0.18, r * 0.22, r * 0.75, r * 0.25, -r * 0.3);
+  },
+  brood(g, r, team) {               // bloated carrier covered in egg sacs
+    P(g, 'lump', FLESHM(), r * 1.1, r * 0.8, r * 0.95, -r * 0.1); P(g, 'lump', FLESH2M(), r * 0.5, r * 0.45, r * 0.5, r * 0.9);
+    for (let i = 0; i < 6; i++) { const a = i * 1.05; P(g, 'sph', i % 2 ? team : BONE(), r * 0.3, r * 0.3, r * 0.3, -r * 0.2 + Math.cos(a) * r * 0.6, r * 0.6, Math.sin(a) * r * 0.6); }
+  },
+  larva(g, r, team) {
+    P(g, 'sph', FLESH2M(), r * 1.1, r * 0.7, r * 0.7); P(g, 'sph', team, r * 0.4, r * 0.4, r * 0.4, r * 0.8);
+  },
+  /* ---------- sun collectors ---------- */
+  solar(g, r, team) {               // hub with four big golden panels
+    P(g, 'cyl', STEEL(), r * 0.4, r * 0.7, r * 0.4, 0, r * 0.35); g.userData.core = P(g, 'sph', glow('#ffd76a', 1.6), r * 0.3, r * 0.3, r * 0.3, 0, r * 0.9);
+    for (let i = 0; i < 4; i++) P(g, 'box', mat('#c9952a', { metalness: 0.9, roughness: 0.25 }), r * 0.9, r * 0.05, r * 0.6, Math.cos(i * AX) * r * 0.85, r * 0.45, Math.sin(i * AX) * r * 0.85, 0, -i * AX);
+    P(g, 'cyl', team, r * 0.45, r * 0.08, r * 0.45, 0, r * 0.08);
+  },
+  sunsail(g, r, team) {             // raft with one huge golden sail
+    P(g, 'box', COPPER(), r * 1.4, r * 0.25, r * 0.9, 0, r * 0.12); P(g, 'cyl', COPPER2(), r * 0.07, r * 2.0, r * 0.07, 0, r * 1.1);
+    P(g, 'box', mat('#e0b040', { metalness: 0.8, roughness: 0.3, emissive: '#6a4a00', emissiveIntensity: 0.5 }), r * 0.05, r * 1.6, r * 1.9, 0, r * 1.2);
+    P(g, 'box', team, r * 1.45, r * 0.07, r * 0.95, 0, r * 0.04);
+  },
+  sunroot(g, r, team) {             // golden fronds opening toward the light
+    for (let i = 0; i < 5; i++) { const a = i * 1.257; P(g, 'cone', mat('#d8a63a', { metalness: 0.2, roughness: 0.6, emissive: '#5a3a00', emissiveIntensity: 0.6 }), r * 0.3, r * 1.4, r * 0.3, Math.cos(a) * r * 0.45, r * 1.2, Math.sin(a) * r * 0.45, Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5); }
+    g.userData.core = P(g, 'sph', team, r * 0.35, r * 0.35, r * 0.35, 0, r * 0.9); P(g, 'lump', FLESHM(), r * 0.6, r * 0.4, r * 0.6, 0, r * 0.6);
+  },
   ore(g, r, team, e) {
     P(g, GEO.rocks[e.id % 6], mat('#6a5a49', { metalness: 0.15, roughness: 0.95 }), r * 1.1, r * 1.1, r * 1.1);
     for (let i = 0; i < 3; i++) P(g, 'box', mat('#d1b086', { metalness: 0.8, roughness: 0.3 }), r * 0.2, r * 0.2, r * 0.2, Math.cos(i * 2.1 + e.id) * r * 0.55, r * 0.45, Math.sin(i * 2.1 + e.id) * r * 0.55, i, i, 0);

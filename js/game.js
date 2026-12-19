@@ -28,7 +28,7 @@ function newGame(opts) {
   const fw = Math.ceil(ms.size / FOG_CELL);
   G = {
     size: ms.size, time: 0, nextId: 1, ents: [], byId: new Map(), players: [], shots: [], fx: [], blasts: [], events: [],
-    over: null, rand: R, grid: new Map(), messages: [], human: 0, revealAll: false, nebulae: [],
+    over: null, rand: R, grid: new Map(), messages: [], human: 0, revealAll: false, nebulae: [], suns: [], clouds: [], planets: [],
     fog: { w: fw, visible: new Uint8Array(fw * fw), explored: new Uint8Array(fw * fw), t: 0, dirty: true },
     checkT: 0, powerT: 0,
   };
@@ -82,11 +82,12 @@ function newGame(opts) {
     fields.push({ x: c, y: c, r: 500 });
     asteroidArc(c, c, R() * 6.28, 250, 6, Math.max(2, crystalN(5)), R);
   }
+  genSuns(R, ms.size, val('suns'), starts, fields);
   const nFields = Math.max(1, Math.round(ms.fields * val('fields')));
   const share = { clusters: [1, 0, 0], belt: [0.15, 0.85, 0], scattered: [0, 0, 1], mixed: [0.4, 0.3, 0.3] }[gen.pattern];
   const crystalChance = 0.16 * val('crystal');
   const freeSpot = (x, y) => x > 80 && y > 80 && x < ms.size - 80 && y < ms.size - 80 &&
-    !starts.some(s => Math.hypot(s.x - x, s.y - y) < 460) && !G.ents.some(e => Math.hypot(e.x - x, e.y - y) < e.r + 50);
+    !starts.some(s => Math.hypot(s.x - x, s.y - y) < 460) && !G.suns.some(s => Math.hypot(s.x - x, s.y - y) < SUN.ring + 80) && !G.ents.some(e => Math.hypot(e.x - x, e.y - y) < e.r + 50);
   const rock = (x, y) => { if (freeSpot(x, y)) spawn('asteroid', R() < crystalChance ? 'crystal' : 'ore', -1, x, y); };
 
   let tries = 0, made = 0;                                   // clusters: arcs with room for a station inside
@@ -117,6 +118,7 @@ function newGame(opts) {
   for (let i = 0; i < ms.size / 700; i++) {
     G.nebulae.push({ x: R() * ms.size, y: R() * ms.size, r: 400 + R() * 700, hue: Math.floor(180 + R() * 160) });
   }
+  genDetails(R, ms.size, val('details'), starts);
   rebuildGrid();
   updateFog();               // the opening build orders below check what the human has explored
   // everyone's starting workers begin working right away: harvesters mine, Grubs burrow into the nearest rocks
@@ -262,11 +264,13 @@ function placeError(btype, x, y, pid, self) {   // self: the builder being order
     const a = hostAt(x, y);
     if (!a || (pid === G.human && !G.revealAll && !G.fog.explored[fogIndex(a.x, a.y)])) return 'Must be grown inside a free asteroid';
     if (G.ents.some(e => e.kind === 'unit' && e !== self && !e.dead && e.order && e.order.type === 'build' && e.order.host === a.id)) return 'That asteroid is already claimed';
+    if (d.needsSun) return sunError(btype, a.x, a.y);
     return null;
   }
   const m = d.radius + 20;
   if (x < m || y < m || x > G.size - m || y > G.size - m) return 'Cannot build there';
   if (pid === G.human && !G.revealAll && !G.fog.explored[fogIndex(x, y)]) return 'Cannot build in unexplored space';
+  const sunErr = sunError(btype, x, y); if (sunErr) return sunErr;
   if (d.needsField && !fieldAt(pid, x, y)) return 'Must be placed inside your power field';
   if (!roomFor(btype, x, y)) return 'Cannot build there';
   if (claimed(x, y, d.radius + 10)) return 'Cannot build there';
@@ -382,13 +386,14 @@ function cmdAbility(ents, key, target) {
     if (A.target && A.range && Math.hypot(e.x - target.x, e.y - target.y) > A.range) { err = 'Out of range'; continue; }
     if (A.cost && !canAfford(p, A.cost)) { err = 'Not enough crystal'; continue; }
     switch (key) {
-      case 'brace':
+      case 'brace': case 'burrow':
         e.switchT = A.switchTime; e.switchKind = 'brace'; e.moving = false;
         break;
       case 'anchor':
         if (e.kind === 'unit') {
           const m = e.def.radius + 20;
           if (!roomFor(e.def.deploysTo, e.x, e.y) || e.x < m || e.y < m || e.x > G.size - m || e.y > G.size - m) { err = 'No room to anchor here'; continue; }
+          const sunErr = sunError(e.def.deploysTo, e.x, e.y); if (sunErr) { err = sunErr; continue; }
           setOrder(e, null); e.switchT = A.anchorTime;
         } else {
           while (e.queue.length) cmdCancelLast(e);
@@ -430,6 +435,16 @@ function cmdAbility(ents, key, target) {
         kill(best); e.hp = Math.min(e.maxHp, e.hp + A.heal);
         break;
       }
+      case 'sow': {
+        const m = spawn('unit', 'driftmine', e.owner, e.x - Math.cos(e.angle) * (e.r + 8), e.y - Math.sin(e.angle) * (e.r + 8));
+        m.dieAt = G.time + m.def.life; m.revealUntil = G.time + 1.5;
+        break;
+      }
+      case 'becalm':
+        for (const o of near(target.x, target.y, A.radius + 40)) if (o.kind === 'unit' && o.owner >= 0 && o.owner !== e.owner && Math.hypot(o.x - target.x, o.y - target.y) <= A.radius + o.r) o.slowUntil = G.time + A.dur;
+        addFx('laser', e.x, e.y, { x2: target.x, y2: target.y, color: '#9fd8ff', life: 0.35 });
+        addFx('ring', target.x, target.y, { size: A.radius, life: 1.0, color: '#9fd8ff', shrink: true });
+        break;
       case 'detonate':
         if (!e.armT) { e.armT = e.def.armTime; setOrder(e, null); }
         break;
@@ -461,11 +476,13 @@ function morph(e, kind, type) {
   e.powered = true;          // shield strength and its collapse timer carry over a re-anchor
 }
 
-const speedOf = u => u.def.speed * (u.hasteUntil > G.time ? ABILITIES.slipstream.speed : 1);
-const rangeOf = e => e.def.range * (e.braced ? ABILITIES.brace.rangeMult : 1);
+const speedOf = u => u.def.speed * (u.hasteUntil > G.time ? ABILITIES.slipstream.speed : 1) * (u.slowUntil > G.time ? ABILITIES.becalm.slow : 1);
+const rangeOf = e => e.def.range * (e.braced && !e.def.ambush ? ABILITIES.brace.rangeMult : 1);
 function takenMult(t) {
   let m = 1;
-  if (t.braced) m *= ABILITIES.brace.taken;
+  if (t.braced && !t.def.ambush) m *= ABILITIES.brace.taken;
+  if (t.markedUntil > G.time) m *= t.markMult;
+  if (t.kind === 'unit' && G.clouds.length && inCloud(t)) m *= CLOUD.cover;
   if (t.guardUntil > G.time) m *= 0.5;
   if (t.switchT > 0 && t.switchKind === 'anchor') m *= ABILITIES.anchor.taken;
   if (t.gorgeUntil > G.time) m *= ABILITIES.gorge.taken;
@@ -494,7 +511,7 @@ function nearestDropoff(u) {
 function acquire(e, range) {
   let best = null, bs = Infinity;
   for (const o of near(e.x, e.y, range + 60)) {
-    if (o.owner < 0 || o.owner === e.owner || o.dead) continue;
+    if (o.owner < 0 || o.owner === e.owner || o.dead || hiddenFrom(o, e)) continue;
     const d = dist(e, o) - o.r; if (d > range) continue;
     const s = d + (o.def.dmg && !o.def.lowThreat ? 0 : 250);       // shoot back at real threats first
     if (s < bs) { bs = s; best = o; }
@@ -562,7 +579,9 @@ function fire(src, t, rate) {
   src.cd = d.cooldown / (rate || 1); src.aim = t.id;
   if (d.weapon === 'fuse') { if (!src.armT) src.armT = d.armTime; return; }
   if (src.frenzyUntil > G.time) src.cd /= ABILITIES.broadside.rate;
-  const hitDmg = o => d.dmg * (d.vsWorker && isWorker(o) ? d.vsWorker : 1) * (d.vsStation && o.kind === 'building' ? d.vsStation : 1);
+  const amb = d.ambush && hidden(src) ? d.ambush : 1;                  // first volley from hiding
+  if (d.ambush) src.revealUntil = G.time + HIDE.shown;
+  const hitDmg = o => d.dmg * amb * (d.vsWorker && isWorker(o) ? d.vsWorker : 1) * (d.vsStation && o.kind === 'building' ? d.vsStation : 1) * (d.vsHeavy && o.kind === 'unit' && o.def.supply >= 4 ? d.vsHeavy : 1);
   const dmg = hitDmg(t);
   if (d.weapon === 'laser') {
     const targets = [t];
@@ -574,6 +593,7 @@ function fire(src, t, rate) {
     for (const o of targets) {
       addFx('laser', src.x, src.y, { x2: o.x, y2: o.y, color: G.players[src.owner].color, life: 0.12, wide: d.supreme });
       damage(o, hitDmg(o), src);
+      if (d.lifesteal) src.hp = Math.min(src.maxHp, src.hp + hitDmg(o) * d.lifesteal);
     }
   } else {
     G.shots.push({ x: src.x, y: src.y, tid: t.id, speed: d.shotSpeed, dmg, owner: src.owner, srcId: src.id, kind: d.weapon, tx: t.x, ty: t.y, splash: d.splash || 0 });
@@ -640,7 +660,7 @@ function kill(e, mode) {
   if (mode === 'quiet') return;
   addFx('explosion', e.x, e.y, { size: e.r, life: 0.5 + e.r / 60 });
   if (e.def.deathBlast && mode !== 'nowreck') addBlast({ x: e.x, y: e.y, r: e.def.deathBlast.r, dmg: e.def.deathBlast.dmg, owner: e.owner, t: 1.5, kind: 'meteor' });
-  const ore = (e.def.cost.ore || 0) / (e.def.count || 1);
+  const ore = ((e.def.cost || {}).ore || 0) / (e.def.count || 1);
   if (mode !== 'nowreck' && ore >= 100 && !e.def.needsHost) {
     const w = spawn('asteroid', 'wreck', -1, e.x, e.y);
     w.amount = w.maxAmount = Math.round(ore * WRECK_VALUE); w.decayAt = G.time + WRECK_LIFE;
@@ -648,6 +668,12 @@ function kill(e, mode) {
 }
 // approach a target and shoot it
 function engage(u, t, dt) {
+  if (u.def.braceOnly) {                           // artillery: brace by itself in range, pack up when the target leaves
+    const dd = dist(u, t) - t.r, R = u.def.range * ABILITIES.brace.rangeMult;
+    if (!u.braced) { if (dd > R * 0.92) moveTo(u, t.x, t.y, dt, 0, t.id); else { u.moving = false; cmdAbility([u], 'brace'); } return; }
+    if (dd > R + 20) { cmdAbility([u], 'brace'); return; }
+    if (dd < u.def.minRange) { u.moving = false; return; }
+  }
   const d = dist(u, t) - t.r;
   if (d > rangeOf(u)) { if (!u.braced) moveTo(u, t.x, t.y, dt, 0, t.id); }
   else {
@@ -698,7 +724,7 @@ function updateUnit(u, dt) {
   }
   switch (o.type) {
     case 'move':
-      if (u.braced) { cmdAbility([u], 'brace'); break; }      // a move order un-braces first
+      if (u.braced) { cmdAbility([u], d.ambush ? 'burrow' : 'brace'); break; }      // a move order un-braces first
       if (d.moveFire && G.time >= u.offUntil) {               // raiders shoot while moving
         if ((u.acqT -= dt) <= 0) { u.acqT = 0.25; const t = acquire(u, d.range); o.tid = t ? t.id : 0; }
         const t = o.tid && getEnt(o.tid);
@@ -707,9 +733,15 @@ function updateUnit(u, dt) {
       if (moveTo(u, o.x, o.y, dt)) u.order = null;
       break;
     case 'amove': {
+      if (!d.dmg) {                                 // unarmed support ships stay just behind the fighting
+        if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; o.hold = !!acquire(u, 320); }
+        if (!o.hold && moveTo(u, o.x, o.y, dt)) u.order = null;
+        break;
+      }
       if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; const t = acquire(u, u.braced ? rangeOf(u) : d.sight * 0.85); o.tid = t ? t.id : 0; }
       const t = o.tid && getEnt(o.tid);
       if (t) engage(u, t, dt);
+      else if (u.braced && d.braceOnly) cmdAbility([u], 'brace');            // artillery packs up by itself
       else if (!u.braced && moveTo(u, o.x, o.y, dt)) u.order = null;
       break;
     }
@@ -912,6 +944,7 @@ function updateFog() {
 }
 function isVisible(e) {
   if (G.revealAll || e.owner === G.human) return true;
+  if (e.kind === 'unit' && hidden(e) && !spotted(e)) return false;
   const i = fogIndex(e.x, e.y);
   return e.kind === 'asteroid' ? !!G.fog.explored[i] : !!G.fog.visible[i];
 }
@@ -929,6 +962,7 @@ function stepGame(dt) {
     else if (e.kind === 'building') updateBuilding(e, dt);
     else { e.angle += e.spin * dt; if (e.decayAt && G.time >= e.decayAt) kill(e); }
   }
+  updateFeatures(dt);
   updateEvents(dt);
   for (const e of G.ents) if (e.kind === 'unit' && !e.dead) separate(e);
   updateShots(dt);

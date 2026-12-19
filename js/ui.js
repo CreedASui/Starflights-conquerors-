@@ -117,7 +117,8 @@ function finishDrag(ev) {
   if (d.active) {
     const x0 = Math.min(d.sx, UI.mouse.x), x1 = Math.max(d.sx, UI.mouse.x), y0 = Math.min(d.sy, UI.mouse.y), y1 = Math.max(d.sy, UI.mouse.y);
     const inBox = G.ents.filter(e => { if (!mine(e)) return false; const p = worldToScreen(e.x, e.y, 0); return p.s > 0 && p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1; });
-    let pick = inBox.filter(e => e.kind === 'unit');
+    let pick = inBox.filter(e => e.kind === 'unit' && !e.def.mine);            // a box never grabs mines along with the fleet
+    if (!pick.length) pick = inBox.filter(e => e.kind === 'unit');
     if (!pick.length) pick = inBox.filter(e => e.kind === 'building');
     if (d.shift) { for (const e of pick) if (!UI.sel.includes(e)) UI.sel.push(e); } else if (pick.length) UI.sel = pick;
     return;
@@ -197,6 +198,7 @@ function getCard() {
     let label = A.name, sub = A.cost ? costHTML(A.cost) : '';
     if (k === 'anchor') label = casters[0].kind === 'unit' ? 'Anchor' : 'Weigh anchor';
     if (k === 'brace') label = casters.every(e => e.braced) ? 'Un-brace' : 'Brace';
+    if (k === 'burrow') label = casters.every(e => e.braced) ? 'Unburrow' : 'Burrow';
     if (k === 'slingstone' && casters.some(e => !e.host)) sub = 'free (Husk)';
     if (left > 0) sub = Math.ceil(left) + ' s';
     else if (A.target) sub = (sub ? sub + ' · ' : '') + (sub.length > 10 && sub[0] !== '<' ? 'click' : 'then click');
@@ -237,7 +239,13 @@ function updateHUD() {
     if (e.kind === 'building' && e.built && !e.powered) notes.push('<span style="color:#ff7a6a">No power</span>');
     if (e.boost) notes.push('Reinforced (+20%)');
     if (e.oc) notes.push('Overcharged');
-    if (e.braced) notes.push('Braced');
+    if (e.braced) notes.push(e.def.ambush ? (hidden(e) ? 'Burrowed (hidden)' : 'Burrowed (seen)') : 'Braced');
+    if (e.def.mine) notes.push(hidden(e) ? 'Hidden' : 'Seen');
+    if (e.dieAt) notes.push('Expires in ' + Math.max(0, Math.ceil(e.dieAt - G.time)) + ' s');
+    if (e.markedUntil > G.time) notes.push('<span style="color:#ff7a6a">Marked (+25% damage taken)</span>');
+    if (e.slowUntil > G.time) notes.push('<span style="color:#ff7a6a">Becalmed</span>');
+    if (e.kind === 'unit' && G.clouds.length && inCloud(e)) notes.push('In dust cloud (-30% damage taken)');
+    if (e.def.sunYield && e.kind === 'building') notes.push(sunAt(e.x, e.y) ? '+' + e.def.sunYield + ' crystal per second' : '<span style="color:#ff7a6a">Not close enough to a sun</span>');
     if (e.switchT > 0) notes.push('Switching ' + Math.ceil(e.switchT) + ' s');
     if (e.husk) notes.push('Husk (rock is empty)');
     if (e.offUntil > G.time && e.def.dmg) notes.push('Weapons offline');

@@ -157,7 +157,8 @@ function syncEntities() {
     const vis = isVisible(e);
     o.visible = vis; if (!vis) continue;
     const u = o.userData, t = G.time;
-    o.position.set(e.x, flyH(e), e.y);
+    o.position.set(e.x, e.def.ambush && e.braced ? 4 : flyH(e), e.y);
+    if (e.def.ambush) o.scale.y = e.braced ? 0.35 : 1;                                       // a burrowed Lurk lies flat
     if (e.kind === 'unit') { o.rotation.y = -e.angle; if (u.flame) { u.flame.visible = e.moving; u.flame.scale.y = (u.flameBase || (u.flameBase = u.flame.scale.y)) * (0.85 + 0.25 * Math.sin(t * 40 + e.id)) * (e.hasteUntil > t ? 1.8 : 1); } }
     else if (e.kind === 'building') {
       o.scale.y = e.built ? 1 : 0.12 + 0.88 * e.progress;                                    // stations rise as they are built
@@ -300,15 +301,8 @@ function syncWorld() {
     scene.add(fogPlane);
     const S = G.size, pts = [[0, 0], [S, 0], [S, S], [0, S], [0, 0]].map(p => new THREE.Vector3(p[0], 0, p[1]));
     border = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: LIGHTING.borderColor })); scene.add(border);
-    // nebula clouds far below the play plane give depth as the camera pans
-    for (const nb of G.nebulae) {
-      const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
-      const g = x.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, `hsla(${nb.hue},75%,55%,0.5)`); g.addColorStop(1, `hsla(${nb.hue},75%,45%,0)`);
-      x.fillStyle = g; x.fillRect(0, 0, 128, 128);
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(nb.r * 5, nb.r * 5), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: LIGHTING.nebula }));
-      m.rotation.x = -AX; m.position.set(nb.x, -1400 - (nb.hue % 7) * 150, nb.y); m.userData.nebula = true; m.renderOrder = -5; scene.add(m);
-    }
   }
+  syncSpace();                                          // backdrop, suns and dust clouds (space.js)
   fogPlane.visible = !G.revealAll;
   if (!G.revealAll && updateFogCanvas()) fogTex.needsUpdate = true;
   starField.position.copy(camera3.position);
@@ -321,7 +315,7 @@ function updateFogCanvas(force) {
   const d = fogImg.data;
   for (let i = 0; i < f.visible.length; i++) {
     d[i * 4] = 9; d[i * 4 + 1] = 13; d[i * 4 + 2] = 24;
-    d[i * 4 + 3] = f.visible[i] ? 0 : f.explored[i] ? 120 : 236;
+    d[i * 4 + 3] = f.visible[i] ? 0 : f.explored[i] ? 70 : 175;
   }
   fogCtx.putImageData(fogImg, 0, 0);
   f.dirty = false;
@@ -522,7 +516,9 @@ function render() {
     ctx.globalAlpha = 0.45; ctx.setLineDash([5, 7]);
     for (const r of [placing.range, placing.shield && placing.shield.radius, placing.field]) if (r) { gCircle(gx, gy, r); ctx.stroke(); }
     ctx.setLineDash([]); ctx.globalAlpha = 1;
+    if (placing.needsSun) drawSunBands();
   }
+  if (UI.sel.some(e => e.def.deploysTo && BUILDINGS[e.def.deploysTo].needsSun)) drawSunBands();
   if (UI.mode && UI.mode.type === 'ability') {
     const A = ABILITIES[UI.mode.key], casters = UI.sel.filter(e => hasAbility(e, UI.mode.key));
     const ok = casters.some(e => Math.hypot(e.x - m.wx, e.y - m.wy) <= A.range);
@@ -548,6 +544,7 @@ function renderMinimap() {
     c.fillRect(e.x * k - s / 2, e.y * k - s / 2, s, s);
   }
   if (!G.revealAll) { updateFogCanvas(); c.imageSmoothingEnabled = false; c.drawImage(fogCv, 0, 0, S, S); }
+  drawSpaceMinimap(c, k);
   for (const ev of G.events) {                         // events are marked for everyone
     const C = EVENTS[ev.type], blink = ev.state === 'warn' && Math.floor(t * 3) % 2;
     c.strokeStyle = c.fillStyle = C.color; c.lineWidth = 1.5; c.globalAlpha = blink ? 0.4 : 1;
@@ -575,6 +572,7 @@ function resetRender() {
   for (const [, o] of objs) scene.remove(o); objs.clear();
   for (const [, o] of evObjs) drop(o); evObjs.clear();
   for (const l of evLights) l.intensity = 0;
+  resetSpace();
   dropWorld();                                          // fog, border and nebulae are rebuilt for the new map by syncWorld
   for (const pool of [shotPool, blastPool, domePool]) for (const o of pool) o.visible = false;
 }
