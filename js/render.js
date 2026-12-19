@@ -579,6 +579,7 @@ function upgradeSpace(){
 }
 
 // Local shading for the existing PBR meshes. Derivatives remove subpixel detail at strategic zoom.
+const marrowClock={value:0};
 function finishSurface(mesh, rock, living, caravan) {
   const mat=mesh.material;
   mat.roughness=rock ? .87 : living ? .37 : caravan ? .27 : .34;
@@ -590,7 +591,7 @@ function finishSurface(mesh, rock, living, caravan) {
     mat.flatShading=false;
   }
   mat.onBeforeCompile=shader=>{
-    shader.uniforms.simTime=artClock;
+    shader.uniforms.simTime=living?marrowClock:artClock;
     shader.uniforms.panelMap={value:library.titanium||null};
     shader.uniforms.hasPanels={value:!!library.titanium};
     shader.vertexShader='varying vec3 localPos;\n'+shader.vertexShader.replace('#include <begin_vertex>',
@@ -618,17 +619,25 @@ function finishSurface(mesh, rock, living, caravan) {
       vec3 fine=vec3(dFdx(detail),dFdy(detail),0.);
       normal=normalize(normal-.68*fine);
     `:living?`
-      float tissue=ridges(localPos*9.);
-      float channels=1.-smoothstep(.005,.046,abs(tissue-.52));
-      float cells=ridges(localPos*28.);
-      float pores=ridges(localPos*79.);
-      float veins=1.-smoothstep(.01,.065,abs(.58*cells+.42*pores-.47));
-      diffuseColor.rgb*=.23+.5*tissue+.45*cells+.40*pores-.14*veins;
-      totalEmissiveRadiance*=.38+.48*cells;
-      totalEmissiveRadiance+=vec3(.09,.002,.036)*veins*channels;
-      roughnessFactor+=.19*(cells-.5);
-      normal=normalize(normal-vec3(dFdx(cells),dFdy(cells),0.)*.31);
-      totalEmissiveRadiance+=vec3(.17,.006,.042)*channels*(.68+.32*sin(simTime*2.7+localPos.x*7.));
+      // Wet elastic tissue, darker branching seams and drier mineral teeth.
+      float tissue=ridges(localPos*6.);
+      float cells=ridges(localPos*18.+tissue);
+      float pores=ridges(localPos*67.);
+      float capillary=abs(tissue+.19*cells-.57);
+      float vein=1.-smoothstep(.004,.043,capillary);
+      float flecks=1.-smoothstep(.015,.113,abs(pores-.46));
+      float flesh=smoothstep(.03,.26,diffuseColor.r-diffuseColor.g*1.31);
+      float pulse=.5+.5*sin(3.65*simTime-9.*localPos.x+2.*tissue);
+      diffuseColor.rgb*=.42+.49*tissue+.48*cells+.37*pores-.33*vein;
+      diffuseColor.rgb*=mix(vec3(1.),vec3(1.,.59,.57),flesh*vein);
+      roughnessFactor=clamp(.42-.22*flesh+.17*(cells-.5)+.07*flecks,.14,.58);
+      float ridge=.53*cells+.21*pores-.27*vein;
+      normal=normalize(normal-vec3(dFdx(ridge),dFdy(ridge),0.)*.54);
+      float slime=pow(max(0.,dot(normal,normalize(vec3(-.36,.56,.84)))),28.);
+      totalEmissiveRadiance*=.49+.31*cells;
+      diffuseColor.rgb*=.79+.18*cells;
+      totalEmissiveRadiance+=vec3(.3,.017,.007)*flesh*vein*(.3+.7*pulse);
+      totalEmissiveRadiance+=vec3(.38,.25,.19)*slime*(.2+flesh);
     `:caravan?`
       // Curved bands of nacre follow the hull. Fade the engraved lines at distance.
       vec3 q=localPos*vec3(.84,1.22,1.);
@@ -721,6 +730,10 @@ function useModelFile(e) {
       const id = e.owner+'-'+col.getHexString()+'-'+n.material.customProgramCacheKey();
       if(!livery.has(id)){
         const m=n.material.clone(); m.color.copy(col).multiplyScalar(.55); m.emissive.copy(col); m.emissiveIntensity=.28;
+        if(e.def.faction==='marrow'){
+          m.color.multiplyScalar(.62);
+          m.emissiveIntensity=.119;
+        }
         m.onBeforeCompile=n.material.onBeforeCompile; m.customProgramCacheKey=n.material.customProgramCacheKey;
         livery.set(id,m);
       }
@@ -731,7 +744,7 @@ function useModelFile(e) {
       n.receiveShadow=true;
     }
     const k = (n.name || '').toLowerCase();
-    if (['legs','sails','booms'].includes(k) || k === 'spin' || k === 'head' || k === 'core' || k === 'flame' || k === 'cargo') o.userData[k] = n;
+    if (['legs','sails','booms','gullet','feelers'].includes(k) || k === 'spin' || k === 'head' || k === 'core' || k === 'flame' || k === 'cargo') o.userData[k] = n;
   });
   if (o.userData.flame) {
     o.userData.flame.visible = false;
@@ -822,13 +835,20 @@ function rockBatch(key) {
   }
   return group;
 }
+// The asteroid sinks beneath the emerging tissue as the Grub builds.
+// An explored rock in fog must not reveal a hidden station.
+function rootDepth(e){
+  const organ=e.host && getEnt(e.host);
+  return organ && isVisible(organ) ? (organ.built ? 1 : organ.progress) : 0;
+}
 function submitRock(e,key){
   const group=rockBatch(key);
   if(!group.length || group[0].mesh.count>=256)return false;
   const r=e.r*(.6+.4*e.amount/(e.maxAmount||1))*modelScale(e);
-  rockPose.position.set(e.x,0,e.y);
+  const depth=rootDepth(e);
+  rockPose.position.set(e.x,-depth*r*.41,e.y);
   rockPose.rotation.y=e.held?-(e.orbA||0):e.id*1.7+e.spin*G.time*1.2;
-  rockPose.scale.set(e.held?r*1.85:r,r,e.held?r*.56:r);
+  rockPose.scale.set(e.held?r*1.85:r,r*(1-.49*depth),e.held?r*.56:r);
   rockPose.updateMatrix();
   for(const {mesh,offset,matrix} of group){
     mesh.setMatrixAt(mesh.count++,matrix.multiplyMatrices(rockPose.matrix,offset));
@@ -879,10 +899,31 @@ function syncEntities() {
       if (u.head) u.head.rotation.y = -e.angle;
     } else {
       const k = 0.6 + 0.4 * e.amount / (e.maxAmount || 1), s = e.r / e.def.radius * k;
-      o.scale.set(s, s, s); o.rotation.y = e.id * 1.7 + e.spin * t * 1.2;      // from sim time: stops on pause, same at any frame rate
+      const depth=rootDepth(e);
+      o.position.y-=depth*e.r*.41;
+      o.scale.set(s, s*(1-.49*depth), s); o.rotation.y = e.id * 1.7 + e.spin * t * 1.2;
     }
     if (u.spin) { const rate = (u.spinRate || 1) * (e.gorgeUntil > t ? 5 : 1); if (u.spinFlat) u.spin.rotation.z = t * rate; else u.spin.rotation.y = t * rate; }
-    if (u.core) { const p = 0.85 + 0.15 * Math.sin(t * (e.armT > 0 ? 30 : 3) + e.id); u.core.scale.setScalar(u.core.userData.base || (u.core.userData.base = u.core.scale.x)); u.core.scale.multiplyScalar(p); u.core.visible = !(e.def.shield && !shieldUp(e)) && !(e.def.field && isDark(e)) && !e.husk; }
+    const living=e.def.faction==='marrow';
+    const pumping=living && !e.husk && !reducedMotion.matches;
+    const pulse=pumping ? marrowPulse(t-(e.kind==='building'?conduits.delay(e.id):e.id*.37)) : 0;
+    if (u.core) {
+      const size=living && !(e.armT>0) ? .91+.16*pulse : .85+.15*Math.sin(t*(e.armT>0?30:3)+e.id);
+      u.core.userData.base ??= u.core.scale.x;
+      u.core.scale.setScalar(u.core.userData.base*size);
+      if(living)u.core.scale.y*=1+.115*pulse;
+      u.core.visible=!(e.def.shield && !shieldUp(e)) && !(e.def.field && isDark(e)) && !e.husk;
+    }
+    if(pumping && e.kind==='building' && e.built)o.scale.y*=1+.077*pulse;
+    if(u.gullet){
+      const opening=pumping ? .5+.5*Math.sin(t*2.23+e.id) : .5;
+      u.gullet.scale.set(1,.84+opening*.21,.86+opening*.19);
+      u.gullet.rotation.x=.072*pulse;
+    }
+    if(u.feelers){
+      u.feelers.rotation.y=pumping ? .085*Math.sin(t*3.25+e.id):0;
+      u.feelers.rotation.z=pumping ? .071*Math.sin(t*2.72+e.id):0;
+    }
     if (u.cargo) u.cargo.visible = e.carry > 0;
     if (u.flame && u.file) {
       u.flame.scale.x=u.flame.scale.y; u.flame.scale.y=1;
@@ -1219,6 +1260,7 @@ function eventSpot(ev) {
 function render() {
   aimCamera();
   artClock.value=G.time;
+  marrowClock.value=reducedMotion.matches?0:G.time;
   sun.target.position.set(cam.x,0,cam.y);
   sun.position.set(...LIGHTING.sunDir).multiplyScalar(2100).add(sun.target.position);
   syncWorld(); conduits.sync(); syncEntities(); syncEffects(); syncEvents();
@@ -1548,7 +1590,7 @@ function drawDetails(vis){
     if(e.kind==='unit'){
       if(e.moving){
         const fast=e.hasteUntil>t,frost=e.slowUntil>t;
-        const c=frost||fast?'#91eaff':e.def.faction==='marrow'?'#ff60a3':e.def.faction==='caravan'?'#57ffdb':'#80dfff';
+        const c=frost||fast?'#91eaff':e.def.faction==='marrow'?'#fb553b':e.def.faction==='caravan'?'#57ffdb':'#80dfff';
         const q=along(-wakeOffset(e));halo(q,clamp(r*.68,4,34),c,.58);
         if(fast||frost)for(let i=-1;i<=1;i++)trail(along(-e.r,i*e.r*.42),along(-e.r-(fast?86:38)*(1+i*.14),i*e.r*.52),c,1+i%2*.4,.54);
       }
@@ -1736,7 +1778,7 @@ function moveHull(o,e,t) {
 function traffic(e,p,r,t,along) {
   if(reducedMotion.matches||r<4)return;
   const wake=objs.get(e.id)?.userData.wake;
-  const color=e.def.faction==='marrow'?'#ff5893':e.def.faction==='caravan'?'#53fce1':'#83dcff';
+  const color=e.def.faction==='marrow'?'#ff6337':e.def.faction==='caravan'?'#53fce1':'#83dcff';
   ctx.save();
   ctx.globalCompositeOperation='lighter';
   if(wake?.length>1){
@@ -1764,9 +1806,9 @@ function traffic(e,p,r,t,along) {
       ctx.beginPath();ctx.arc(q.x,q.y,bio?1.4:.95,0,Math.PI*2);ctx.fill();
     }
     if(hub){
-      const blink=Math.pow(Math.max(0,Math.cos(t*2.25+e.id)),12);
+      const blink=bio?marrowPulse(t-conduits.delay(e.id)):Math.pow(Math.max(0,Math.cos(t*2.25+e.id)),12);
       const beacon=worldToScreen(e.x,e.y,e.r*.66);
-      halo(beacon,Math.min(r*.47,17),bio?'#ff5893':'#ffd08f',blink*.85);
+      halo(beacon,Math.min(r*.47,17),bio?'#ff6a23':'#ffd08f',blink*.85);
     }
   }
   if(e.kind==='asteroid' && (e.type==='crystal'||e.type==='ore') && r>9){
@@ -1835,7 +1877,7 @@ function setUpFlightDeck() {
   const sigils={
     charter:'M20 3 36 12V29L20 38 4 29V12ZM20 9 30 15V26L20 32 10 26V15ZM20 3V14M4 29 14 23M36 29 26 23M20 17 23 22H17Z',
     caravan:'M20 3Q18 12 10 17Q3 22 3 34Q7 25 16 25L20 36L24 25Q33 25 37 34Q37 22 30 17Q22 12 20 3ZM20 14A4 4 0 1 0 20 22A4 4 0 1 0 20 14Z',
-    marrow:'M19 36 5 24 4 9 14 20 19 36ZM21 36 35 24 36 9 26 20 21 36ZM20 3 25 13 20 23 15 13Z',
+    marrow:'M20 2Q10 4 6 12L12 13 3 21Q7 34 20 38Q33 34 37 21L28 13 34 12Q30 4 20 2ZM12 17Q19 17 17 28Q12 24 12 17ZM28 17Q21 17 23 28Q28 24 28 17ZM20 5V12M10 30 15 29M30 30 25 29',
     random:'M4 10H12L28 30H36M30 24 36 30 30 36M4 30H12L28 10H36M30 4 36 10 30 16'
   };
   const insignia=document.createElement('span');

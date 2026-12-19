@@ -4,6 +4,7 @@
 // Only rebuild transforms when a visible network changes, never per camera pan.
 let conduits;
 function initConduits() {
+  const arteries=initArteries();
   const tube = new THREE.CylinderGeometry(1,1,1,8,1);
   const matte = new THREE.MeshStandardMaterial({roughness:.39,metalness:.43});
   const light = new THREE.MeshBasicMaterial({toneMapped:false});
@@ -20,14 +21,18 @@ function initConduits() {
   for(const pool of pools) allocate(pool,1);
   let stamp='';
   function sync() {
+    arteries.tick();
     const links=G.links.filter(({a,b})=>stationOnline(a)&&stationOnline(b)&&isVisible(a)&&isVisible(b));
     const id=links.map(({a,b})=>a.id+'-'+b.id).join(',');
     if(stamp===id)return;
     stamp=id;
-    for(const pool of pools) { allocate(pool,links.length*32); pool.mesh.count=0; }
+    const living=links.filter(({a})=>G.players[a.owner].faction==='marrow');
+    arteries.rebuild(living);
+    for(const pool of pools) { allocate(pool,(links.length-living.length)*32); pool.mesh.count=0; }
     for(const {a,b,d} of links) {
       if(d<1)continue;
       const faction=G.players[a.owner].faction,dx=(b.x-a.x)/d,dz=(b.y-a.y)/d;
+      if(faction==='marrow')continue;
       function rail(t,u,offset,endOffset,height,endHeight,radius,color,lit=false) {
         const m=pools[+lit].mesh;
         const x=a.x+t*dx-offset*dz,z=a.y+t*dz+offset*dx;
@@ -72,15 +77,6 @@ function initConduits() {
           }
           rail(mid-2.5,mid+2.5,0,0,0,0,2.3,'#76ffdb',true);
         }
-      }else{
-        for(let j=0;j<14;j++){
-          const t=j/14,u=(j+1)/14;
-          const wave=v=>Math.sin(v*Math.PI*2)*Math.min(d*.07,11);
-          const y=v=>-2+2*Math.cos(v*13);
-          const rad=3.75+1.2*Math.cos(6*Math.PI*t);
-          for(let k=0;k<2;k++)rail(l+t*(r-l),l+u*(r-l),wave(t),wave(u),
-            y(t)+k*3,y(u)+k*3,k?1.25:rad,k?'#ef5caa':'#813965',!!k);
-        }
       }
     }
     for(const {mesh} of pools){
@@ -88,7 +84,7 @@ function initConduits() {
       mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
     }
   }
-  return {sync,reset(){stamp=null;for(const p of pools)p.mesh.visible=false;}};
+  return {sync,delay:arteries.delay,reset(){arteries.reset();stamp=null;for(const p of pools)p.mesh.visible=false;}};
 }
 
 function researchOverlay(placing) {
@@ -137,4 +133,145 @@ function researchOverlay(placing) {
     ctx.fillText(owned?'+0.8 RP/s':seen&&r.contested?'Contested':'◇ RP',q.x,y);
   }
   ctx.restore();
+}
+
+// The Heartrock drives a wave through each visible tree of stations.
+// Delays are in seconds. Graph traversal only runs when the links change.
+const BEAT_PERIOD=1.72, BLOOD_SPEED=155;
+function marrowPulse(t) {
+  if(reducedMotion.matches)return 0;
+  const beat=t/BEAT_PERIOD;
+  const phase=beat-Math.floor(beat);
+  const peak=x=>Math.exp(-x*x);
+  return peak((phase-.14)*17)+.47*peak((phase-.33)*22);
+}
+
+function initArteries() {
+  // Three strands share a single draw. Local X is distance along the vessel,
+  // Y and Z are radial coordinates. The instance matrix places each strand.
+  const geometry=new THREE.BufferGeometry(), vertices=[],indices=[];
+  for(let k=0;k<3;k++){
+    const start=vertices.length/3, sides=k?5:10, spans=k?24:44;
+    for(let j=0;j<=spans;j++)for(let i=0;i<sides;i++){
+      const angle=i*2*Math.PI/sides;
+      vertices.push(j/spans,angle,k);
+      if(!j)continue;
+      const a=start+(j-1)*sides+i, b=start+(j-1)*sides+(i+1)%sides;
+      indices.push(a,b,a+sides,b,b+sides,a+sides);
+    }
+  }
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  geometry.setIndex(indices);
+  const uniforms={seconds:{value:0},motion:{value:1}};
+  const material=new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader:`
+      uniform float seconds, motion;
+      varying vec4 skin;
+      varying vec3 viewDir, surface;
+      void main() {
+        float u=position.x, theta=position.y, strand=position.z;
+        float span=length(instanceMatrix[0].xyz);
+        float d=span*u;
+        float phase=fract((seconds-instanceColor.r-d/${BLOOD_SPEED.toFixed(1)})/${BEAT_PERIOD});
+        vec2 waves=(phase-vec2(.14,.33))*vec2(17.,22.);
+        float pulse=dot(exp(-waves*waves),vec2(1.,.47))*motion;
+        float offset=instanceColor.g;
+        float bend=6.28318*u;
+        float wave=sin(bend+offset)*sin(3.14159*u);
+        float ripple=sin(d*.114-seconds*2.7+offset);
+        vec2 axis=vec2(-1.6+2.8*wave,wave*min(span*.094,14.)+ripple*motion*.9);
+        float valve=.5+.5*cos(d*.357+offset);
+        float r=4.72+1.12*valve+.58*sin(.21*d)+3.05*pulse+2.7*pow(abs(2.*u-1.),6.);
+        vec2 dir=vec2(cos(theta),sin(theta));
+        if(strand>.5) {
+          float twist=.043*d+offset+strand*3.14;
+          axis+=vec2(cos(twist),sin(twist))*(r+1.15+1.44*sin(bend*2.));
+          r=1.09+.41*valve+.53*pulse;
+        }
+        vec4 mv=modelViewMatrix*instanceMatrix*vec4(u,axis+r*dir,1.);
+        surface=normalMatrix*mat3(instanceMatrix)*vec3(0.,dir);
+        viewDir=-mv.xyz;
+        skin=vec4(d,offset,pulse,strand);
+        gl_Position=projectionMatrix*mv;
+      }`,
+    fragmentShader:`
+      varying vec4 skin;
+      varying vec3 viewDir,surface;
+      void main(){
+        vec3 n=normalize(surface), eye=normalize(viewDir);
+        vec3 key=normalize(vec3(-.44,.68,.59));
+        float d=skin.x, pulse=skin.z;
+        float seam=sin(d*.106+3.*n.x+2.*n.y);
+        float fold=.5+.5*cos(d*.357+skin.y+seam*.62);
+        float rib=smoothstep(.75,.967,fold);
+        float fiber=.5+.5*cos(1.31*d+5.*seam+sin(n.y*16.));
+        float close=1.-smoothstep(.9,3.2,fwidth(d));
+        float thread=1.-smoothstep(.025,.15,abs(seam+.17*cos(d*.62)));
+        vec3 tissue=mix(vec3(.102,.006,.037),vec3(.46,.029,.064),fold);
+        tissue=mix(tissue,vec3(.71,.36,.19),rib*(.48+.38*seam));
+        tissue*=.78+.32*fiber*close;
+        if(skin.w>.5)tissue=skin.w>1.5?vec3(.115,.011,.065):vec3(.4,.028,.062);
+        float gloss=pow(max(0.,dot(n,normalize(key+eye))),19.);
+        float rim=pow(1.-clamp(dot(n,eye),0.,1.),2.);
+        vec3 light=tissue*(.37+.92*max(0.,dot(n,key)))+vec3(.54,.18,.161)*gloss;
+        light+=vec3(.23,.041,.097)*rim+vec3(.25,.014,.009)*thread;
+        light+=vec3(1.51,.176,.021)*pulse*(.65+.75*thread-.51*rib+.2*close*fiber);
+        gl_FragColor=vec4(light,1.);
+        #include <tonemapping_fragment>
+        #include <encodings_fragment>
+      }`
+  });
+  let batch;
+  const delays=new Map(), matrix=new THREE.Matrix4(), data=new THREE.Color();
+  function allocate(capacity){
+    if(batch){scene.remove(batch);batch.dispose();}
+    batch=new THREE.InstancedMesh(geometry,material,capacity);
+    batch.frustumCulled=false;
+    batch.setColorAt(0,data.setRGB(0,0,0));
+    batch.setMatrixAt(0,matrix.identity());
+    batch.count=1; // include this shader in the loading pass
+    scene.add(batch);
+  }
+  allocate(32);
+  function reset(){delays.clear();batch.count=0;batch.visible=false;}
+  function rebuild(links){
+    reset();
+    if(!links.length)return;
+    if(links.length>batch.instanceMatrix.count)allocate(links.length*2);
+    batch.count=0;
+    const graph=new Map();
+    for(const {a,b} of links){
+      if(!graph.has(a))graph.set(a,[]);
+      if(!graph.has(b))graph.set(b,[]);
+      graph.get(a).push(b);graph.get(b).push(a);
+    }
+    function pump(root){
+      if(delays.has(root.id))return;
+      const queue=[root];
+      delays.set(root.id,0);
+      for(let i=0;i<queue.length;i++){
+        const a=queue[i], delay=delays.get(a.id);
+        for(const b of graph.get(a)){
+          if(delays.has(b.id))continue;
+          const dx=b.x-a.x,dz=b.y-a.y,d=Math.max(1,Math.hypot(dx,dz));
+          delays.set(b.id,delay+d/BLOOD_SPEED);
+          queue.push(b);
+          matrix.makeRotationY(-Math.atan2(dz,dx));
+          matrix.elements[0]=dx;matrix.elements[2]=dz;
+          matrix.setPosition(a.x,0,a.y);
+          batch.setMatrixAt(batch.count,matrix);
+          batch.setColorAt(batch.count++,data.setRGB(delay,(a.id*2.7+b.id*.53)%6.28,0));
+        }
+      }
+    }
+    for(const a of graph.keys())if(a.type==='heartrock')pump(a);
+    for(const a of graph.keys())pump(a); // isolated satellite colonies
+    batch.visible=batch.count>0;
+    batch.instanceMatrix.needsUpdate=batch.instanceColor.needsUpdate=true;
+  }
+  return {rebuild,reset,delay:id=>delays.get(id)||0,tick(){
+    uniforms.seconds.value=reducedMotion.matches?0:G.time;
+    uniforms.motion.value=reducedMotion.matches?0:1;
+  }};
 }

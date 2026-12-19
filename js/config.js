@@ -79,7 +79,7 @@ const FACTIONS = {
     roles: { supply: 'bore', yard: 'cradle', lab: 'deepvein', turret: 'spine', shield: 'carapace', light: 'mite', mid: 'shard', heavy: 'maw', extra: 'fuse', supreme: 'worldeater', sun: 'sunroot' },
     extras: ['brood', 'leech', 'lurk'], spawned: ['larva'],
     ai: { mix: { light: 0.35, mid: 0.35, extra: 0.1, heavy: 0.2 }, waveMult: 1.3 },
-    desc: 'Burrowers. Grubs grow stations inside asteroids. Bores eat their rock for income and can be hurled as Slingstones. Cheap swarms and suicide Fuses.',
+    desc: 'A colony with one heartbeat. Grubs burrow into asteroids and grow connected organs. Bores feed on rock and can hurl it at enemies. Overwhelm fleets with swarms and explosive Fuses.',
   },
 };
 
@@ -611,8 +611,8 @@ const MODEL_SCALE = {
   grub: 1.3, mite: 1.25, fuse: 1.25, lurk: 1.15, larva: 1.35, worldeater: 1.3,
   ark_p: 2, hauler_p: 1.95, foundry_p: 1.85, chartroom_p: 1.95, gunraft_p: 1.8, veil_p: 2.15, sunsail_p: 1.95,
   // stations
-  aegis: 1.45, solar: 1.4, ark: 1.55, gunraft: 1.45, sunsail: 1.4, bore: 1.1, spine: 1.45, sunroot: 1.45,
-  command: 1.15, chartroom: 1.2, veil: 1.15, heartrock: 1.2, cradle: 1.2, carapace: 1.15,
+  aegis: 1.45, solar: 1.4, ark: 1.55, gunraft: 1.45, sunsail: 1.4, bore: 1.41, spine: 1.45, sunroot: 1.45,
+  command: 1.15, chartroom: 1.2, veil: 1.15, heartrock: 1.38, cradle: 1.42, carapace: 1.36, deepvein: 1.39, hatchery: 1.36,
   // rocks and wrecks (anything not listed is drawn at 1)
   ore: 1.25, crystal: 1.35, hulk: 1.2,
 };

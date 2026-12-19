@@ -56,9 +56,9 @@ const AX = Math.PI / 2;         // rotate a Y-axis shape to lie along X: rz = -A
 const STEEL = () => mat('#56627a', { metalness: 0.7, roughness: 0.45 });
 const STEEL2 = () => mat('#8793a8', { metalness: 0.7, roughness: 0.4 });
 const DARKM = () => mat('#1c222d', { metalness: 0.4, roughness: 0.7 });
-const FLESHM = () => mat('#6a4a6e', { metalness: 0.05, roughness: 0.85 });
-const FLESH2M = () => mat('#9a6f96', { metalness: 0.05, roughness: 0.8 });
-const BONE = () => mat('#efe6c8', { metalness: 0, roughness: 0.6 });
+const FLESHM = () => mat('#6e163a', { metalness: 0.05, roughness: 0.85 });
+const FLESH2M = () => mat('#af3842', { metalness: 0.05, roughness: 0.8 });
+const BONE = () => mat('#efcd99', { metalness: 0, roughness: 0.6 });
 
 /* Each builder returns nothing; it fills group g. `team` is the player's glowing colour material.
    g.userData may get: spin (object that rotates), core (pulsing glow), head (turret part that aims). */
@@ -295,7 +295,7 @@ function buildModel(e) {
   const fn = e.def.faction==='caravan' ? BUILD.caravan : BUILD[e.type] || BUILD[fallback[e.type]] || BUILD.ore;
   fn(g, e.def.radius, team, e);
   if (e.kind === 'unit') {                       // engine flame, shown while moving
-    const f = P(g, 'cone', glow(e.def.faction==='caravan' ? '#52fadd' : '#8cd2ff', 2), e.r * 0.3, e.r * 1.1, e.r * 0.3, -e.r * (e.def.supreme ? 1.5 : 1.45), 0, 0, 0, 0, AX);
+    const f = P(g, 'cone', glow(e.def.faction==='caravan' ? '#52fadd' : e.def.faction==='marrow' ? '#fc5c32' : '#8cd2ff', 2), e.r * 0.3, e.r * 1.1, e.r * 0.3, -e.r * (e.def.supreme ? 1.5 : 1.45), 0, 0, 0, 0, AX);
     f.visible = false; g.userData.flame = f;
   }
   return g;

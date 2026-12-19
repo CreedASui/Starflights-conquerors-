@@ -72,7 +72,7 @@ select {appearance:none;padding-right:29px;background-image:url("data:image/svg+
 option {background:#0d1a29}
 .insignia {display:flex;align-items:center;gap:16px;margin:14px 0 21px;padding:11px 0;min-height:81px}
 .insignia svg {flex:none;width:41px;color:#74d5ff;filter:drop-shadow(0 0 9px #399cea5e)}
-.insignia[data-faction=caravan] svg {color:#83f2d6}.insignia[data-faction=marrow] svg {color:#ffa3d1}
+.insignia[data-faction=caravan] svg {color:#83f2d6}.insignia[data-faction=marrow] svg {color:#ff956d}
 #factionDesc {font-size:13px;line-height:1.58;color:#c1d1e1}
 .maps {gap:5px;margin:8px 0 21px}
 .maps label {position:relative;flex:1}
@@ -273,7 +273,7 @@ option {background:#0d1a29}
   width:min(1070px,95vw);padding:0;max-height:94dvh;box-shadow:0 24px 110px #000c;
 }
 #researchTree::backdrop {background:#000713bc;backdrop-filter:blur(5px)}
-#researchTree[data-faction=marrow] {--tone:#fd9cca;--link:#ab567b;background:radial-gradient(ellipse at 0 0,#3b233f,transparent 54%),#101020}
+#researchTree[data-faction=marrow] {--tone:#ff9976;--link:#b54e51;background:radial-gradient(ellipse at 0 0,#411626,transparent 54%),#160f1b}
 #researchTree[data-faction=caravan] {--tone:#80ffe1;--link:#488f87;background:radial-gradient(ellipse at 0 0,#153638,transparent 54%),#101622}
 #researchTree header,#rtBank,.rt-build,.rt-node small {display:flex;align-items:center;gap:10px}
 #researchTree header {padding:24px 30px;gap:24px;border-bottom:1px solid #b3cceb24}
