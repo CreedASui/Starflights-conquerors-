@@ -1,7 +1,7 @@
 'use strict';
 /* ------------------------------------------------------------------
-   Simulation: world generation, entities, orders, combat, economy.
-   No drawing and no input handling in this file.
+   Simulation: world generation, entities, orders, combat, economy,
+   faction rules and abilities. No drawing and no input handling here.
 ------------------------------------------------------------------- */
 
 let G = null;
@@ -27,24 +27,26 @@ function newGame(opts) {
   const diff = DIFFICULTY[opts.difficulty] || DIFFICULTY.normal;
   const fw = Math.ceil(ms.size / FOG_CELL);
   G = {
-    size: ms.size, time: 0, nextId: 1, ents: [], byId: new Map(), players: [], shots: [], fx: [],
+    size: ms.size, time: 0, nextId: 1, ents: [], byId: new Map(), players: [], shots: [], fx: [], blasts: [], events: [],
     over: null, rand: R, grid: new Map(), messages: [], human: 0, revealAll: false, nebulae: [],
     fog: { w: fw, visible: new Uint8Array(fw * fw), explored: new Uint8Array(fw * fw), t: 0, dirty: true },
-    checkT: 0,
+    checkT: 0, powerT: 0,
   };
   // --- map generator settings (see MAP_OPTIONS in config.js)
   const gen = {}; for (const k in MAP_OPTIONS) gen[k] = (opts.gen && opts.gen[k] in MAP_OPTIONS[k].choices) ? opts.gen[k] : MAP_OPTIONS[k].def;
   const val = k => MAP_OPTIONS[k].v[gen[k]];
   G.gen = gen; G.seed = seed; G.rich = val('rich');
   const crystalN = n => Math.max(gen.crystal === 'scarce' ? 0 : 1, Math.round(n * val('crystal')));
+  const fKeys = Object.keys(FACTIONS);
+  const pickFaction = f => FACTIONS[f] ? f : fKeys[Math.floor(R() * fKeys.length)];
 
-  const c = ms.size / 2, rad = ms.size / 2 - 520, a0 = R() * Math.PI * 2;
+  const c = ms.size / 2, rad = ms.size / 2 - 650, a0 = R() * Math.PI * 2;
   const starts = [];
   if (gen.layout === 'scattered') {
     // random spots, as far apart as the map allows
     let minD = ms.size * 1.1 / Math.sqrt(nPlayers), tries = 0;
     while (starts.length < nPlayers) {
-      const x = 520 + R() * (ms.size - 1040), y = 520 + R() * (ms.size - 1040);
+      const x = 650 + R() * (ms.size - 1300), y = 650 + R() * (ms.size - 1300);
       if (starts.every(s => Math.hypot(s.x - x, s.y - y) >= minD)) starts.push({ x, y });
       else if (++tries % 40 === 0) minD *= 0.93;
     }
@@ -54,21 +56,23 @@ function newGame(opts) {
       starts.push({ x: c + Math.cos(ang) * rad, y: c + Math.sin(ang) * rad });
     }
   }
+  G.starts = starts;
   starts.forEach((st, i) => {
     const px = st.x, py = st.y, ang = Math.atan2(py - c, px - c);
+    const faction = pickFaction(i === 0 ? opts.faction : opts.aiFaction), F = FACTIONS[faction];
     G.players.push({
-      id: i, color: PLAYER_COLORS[i], name: PLAYER_NAMES[i], isAI: i > 0, alive: true,
+      id: i, color: PLAYER_COLORS[i], name: PLAYER_NAMES[i], isAI: i > 0, alive: true, faction,
       res: { ore: val('startRes'), crystal: 0 }, gather: i > 0 ? diff.gather : 1,
       alert: null, start: { x: px, y: py },
-      ai: { t: R() * diff.think, think: diff.think, wave: diff.wave, grace: diff.grace, attacking: false, target: null },
+      ai: { t: R() * diff.think, think: diff.think, wave: Math.round(diff.wave * F.ai.waveMult), grace: diff.grace, diff, attacking: false, target: null, lastSling: 0 },
     });
-    const cmd = spawn('building', 'command', i, px, py);
-    cmd.built = true; cmd.progress = 1;
-    // home asteroid field: an arc behind the base (away from map centre)
-    asteroidArc(px, py, ang, 290, val('home'), Math.max(1, crystalN(2)), R);
-    for (let k = 0; k < 5; k++) {
+    const hq = spawn('building', F.hq, i, px, py);
+    hq.built = true; hq.progress = 1;
+    // home asteroid field: an arc behind the base (away from map centre). Burrowers need a few more rocks.
+    asteroidArc(px, py, ang, 290, val('home') + (F.rule === 'burrow' ? 3 : 0), Math.max(1, crystalN(2)), R);
+    for (let k = 0; k < F.startWorkers; k++) {
       const a = ang + Math.PI + (k - 2) * 0.35;
-      spawn('unit', 'miner', i, px + Math.cos(a) * 80, py + Math.sin(a) * 80);
+      spawn('unit', F.worker, i, px + Math.cos(a) * 80, py + Math.sin(a) * 80);
     }
   });
 
@@ -87,7 +91,7 @@ function newGame(opts) {
 
   let tries = 0, made = 0;                                   // clusters: arcs with room for a station inside
   const nClusters = Math.round(nFields * share[0]);
-  while (made < nClusters && tries++ < 600) {
+  while (made < nClusters && tries++ < 900) {
     const x = 350 + R() * (ms.size - 700), y = 350 + R() * (ms.size - 700);
     if (fields.some(f => Math.hypot(f.x - x, f.y - y) < f.r + 250)) continue;
     fields.push({ x, y, r: 520 });
@@ -95,7 +99,7 @@ function newGame(opts) {
     made++;
   }
   const nBelt = Math.round(nFields * share[1] * 7);          // belt: rings of rock around the centre
-  const rings = ms.size > 6000 ? [0.4, 0.75] : [0.58];
+  const rings = ms.size > 9000 ? [0.3, 0.55, 0.8] : ms.size > 6000 ? [0.4, 0.75] : [0.58];
   for (let i = 0; i < nBelt; i++) {
     const ring = rings[i % rings.length] * (ms.size / 2 - 300), a = R() * 6.28, rr = ring + (R() + R() - 1) * 190;
     rock(c + Math.cos(a) * rr, c + Math.sin(a) * rr);
@@ -113,10 +117,20 @@ function newGame(opts) {
   for (let i = 0; i < ms.size / 700; i++) {
     G.nebulae.push({ x: R() * ms.size, y: R() * ms.size, r: 400 + R() * 700, hue: Math.floor(180 + R() * 160) });
   }
-  // everyone's starting miners begin harvesting right away
-  for (const u of G.ents.filter(e => e.kind === 'unit')) { const a = nearestAsteroid(u, 'ore', 800); if (a) cmdHarvest([u], a); }
   rebuildGrid();
+  // everyone's starting workers begin working right away: harvesters mine, Grubs burrow into the nearest rocks
+  for (const u of G.ents.filter(e => e.kind === 'unit')) {
+    if (u.def.carry) { const a = nearestAsteroid(u, 'ore', 800); if (a) cmdHarvest([u], a); }
+    else if (u.def.builder) {
+      const home = G.players[u.owner].start;
+      const rocks = G.ents.filter(a => a.kind === 'asteroid' && a.type === 'ore' && dist(a, home) < 600).sort((a, b) => dist(a, u) - dist(b, u));
+      for (const a of rocks) if (!cmdBuild(u, 'bore', a.x, a.y)) break;
+    }
+  }
+  updatePower();
+  updateShields(0);
   updateFog();
+  initEvents(gen.events, seed);
   return G;
 }
 
@@ -137,18 +151,23 @@ function spawn(kind, type, owner, x, y) {
   const e = {
     id: G.nextId++, kind, type, owner, x, y, def, r: def.radius, hp: def.hp || 1, maxHp: def.hp || 1,
     angle: G.rand() * 6.28, dead: false, cd: 0, lastHit: -99,
+    abReady: {}, offUntil: 0, hasteUntil: 0, guardUntil: 0, switchT: 0, powered: true,
   };
-  if (kind === 'unit') {
-    Object.assign(e, { order: null, carry: 0, carryType: null, moving: false, acqT: G.rand() * 0.3, aim: null });
-  } else if (kind === 'building') {
-    Object.assign(e, { built: false, progress: 0, queue: [], prodT: 0, rally: null, acqT: 0, aim: null, angle: 0 });
-  } else {
+  if (kind === 'unit') setUnitFields(e);
+  else if (kind === 'building') setBuildingFields(e, false);
+  else {
     e.amount = e.maxAmount = Math.round(def.amount * (G.rich || 1));
     e.shape = []; for (let i = 0; i < 10; i++) e.shape.push(0.75 + G.rand() * 0.35);
     e.spin = (G.rand() - 0.5) * 0.1;
   }
   G.ents.push(e); G.byId.set(e.id, e);
   return e;
+}
+function setUnitFields(e) {
+  Object.assign(e, { order: null, carry: 0, carryType: null, carryMult: 1, moving: false, acqT: G.rand() * 0.3, aim: null, braced: false, armT: 0 });
+}
+function setBuildingFields(e, built) {
+  Object.assign(e, { built, progress: built ? 1 : 0, queue: [], prodT: 0, rally: null, acqT: 0, aim: null, angle: 0, fields: 0, boost: false, oc: false });
 }
 
 const getEnt = id => { const e = G.byId.get(id); return e && !e.dead ? e : null; };
@@ -172,7 +191,7 @@ function near(x, y, r) {
   const y0 = Math.floor((y - r) / GRID), y1 = Math.floor((y + r) / GRID);
   for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
     const a = G.grid.get(gkey(cx, cy));
-    if (a) for (let i = 0; i < a.length; i++) out.push(a[i]);
+    if (a) for (let i = 0; i < a.length; i++) if (!a[i].dead) out.push(a[i]);
   }
   return out;
 }
@@ -183,10 +202,10 @@ function supply(pid) {
   let used = 0, cap = 0;
   for (const e of G.ents) {
     if (e.owner !== pid || e.dead) continue;
-    if (e.kind === 'unit') used += e.def.supply;
+    if (e.kind === 'unit') { used += e.def.supply; cap += e.def.supplyGive || 0; }   // station-ships under way still give supply
     else if (e.kind === 'building') {
       if (e.built) cap += e.def.supplyGive || 0;
-      for (const q of e.queue) used += UNITS[q].supply;
+      for (const q of e.queue) used += UNITS[q].supply * (UNITS[q].count || 1);
     }
   }
   return { used, cap: Math.min(cap, MAX_SUPPLY) };
@@ -196,17 +215,67 @@ function pay(p, cost, sign) { p.res.ore -= (cost.ore || 0) * (sign || 1); p.res.
 function hasBuilding(pid, type) { return G.ents.some(e => e.owner === pid && e.type === type && e.kind === 'building' && e.built && !e.dead); }
 function say(text) { G.messages.push({ text, time: G.time }); if (G.messages.length > 5) G.messages.shift(); }
 
-function canPlace(btype, x, y, pid) {
-  const d = BUILDINGS[btype], m = d.radius + 20;
-  if (x < m || y < m || x > G.size - m || y > G.size - m) return false;
-  if (pid === G.human && !G.revealAll && !G.fog.explored[fogIndex(x, y)]) return false;
-  for (const e of near(x, y, d.radius + 80)) {
-    if (e.kind === 'unit') continue;
-    if (Math.hypot(e.x - x, e.y - y) < e.r + d.radius + 10) return false;
+/* ---- asteroids: who may mine or burrow ---- */
+const minable = a => !a.host && !a.held && !(a.coolUntil > G.time);
+const canHost = a => minable(a) && a.type !== 'wreck';
+function hostAt(x, y) {                       // the free asteroid under a point, for burrowing
+  let best = null, bd = Infinity;
+  for (const a of near(x, y, 80)) {
+    if (a.kind !== 'asteroid' || !canHost(a)) continue;
+    const d = Math.hypot(a.x - x, a.y - y); if (d <= a.r + 14 && d < bd) { bd = d; best = a; }
   }
-  for (const e of G.ents) {       // spots already claimed by a builder on its way
-    if (e.kind === 'unit' && !e.dead && e.order && e.order.type === 'build' &&
-      Math.hypot(e.order.x - x, e.order.y - y) < BUILDINGS[e.order.btype].radius + d.radius + 10) return false;
+  return best;
+}
+
+/* ---- Charter power grid ---- */
+const isDark = s => s.darkUntil > G.time && G.time >= s.boostUntil;
+function fieldAt(pid, x, y) {
+  let n = 0;
+  for (const s of G.ents) {
+    if (s.owner !== pid || s.kind !== 'building' || !s.def.field || !s.built || s.dead || isDark(s)) continue;
+    if (Math.hypot(s.x - x, s.y - y) <= s.def.field) n++;
+  }
+  return n;
+}
+function updatePower() {
+  const src = G.ents.filter(s => s.kind === 'building' && s.def.field && s.built && !s.dead && !isDark(s));
+  for (const b of G.ents) {
+    if (b.kind !== 'building') continue;
+    if (!b.def.needsField) { b.powered = true; continue; }
+    let n = 0, reactors = 0, oc = false;
+    for (const s of src) {
+      if (s.owner !== b.owner || Math.hypot(s.x - b.x, s.y - b.y) > s.def.field) continue;
+      n++; if (s.def.needsField) reactors++;
+      if (s.boostUntil > G.time) oc = true;
+    }
+    b.fields = n; b.powered = n > 0; b.boost = reactors >= 2; b.oc = oc;
+  }
+}
+
+// returns the reason a station cannot go here, or null if it can
+function placeError(btype, x, y, pid) {
+  const d = BUILDINGS[btype];
+  const claimed = (px, py, rr) => G.ents.some(e => e.kind === 'unit' && !e.dead && e.order && e.order.type === 'build' &&
+    Math.hypot(e.order.x - px, e.order.y - py) < rr + BUILDINGS[e.order.btype].radius);
+  if (d.needsHost) {
+    const a = hostAt(x, y);
+    if (!a || (pid === G.human && !G.revealAll && !G.fog.explored[fogIndex(a.x, a.y)])) return 'Must be grown inside a free asteroid';
+    if (G.ents.some(e => e.kind === 'unit' && !e.dead && e.order && e.order.type === 'build' && e.order.host === a.id)) return 'That asteroid is already claimed';
+    return null;
+  }
+  const m = d.radius + 20;
+  if (x < m || y < m || x > G.size - m || y > G.size - m) return 'Cannot build there';
+  if (pid === G.human && !G.revealAll && !G.fog.explored[fogIndex(x, y)]) return 'Cannot build in unexplored space';
+  if (d.needsField && !fieldAt(pid, x, y)) return 'Must be placed inside your power field';
+  if (!roomFor(btype, x, y)) return 'Cannot build there';
+  if (claimed(x, y, d.radius + 10)) return 'Cannot build there';
+  return null;
+}
+const canPlace = (btype, x, y, pid) => !placeError(btype, x, y, pid);
+function roomFor(btype, x, y) {               // no station or asteroid in the way
+  const d = BUILDINGS[btype];
+  for (const e of near(x, y, d.radius + 80)) {
+    if (e.kind !== 'unit' && Math.hypot(e.x - x, e.y - y) < e.r + d.radius + 10) return false;
   }
   return true;
 }
@@ -242,7 +311,7 @@ function cmdAttack(units, target) {
 }
 function cmdHarvest(units, asteroid) {
   for (const u of units) {
-    if (u.def.builder) setOrder(u, { type: 'harvest', target: asteroid.id, phase: 'go', t: 0, rtype: asteroid.type, x: asteroid.x, y: asteroid.y });
+    if (u.def.carry && minable(asteroid)) setOrder(u, { type: 'harvest', target: asteroid.id, phase: 'go', t: 0, rtype: asteroid.type, x: asteroid.x, y: asteroid.y });
     else setOrder(u, { type: 'move', x: asteroid.x, y: asteroid.y });
   }
 }
@@ -251,22 +320,27 @@ function cmdStop(units) { for (const u of units) setOrder(u, null); }
 // returns an error string, or null on success
 function cmdBuild(u, btype, x, y) {
   const d = BUILDINGS[btype], p = G.players[u.owner];
+  if (!u.def.builder || d.faction !== p.faction) return 'Cannot build that';
   if (d.requires && !hasBuilding(u.owner, d.requires)) return 'Requires ' + BUILDINGS[d.requires].name;
-  if (!canPlace(btype, x, y, u.owner)) return 'Cannot build there';
+  const err = placeError(btype, x, y, u.owner);
+  if (err) return err;
   setOrder(u, null);             // refunds a previous pending build first
   if (!canAfford(p, d.cost)) return 'Not enough resources';
   pay(p, d.cost);
-  u.order = { type: 'build', btype, x, y };
+  const host = d.needsHost ? hostAt(x, y) : null;
+  u.order = host ? { type: 'build', btype, x: host.x, y: host.y, host: host.id } : { type: 'build', btype, x, y };
   return null;
 }
 function cmdTrain(b, utype) {
-  const d = UNITS[utype], p = G.players[b.owner];
+  const d = UNITS[utype], p = G.players[b.owner], n = d.count || 1;
   if (!b.built) return 'Still under construction';
+  if (b.switchT > 0) return 'Busy';
+  if (!b.powered) return 'No power: build a Reactor nearby';
   if (b.queue.length >= MAX_QUEUE) return 'Queue is full';
   if (d.requires && !hasBuilding(b.owner, d.requires)) return 'Requires ' + BUILDINGS[d.requires].name;
   if (!canAfford(p, d.cost)) return 'Not enough resources';
   const s = supply(b.owner);
-  if (s.used + d.supply > s.cap) return s.cap >= MAX_SUPPLY ? 'Supply limit reached' : 'Not enough supply - build Power Reactors';
+  if (s.used + d.supply * n > s.cap) return s.cap >= MAX_SUPPLY ? 'Supply limit reached' : 'Not enough supply - ' + FACTIONS[p.faction].supplyHint;
   pay(p, d.cost);
   b.queue.push(utype);
   return null;
@@ -278,20 +352,139 @@ function cmdCancelLast(b) {
   if (!b.queue.length) b.prodT = 0;
 }
 
+/* ---------------- abilities ---------------- */
+
+const abilityLeft = (e, key) => Math.max(0, (e.abReady[key] || 0) - G.time);
+const hasAbility = (e, key) => !!(e.def.ability && e.def.ability.includes(key)) && (e.kind === 'unit' || e.built);
+
+// Use an ability with every entity in `ents` that can. Returns an error string if nobody could, else null.
+function cmdAbility(ents, key, target) {
+  const A = ABILITIES[key];
+  let err = 'Not ready', done = 0;
+  const casters = ents.filter(e => !e.dead && hasAbility(e, key) && !(e.switchT > 0) && !e.sling);
+  if (key === 'slingstone') {                  // one stone per command: a Husk first, then the emptiest rock
+    const inRange = casters.filter(b => Math.hypot(b.x - target.x, b.y - target.y) <= A.range);
+    if (!inRange.length) return casters.length ? 'Out of range' : err;
+    const amt = b => { const a = b.host && getEnt(b.host); return a ? a.amount : 0; };
+    inRange.sort((a, b) => amt(a) - amt(b));
+    const b = inRange[0], p = G.players[b.owner], free = !b.host;
+    if (!free && !canAfford(p, A.cost)) return 'Not enough crystal';
+    if (!free) pay(p, A.cost);
+    b.sling = { x: clamp(target.x, 0, G.size), y: clamp(target.y, 0, G.size), t: A.windup };
+    addFx('ring', b.x, b.y, { size: 40, life: 0.6, color: G.players[b.owner].color });
+    return null;
+  }
+  for (const e of casters) {
+    const p = G.players[e.owner];
+    if (A.cd && abilityLeft(e, key) > 0) continue;
+    if (A.target && A.range && Math.hypot(e.x - target.x, e.y - target.y) > A.range) { err = 'Out of range'; continue; }
+    if (A.cost && !canAfford(p, A.cost)) { err = 'Not enough crystal'; continue; }
+    switch (key) {
+      case 'brace':
+        e.switchT = A.switchTime; e.switchKind = 'brace'; e.moving = false;
+        break;
+      case 'anchor':
+        if (e.kind === 'unit') {
+          const m = e.def.radius + 20;
+          if (!roomFor(e.def.deploysTo, e.x, e.y) || e.x < m || e.y < m || e.x > G.size - m || e.y > G.size - m) { err = 'No room to anchor here'; continue; }
+          setOrder(e, null); e.switchT = A.anchorTime;
+        } else {
+          while (e.queue.length) cmdCancelLast(e);
+          e.switchT = A.weighTime;
+        }
+        e.switchKind = 'anchor'; e.switchTotal = e.switchT;
+        break;
+      case 'overcharge':
+        e.boostUntil = G.time + A.dur; e.darkUntil = G.time + A.dur + A.dark;
+        addFx('ring', e.x, e.y, { size: e.def.field, life: 0.8, color: '#78ffdc' });
+        break;
+      case 'bulkheads':
+        for (const b of G.ents) if (b.owner === e.owner && b.kind === 'building' && dist(b, e) <= A.radius) b.guardUntil = G.time + A.dur;
+        addFx('ring', e.x, e.y, { size: A.radius, life: 0.8, color: '#7fd4ff' });
+        break;
+      case 'slipstream':
+        for (const u of G.ents) if (u.owner === e.owner && u.kind === 'unit' && dist(u, e) <= A.radius) { u.hasteUntil = G.time + A.dur; u.offUntil = Math.max(u.offUntil, G.time + A.dur); }
+        addFx('ring', e.x, e.y, { size: A.radius, life: 0.8, color: '#7fd4ff' });
+        break;
+      case 'gorge':
+        if (!e.host) { err = 'Nothing left to eat'; continue; }
+        e.gorgeUntil = G.time + A.dur;
+        break;
+      case 'barrage':
+        for (let i = 0; i < A.count; i++) {
+          const a = G.rand() * 6.2832, r = i ? Math.sqrt(G.rand()) * A.spread : 0;
+          addBlast({ x: target.x + Math.cos(a) * r, y: target.y + Math.sin(a) * r, r: A.radius, dmg: A.dmg, owner: e.owner, vsStation: A.vsStation, kind: 'meteor', t: 1.4 + i * 0.22 });
+        }
+        addFx('laser', e.x, e.y, { x2: target.x, y2: target.y, color: '#ffd27a', life: 0.4 });
+        break;
+      case 'broadside':
+        e.frenzyUntil = G.time + A.dur;
+        break;
+      case 'devour': {
+        let best = null, bd = A.range + e.r;
+        for (const a of near(e.x, e.y, A.range + e.r + 60)) { if (a.kind !== 'asteroid' || a.host || a.held) continue; const dd = dist(a, e); if (dd < bd) { bd = dd; best = a; } }
+        if (!best) { err = 'No free asteroid in reach'; continue; }
+        addFx('laser', e.x, e.y, { x2: best.x, y2: best.y, color: '#78ffdc', life: 0.4, wide: true });
+        kill(best); e.hp = Math.min(e.maxHp, e.hp + A.heal);
+        break;
+      }
+      case 'detonate':
+        if (!e.armT) { e.armT = e.def.armTime; setOrder(e, null); }
+        break;
+    }
+    if (A.cost) pay(p, A.cost);
+    if (A.cd) e.abReady[key] = G.time + A.cd;
+    done++;
+  }
+  return done ? null : err;
+}
+
+function finishSwitch(e) {
+  const kind = e.switchKind; e.switchKind = null; e.switchT = 0;
+  if (kind === 'brace') e.braced = !e.braced;
+  else if (kind === 'anchor') {
+    if (e.kind === 'unit') {
+      if (!roomFor(e.def.deploysTo, e.x, e.y)) { if (e.owner === G.human) say('No room to anchor here'); return; }
+      morph(e, 'building', e.def.deploysTo);
+      if (e.owner === G.human) say(e.def.name + ' anchored');
+    } else morph(e, 'unit', e.def.packsTo);
+  }
+}
+// turn a station-ship into its anchored station or back, keeping its identity, health and cooldowns
+function morph(e, kind, type) {
+  const frac = e.hp / e.maxHp;
+  e.kind = kind; e.type = type; e.def = kind === 'unit' ? UNITS[type] : BUILDINGS[type];
+  e.r = e.def.radius; e.maxHp = e.def.hp; e.hp = e.maxHp * frac; e.aim = null; e.cd = 0;
+  if (kind === 'unit') setUnitFields(e); else setBuildingFields(e, true);
+  e.powered = true; e.shieldHp = undefined;
+}
+
+const speedOf = u => u.def.speed * (u.hasteUntil > G.time ? ABILITIES.slipstream.speed : 1);
+const rangeOf = e => e.def.range * (e.braced ? ABILITIES.brace.rangeMult : 1);
+function takenMult(t) {
+  let m = 1;
+  if (t.braced) m *= ABILITIES.brace.taken;
+  if (t.guardUntil > G.time) m *= 0.5;
+  if (t.switchT > 0 && t.switchKind === 'anchor') m *= ABILITIES.anchor.taken;
+  if (t.gorgeUntil > G.time) m *= ABILITIES.gorge.taken;
+  return m;
+}
+
 /* ---------------- lookups ---------------- */
 
 function nearestAsteroid(pos, type, maxDist) {
   let best = null, bd = maxDist || Infinity;
   for (const e of G.ents) {
-    if (e.kind !== 'asteroid' || e.dead || (type && e.type !== type)) continue;
+    if (e.kind !== 'asteroid' || e.dead || (type && e.type !== type) || !minable(e)) continue;
     const d = dist(pos, e); if (d < bd) { bd = d; best = e; }
   }
   return best;
 }
+const isDropoff = e => e.kind === 'building' && e.built && !e.dead && e.def.dropoff && e.powered && !(e.switchT > 0);
 function nearestDropoff(u) {
   let best = null, bd = Infinity;
   for (const e of G.ents) {
-    if (e.owner !== u.owner || e.kind !== 'building' || !e.built || e.dead || !e.def.dropoff) continue;
+    if (e.owner !== u.owner || !isDropoff(e)) continue;
     const d = dist(u, e); if (d < bd) { bd = d; best = e; }
   }
   return best;
@@ -301,7 +494,7 @@ function acquire(e, range) {
   for (const o of near(e.x, e.y, range + 60)) {
     if (o.owner < 0 || o.owner === e.owner || o.dead) continue;
     const d = dist(e, o) - o.r; if (d > range) continue;
-    const s = d + (o.def.dmg ? 0 : 250);       // shoot back at armed things first
+    const s = d + (o.def.dmg && !o.def.lowThreat ? 0 : 250);       // shoot back at real threats first
     if (s < bs) { bs = s; best = o; }
   }
   return best;
@@ -310,8 +503,8 @@ function acquire(e, range) {
 /* ---------------- movement ---------------- */
 
 function turnTo(u, a, dt) {
-  const d = ((a - u.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-  u.angle += clamp(d, -9 * dt, 9 * dt);
+  const d = ((a - u.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI, rate = (u.braced ? 4.5 : 9) * dt;
+  u.angle += clamp(d, -rate, rate);
 }
 // returns true once the unit is within `stop` of the point
 function moveTo(u, x, y, dt, stop, ignoreId) {
@@ -334,7 +527,7 @@ function moveTo(u, x, y, dt, stop, ignoreId) {
     dx = dx * (1 - w) + tx * w; dy = dy * (1 - w) + ty * w;
     const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
   }
-  const step = Math.min(u.def.speed * dt, d);
+  const step = Math.min(speedOf(u) * dt, d);
   u.x += dx * step; u.y += dy * step; u.moving = true;
   turnTo(u, Math.atan2(dy, dx), dt);
   return false;
@@ -350,7 +543,8 @@ function separate(u) {
     if (d < 0.01) { dx = G.rand() - 0.5; dy = G.rand() - 0.5; d = Math.hypot(dx, dy) || 1; }
     if (o.kind === 'unit') {
       if (busyMiner || (o.order && (o.order.type === 'harvest' || o.order.type === 'return'))) continue;
-      u.x += dx / d * over * 0.5; u.y += dy / d * over * 0.5;
+      const w = u.braced || u.switchT > 0 ? 0 : (o.braced || o.switchT > 0 ? 1 : 0.5);   // braced / anchoring ships hold their ground
+      u.x += dx / d * over * w; u.y += dy / d * over * w;
     } else {
       u.x += dx / d * over; u.y += dy / d * over;
     }
@@ -360,19 +554,68 @@ function separate(u) {
 
 /* ---------------- combat ---------------- */
 
-function fire(src, t) {
+const isWorker = e => e.kind === 'unit' && (e.def.carry || e.def.builder);
+function fire(src, t, rate) {
   const d = src.def;
-  src.cd = d.cooldown; src.aim = t.id;
+  src.cd = d.cooldown / (rate || 1); src.aim = t.id;
+  if (d.weapon === 'fuse') { if (!src.armT) src.armT = d.armTime; return; }
+  if (src.frenzyUntil > G.time) src.cd /= ABILITIES.broadside.rate;
+  const hitDmg = o => d.dmg * (d.vsWorker && isWorker(o) ? d.vsWorker : 1) * (d.vsStation && o.kind === 'building' ? d.vsStation : 1);
+  const dmg = hitDmg(t);
   if (d.weapon === 'laser') {
-    addFx('laser', src.x, src.y, { x2: t.x, y2: t.y, color: G.players[src.owner].color, life: 0.12 });
-    damage(t, d.dmg, src);
+    const targets = [t];
+    if (d.salvo) {                                 // several beams, each at a different target in range
+      const others = near(src.x, src.y, d.range + 60).filter(o => o !== t && o.owner >= 0 && o.owner !== src.owner && dist(src, o) - o.r <= d.range);
+      others.sort((a, b) => dist(src, a) - dist(src, b));
+      for (const o of others) { if (targets.length >= d.salvo) break; targets.push(o); }
+    }
+    for (const o of targets) {
+      addFx('laser', src.x, src.y, { x2: o.x, y2: o.y, color: G.players[src.owner].color, life: 0.12, wide: d.supreme });
+      damage(o, hitDmg(o), src);
+    }
   } else {
-    G.shots.push({ x: src.x, y: src.y, tid: t.id, speed: d.shotSpeed, dmg: d.dmg, owner: src.owner, srcId: src.id, kind: d.weapon, tx: t.x, ty: t.y });
+    G.shots.push({ x: src.x, y: src.y, tid: t.id, speed: d.shotSpeed, dmg, owner: src.owner, srcId: src.id, kind: d.weapon, tx: t.x, ty: t.y, splash: d.splash || 0 });
   }
 }
-function damage(t, amt, src) {
-  if (t.dead) return;
-  t.hp -= amt; t.lastHit = G.time;
+/* ---- shield generators: a bubble soaks up damage for everything of its owner inside, then collapses and reboots ---- */
+const shieldUp = s => s.built && !s.dead && s.powered && !(s.switchT > 0) && s.shieldHp > 0;
+function updateShields(dt) {
+  G.shields = G.ents.filter(e => e.kind === 'building' && e.def.shield && !e.dead);
+  for (const s of G.shields) {
+    const S = s.def.shield;
+    if (s.shieldHp === undefined) { s.shieldHp = 0; s.shieldDownUntil = 0; s.shieldHit = -99; s.wasBuilt = false; }
+    if (!s.built) continue;
+    if (!s.wasBuilt) { s.wasBuilt = true; s.shieldHp = S.hp; }          // comes online at full strength
+    if (s.shieldHp <= 0) { if (G.time >= s.shieldDownUntil && s.powered) { s.shieldHp = S.hp * 0.5; addFx('ring', s.x, s.y, { size: S.radius, life: 0.6, color: '#7fd4ff' }); } }
+    else if (G.time - s.shieldHit > S.delay) s.shieldHp = Math.min(S.hp, s.shieldHp + S.regen * dt);
+  }
+}
+function shieldFor(t) {
+  let best = null;
+  for (const s of G.shields || []) {
+    if (s.owner !== t.owner || !shieldUp(s) || dist(s, t) > s.def.shield.radius) continue;
+    if (!best || s.shieldHp > best.shieldHp) best = s;
+  }
+  return best;
+}
+function damage(t, amt, src, pierce) {
+  if (t.dead || t.kind === 'asteroid') return;
+  const sh = pierce ? null : shieldFor(t);
+  if (sh) {
+    const soak = Math.min(sh.shieldHp, amt);
+    sh.shieldHp -= soak; sh.shieldHit = G.time; amt -= soak;
+    if (sh.shieldHp <= 0) {
+      sh.shieldDownUntil = G.time + sh.def.shield.down;
+      addFx('ring', sh.x, sh.y, { size: sh.def.shield.radius, life: 0.7, color: '#ff8a7a', shrink: true });
+      if (sh.owner === G.human) say('A shield has collapsed!');
+    }
+    if (amt <= 0) {
+      const a = Math.atan2(t.y - sh.y, t.x - sh.x);
+      if (G.rand() < 0.5) addFx('spark', sh.x + Math.cos(a) * sh.def.shield.radius, sh.y + Math.sin(a) * sh.def.shield.radius, { life: 0.3, color: '#7fd4ff' });
+      return;
+    }
+  }
+  t.hp -= amt * takenMult(t); t.lastHit = G.time;
   addFx('hit', t.x + (G.rand() - 0.5) * t.r, t.y + (G.rand() - 0.5) * t.r, { life: 0.25 });
   const p = G.players[t.owner];
   if (p && (t.kind === 'building' || !t.def.dmg)) {
@@ -380,22 +623,52 @@ function damage(t, amt, src) {
     p.alert = { x: t.x, y: t.y, time: G.time };
   }
   if (t.hp <= 0) { kill(t); return; }
-  if (src && !src.dead && t.kind === 'unit' && t.def.dmg && !t.order) t.order = { type: 'attack', target: src.id, auto: true };
+  if (src && !src.dead && t.kind === 'unit' && t.def.dmg && t.def.weapon !== 'fuse' && !t.order && !t.braced) t.order = { type: 'attack', target: src.id, auto: true };
 }
-function kill(e) {
+// mode: undefined = explode and leave a wreck, 'nowreck' = explode only, 'quiet' = just vanish
+function kill(e, mode) {
   if (e.dead) return;
   e.dead = true; G.byId.delete(e.id);
-  if (e.kind !== 'asteroid') addFx('explosion', e.x, e.y, { size: e.r, life: 0.5 + e.r / 60 });
+  if (e.kind === 'asteroid') {
+    const b = e.host && getEnt(e.host);
+    if (b) { b.host = null; b.husk = true; }
+    return;
+  }
+  if (e.kind === 'building' && e.host) { const a = getEnt(e.host); if (a) a.host = null; }
+  if (mode === 'quiet') return;
+  addFx('explosion', e.x, e.y, { size: e.r, life: 0.5 + e.r / 60 });
+  if (e.def.deathBlast && mode !== 'nowreck') addBlast({ x: e.x, y: e.y, r: e.def.deathBlast.r, dmg: e.def.deathBlast.dmg, owner: e.owner, t: 1.5, kind: 'meteor' });
+  const ore = (e.def.cost.ore || 0) / (e.def.count || 1);
+  if (mode !== 'nowreck' && ore >= 100 && !e.def.needsHost) {
+    const w = spawn('asteroid', 'wreck', -1, e.x, e.y);
+    w.amount = w.maxAmount = Math.round(ore * WRECK_VALUE); w.decayAt = G.time + WRECK_LIFE;
+  }
 }
-// approach a target and shoot it; returns false if the unit cannot attack
+// approach a target and shoot it
 function engage(u, t, dt) {
   const d = dist(u, t) - t.r;
-  if (d > u.def.range) moveTo(u, t.x, t.y, dt, 0, t.id);
+  if (d > rangeOf(u)) { if (!u.braced) moveTo(u, t.x, t.y, dt, 0, t.id); }
   else {
     u.moving = false;
     turnTo(u, Math.atan2(t.y - u.y, t.x - u.x), dt);
-    if (u.cd <= 0) fire(u, t);
+    if (u.cd <= 0 && G.time >= u.offUntil) fire(u, t);
   }
+}
+
+/* delayed area blasts: Fuses, Slingstones and meteors. owner -1 hurts everyone. */
+function addBlast(b) { b.total = b.t; G.blasts.push(b); }
+function applyBlast(b) {
+  for (const e of near(b.x, b.y, b.r + 80)) {
+    if (e.kind === 'asteroid' || e.owner === b.owner) continue;
+    if (dist(e, b) > b.r + e.r * 0.5) continue;
+    damage(e, b.dmg * (e.kind === 'building' ? (b.vsStation || 1) : 1), null);
+  }
+  addFx('explosion', b.x, b.y, { size: b.r * 0.55, life: 0.6 });
+  addFx('ring', b.x, b.y, { size: b.r, life: 0.5, color: '#ffd27a' });
+}
+function updateBlasts(dt) {
+  for (const b of G.blasts) if ((b.t -= dt) <= 0) { b.done = true; applyBlast(b); }
+  G.blasts = G.blasts.filter(b => !b.done);
 }
 
 /* ---------------- per-entity updates ---------------- */
@@ -403,36 +676,52 @@ function engage(u, t, dt) {
 function updateUnit(u, dt) {
   u.cd = Math.max(0, u.cd - dt);
   u.moving = false;
-  const d = u.def, o = u.order;
+  const d = u.def;
+  if (u.armT > 0) {                               // a Fuse counting down
+    if ((u.armT -= dt) <= 0) {
+      applyBlast({ x: u.x, y: u.y, r: d.blastR, dmg: d.dmg, owner: u.owner, vsStation: d.vsStation });
+      kill(u, 'quiet');
+    }
+    return;
+  }
+  if (u.switchT > 0) { if ((u.switchT -= dt) <= 0) finishSwitch(u); return; }
+  const o = u.order;
   if (!o) {
-    if (d.dmg && (u.acqT -= dt) <= 0) {
+    if (d.dmg && d.weapon !== 'fuse' && (u.acqT -= dt) <= 0) {
       u.acqT = 0.3;
-      const t = acquire(u, d.sight * 0.85);
+      const t = acquire(u, u.braced ? rangeOf(u) : d.sight * 0.85);
       if (t) u.order = { type: 'attack', target: t.id, auto: true, hx: u.x, hy: u.y };
     }
     return;
   }
   switch (o.type) {
     case 'move':
+      if (u.braced) { cmdAbility([u], 'brace'); break; }      // a move order un-braces first
+      if (d.moveFire && G.time >= u.offUntil) {               // raiders shoot while moving
+        if ((u.acqT -= dt) <= 0) { u.acqT = 0.25; const t = acquire(u, d.range); o.tid = t ? t.id : 0; }
+        const t = o.tid && getEnt(o.tid);
+        if (t && u.cd <= 0 && dist(u, t) - t.r <= d.range) fire(u, t);
+      }
       if (moveTo(u, o.x, o.y, dt)) u.order = null;
       break;
     case 'amove': {
-      if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; const t = acquire(u, d.sight * 0.85); o.tid = t ? t.id : 0; }
+      if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; const t = acquire(u, u.braced ? rangeOf(u) : d.sight * 0.85); o.tid = t ? t.id : 0; }
       const t = o.tid && getEnt(o.tid);
       if (t) engage(u, t, dt);
-      else if (moveTo(u, o.x, o.y, dt)) u.order = null;
+      else if (!u.braced && moveTo(u, o.x, o.y, dt)) u.order = null;
       break;
     }
     case 'attack': {
       const t = getEnt(o.target);
       if (!t || !d.dmg) { u.order = null; break; }
-      if (o.auto && dist(u, t) > d.sight * 1.4) { u.order = null; break; }
+      if (o.auto && dist(u, t) - t.r > (u.braced ? rangeOf(u) : d.sight * 1.4)) { u.order = null; break; }
       engage(u, t, dt);
       break;
     }
     case 'harvest': {
       if (u.carry >= d.carry) { u.order = { type: 'return', back: o.target, rtype: o.rtype, x: o.x, y: o.y }; break; }
       let a = getEnt(o.target);
+      if (a && !minable(a)) a = null;
       if (!a) {
         a = nearestAsteroid(o, o.rtype, 700) || nearestAsteroid(o, null, 700);
         if (!a) { u.order = u.carry ? { type: 'return' } : null; break; }
@@ -441,12 +730,14 @@ function updateUnit(u, dt) {
       if (o.phase === 'go') {
         if (moveTo(u, a.x, a.y, dt, a.r + u.r + 6, a.id)) { o.phase = 'mine'; o.t = 0; }
       } else {
+        if (dist(u, a) > a.r + u.r + 14) { o.phase = 'go'; break; }      // the rock moved away
         o.t += dt;
         turnTo(u, Math.atan2(a.y - u.y, a.x - u.x), dt);
         if (G.rand() < dt * 6) addFx('spark', a.x + (u.x - a.x) * 0.6, a.y + (u.y - a.y) * 0.6, { life: 0.3, color: a.def.color });
-        if (o.t >= d.mineTime) {
+        const salvage = a.def.gives && d.salvage ? d.salvage : 1;
+        if (o.t >= d.mineTime / salvage) {
           const amt = Math.min(d.carry, a.amount);
-          a.amount -= amt; u.carry = amt; u.carryType = a.type;
+          a.amount -= amt; u.carry = amt; u.carryType = a.def.gives || a.type; u.carryMult = a.surgeUntil > G.time ? 2 : 1;
           if (a.amount <= 0) kill(a);
           u.order = { type: 'return', back: a.id, rtype: a.type, x: a.x, y: a.y };
         }
@@ -457,23 +748,35 @@ function updateUnit(u, dt) {
       const b = nearestDropoff(u);
       if (!b) { u.order = null; break; }
       if (moveTo(u, b.x, b.y, dt, b.r + u.r + 6, b.id)) {
+        if (u.carry && (o.dock = (o.dock || 0) + dt) < UNLOAD_TIME) break;      // unloading takes a moment
         const p = G.players[u.owner];
-        if (u.carry) p.res[u.carryType] += u.carry * p.gather;
-        u.carry = 0;
+        if (u.carry) p.res[u.carryType] += u.carry * p.gather * u.carryMult;
+        u.carry = 0; u.carryMult = 1;
         u.order = o.back ? { type: 'harvest', target: o.back, phase: 'go', t: 0, rtype: o.rtype, x: o.x, y: o.y } : null;
       }
       break;
     }
     case 'build': {
-      const bd = BUILDINGS[o.btype];
+      const bd = BUILDINGS[o.btype], p = G.players[u.owner];
+      if (o.host) {                                // Marrow: burrow into the asteroid
+        const a = getEnt(o.host);
+        if (!a || !canHost(a)) { u.order = null; pay(p, bd.cost, -1); if (u.owner === G.human) say('That asteroid is no longer free'); break; }
+        if (moveTo(u, a.x, a.y, dt, a.r + u.r + 8, a.id)) {
+          const b = spawn('building', o.btype, u.owner, a.x, a.y);
+          b.hp = b.maxHp * 0.1; b.host = a.id; a.host = b.id;
+          addFx('ring', a.x, a.y, { size: bd.radius + 10, life: 0.6, color: p.color });
+          u.order = null; kill(u, 'quiet');        // the Grub becomes the station
+        }
+        break;
+      }
       if (moveTo(u, o.x, o.y, dt, bd.radius + u.r + 12)) {
-        u.order = null;                         // (cost already paid when the order was given)
-        if (canPlaceIgnoringOrders(o.btype, o.x, o.y)) {
+        u.order = null;                            // (cost already paid when the order was given)
+        if (roomFor(o.btype, o.x, o.y) && (!bd.needsField || fieldAt(u.owner, o.x, o.y))) {
           const b = spawn('building', o.btype, u.owner, o.x, o.y);
           b.hp = b.maxHp * 0.1;
-          addFx('ring', o.x, o.y, { size: bd.radius, life: 0.6, color: G.players[u.owner].color });
+          addFx('ring', o.x, o.y, { size: bd.radius, life: 0.6, color: p.color });
         } else {
-          pay(G.players[u.owner], bd.cost, -1);
+          pay(p, bd.cost, -1);
           if (u.owner === G.human) say('Construction site is blocked');
         }
       }
@@ -481,16 +784,9 @@ function updateUnit(u, dt) {
     }
   }
 }
-function canPlaceIgnoringOrders(btype, x, y) {
-  const d = BUILDINGS[btype];
-  for (const e of near(x, y, d.radius + 80)) {
-    if (e.kind !== 'unit' && Math.hypot(e.x - x, e.y - y) < e.r + d.radius + 10) return false;
-  }
-  return true;
-}
 
 function updateBuilding(b, dt) {
-  const d = b.def;
+  const d = b.def, p = G.players[b.owner];
   if (!b.built) {
     b.progress += dt / d.buildTime;
     b.hp = Math.min(b.maxHp, b.hp + b.maxHp * 0.9 * dt / d.buildTime);
@@ -500,19 +796,43 @@ function updateBuilding(b, dt) {
     }
     return;
   }
+  if (b.switchT > 0) { if ((b.switchT -= dt) <= 0) finishSwitch(b); return; }
+  if (b.sling) {                                   // winding up a Slingstone: the Bore and its rock become the projectile
+    if ((b.sling.t -= dt) <= 0) {
+      const A = ABILITIES.slingstone, s = b.sling, a = b.host && getEnt(b.host);
+      addBlast({ x: s.x, y: s.y, r: A.radius, dmg: A.dmg, owner: b.owner, vsStation: A.vsStation, kind: 'stone', sx: b.x, sy: b.y, t: Math.max(0.5, Math.hypot(s.x - b.x, s.y - b.y) / A.speed) });
+      b.host = null; if (a) { a.host = null; kill(a); }
+      kill(b, 'quiet');
+    }
+    return;
+  }
+  if (d.trickle) p.res.ore += d.trickle * p.gather * dt;
+  if (d.yield && b.host) {                         // a Bore eating its rock
+    const a = getEnt(b.host);
+    if (a) {
+      const amt = Math.min(a.amount, d.yield * (b.gorgeUntil > G.time ? ABILITIES.gorge.mult : 1) * dt);
+      a.amount -= amt; p.res[a.def.gives || a.type] += amt * p.gather * (a.surgeUntil > G.time ? 2 : 1);
+      if (a.amount <= 0.001) kill(a);
+    }
+  }
+  if (!b.powered) return;
+  const rate = (b.boost ? 1.2 : 1) * (b.oc ? ABILITIES.overcharge.rate : 1);
   if (b.queue.length) {
     const ud = UNITS[b.queue[0]];
-    b.prodT += dt;
+    b.prodT += dt * rate;
     if (b.prodT >= ud.buildTime) {
       b.prodT = 0;
-      const type = b.queue.shift();
-      const a = b.rally ? Math.atan2(b.rally.y - b.y, b.rally.x - b.x) : G.rand() * 6.28;
-      const u = spawn('unit', type, b.owner, b.x + Math.cos(a) * (b.r + ud.radius + 4), b.y + Math.sin(a) * (b.r + ud.radius + 4));
-      u.angle = a;
-      const rt = b.rally && b.rally.target && getEnt(b.rally.target);
-      if (ud.builder && rt && rt.kind === 'asteroid') cmdHarvest([u], rt);
-      else if (b.rally) u.order = { type: 'move', x: b.rally.x, y: b.rally.y };
-      else if (ud.builder) { const ast = nearestAsteroid(b, 'ore', 800); if (ast) cmdHarvest([u], ast); }
+      const type = b.queue.shift(), n = ud.count || 1;
+      const a0 = b.rally ? Math.atan2(b.rally.y - b.y, b.rally.x - b.x) : G.rand() * 6.28;
+      for (let i = 0; i < n; i++) {
+        const a = a0 + (i - (n - 1) / 2) * 0.5;
+        const u = spawn('unit', type, b.owner, b.x + Math.cos(a) * (b.r + ud.radius + 4), b.y + Math.sin(a) * (b.r + ud.radius + 4));
+        u.angle = a;
+        const rt = b.rally && b.rally.target && getEnt(b.rally.target);
+        if (ud.carry && rt && rt.kind === 'asteroid') cmdHarvest([u], rt);
+        else if (b.rally) u.order = { type: 'move', x: b.rally.x + (i ? 20 : 0), y: b.rally.y };
+        else if (ud.carry) { const ast = nearestAsteroid(b, 'ore', 800); if (ast) cmdHarvest([u], ast); }
+      }
     }
   }
   if (d.dmg) {
@@ -521,7 +841,7 @@ function updateBuilding(b, dt) {
     if (t && dist(b, t) - t.r > d.range) t = null;
     if (!t && (b.acqT -= dt) <= 0) { b.acqT = 0.3; t = acquire(b, d.range); }
     b.aim = t ? t.id : null;
-    if (t) { b.angle = Math.atan2(t.y - b.y, t.x - b.x); if (b.cd <= 0) fire(b, t); }
+    if (t) { b.angle = Math.atan2(t.y - b.y, t.x - b.x); if (b.cd <= 0 && G.time >= b.offUntil) fire(b, t, rate); }
   }
 }
 
@@ -533,8 +853,13 @@ function updateShots(dt) {
     s.angle = Math.atan2(dy, dx);
     if (d <= step + (t ? t.r * 0.5 : 0)) {
       s.done = true;
-      if (t) damage(t, s.dmg, getEnt(s.srcId));
-      addFx('explosion', s.tx, s.ty, { size: s.kind === 'plasma' ? 14 : 8, life: 0.3 });
+      if (t) {
+        damage(t, s.dmg, getEnt(s.srcId));
+        if (s.splash) for (const o of near(s.tx, s.ty, s.splash + 60)) {
+          if (o !== t && o.owner >= 0 && o.owner !== s.owner && Math.hypot(o.x - s.tx, o.y - s.ty) <= s.splash + o.r) damage(o, s.dmg * 0.5, null);
+        }
+      }
+      addFx('explosion', s.tx, s.ty, { size: s.kind === 'plasma' ? 14 + s.splash * 0.4 : 8, life: 0.3 });
     } else { s.x += dx / d * step; s.y += dy / d * step; }
   }
   G.shots = G.shots.filter(s => !s.done);
@@ -580,14 +905,18 @@ function isVisible(e) {
 function stepGame(dt) {
   G.time += dt;
   rebuildGrid();
+  if ((G.powerT -= dt) <= 0) { G.powerT = 0.5; updatePower(); }
+  updateShields(dt);
   for (const e of G.ents) {
     if (e.dead) continue;
     if (e.kind === 'unit') updateUnit(e, dt);
     else if (e.kind === 'building') updateBuilding(e, dt);
-    else e.angle += e.spin * dt;
+    else { e.angle += e.spin * dt; if (e.decayAt && G.time >= e.decayAt) kill(e); }
   }
+  updateEvents(dt);
   for (const e of G.ents) if (e.kind === 'unit' && !e.dead) separate(e);
   updateShots(dt);
+  updateBlasts(dt);
   for (const f of G.fx) f.t += dt;
   G.fx = G.fx.filter(f => f.t < f.life);
   if (G.ents.some(e => e.dead)) G.ents = G.ents.filter(e => !e.dead);
@@ -596,12 +925,14 @@ function stepGame(dt) {
   if ((G.checkT -= dt) <= 0) { G.checkT = 1; checkVictory(); }
 }
 
+// a player lives while they own any station, or any station-ship that could still anchor
+const isBase = e => e.kind === 'building' || (e.kind === 'unit' && e.def.deploysTo);
 function checkVictory() {
   for (const p of G.players) {
     if (!p.alive) continue;
-    if (G.ents.some(e => e.owner === p.id && e.kind === 'building')) continue;
+    if (G.ents.some(e => e.owner === p.id && !e.dead && isBase(e))) continue;
     p.alive = false;
-    for (const e of G.ents) if (e.owner === p.id) kill(e);
+    for (const e of G.ents) if (e.owner === p.id) kill(e, 'nowreck');
     if (p.id !== G.human) say(p.name + ' has been eliminated');
   }
   if (G.over) return;

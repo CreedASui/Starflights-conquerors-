@@ -11,13 +11,14 @@ function startGame() {
   let seed = 0;                                   // blank = new random map; text is hashed so any word works
   if (/^\d+$/.test(seedText)) seed = +seedText % 2147483647;
   else for (const ch of seedText) seed = (seed * 31 + ch.charCodeAt(0)) % 2147483647;
-  newGame({ map, ai: +$('aiCount').value, difficulty: $('difficulty').value, gen, seed });
+  newGame({ map, ai: +$('aiCount').value, difficulty: $('difficulty').value, gen, seed, faction: $('faction').value, aiFaction: $('aiFaction').value });
+  resetRender();
   UI.sel = []; UI.mode = null; UI.groups = {}; UI.cardSig = '?'; UI.paused = false; endShown = false;
   cam.zoom = 1;
   const p = G.players[G.human]; centerCam(p.start.x, p.start.y);
   $('menu').style.display = 'none'; $('end').style.display = 'none'; $('paused').style.display = 'none';
   $('hud').style.display = 'block';
-  say('Mission start: ' + MAP_SIZES[map].label + ' sector, ' + (G.players.length - 1) + ' rival fleet(s) · map seed ' + G.seed);
+  say('You command ' + FACTIONS[p.faction].name + '. ' + MAP_SIZES[map].label + ' sector, ' + (G.players.length - 1) + ' rival fleet(s) · map seed ' + G.seed);
   $('seedLabel').textContent = 'Seed ' + G.seed;
 }
 function showMenu() { G = null; $('menu').style.display = 'flex'; $('end').style.display = 'none'; $('hud').style.display = 'none'; }
@@ -52,6 +53,14 @@ window.addEventListener('load', () => {
   initRender(); initUI();
   document.querySelectorAll('input[name=map]').forEach(r => r.addEventListener('change', syncAiOptions));
   syncAiOptions();
+  for (const id of ['faction', 'aiFaction']) {
+    const sel = $(id);
+    if (id === 'aiFaction') sel.add(new Option('Random', 'random'));
+    for (const f in FACTIONS) sel.add(new Option(FACTIONS[f].name, f));
+    if (id === 'faction') sel.add(new Option('Random', 'random'));
+  }
+  const showFaction = () => { const F = FACTIONS[$('faction').value]; $('factionDesc').textContent = F ? F.desc : 'A faction is picked for you at launch.'; };
+  $('faction').addEventListener('change', showFaction); showFaction();
   const box = $('mapOptions');
   for (const k in MAP_OPTIONS) {
     const o = MAP_OPTIONS[k], lab = document.createElement('label'), sel = document.createElement('select');
@@ -60,7 +69,7 @@ window.addEventListener('load', () => {
     sel.value = o.def; lab.appendChild(sel); box.appendChild(lab);
   }
   $('randomize').addEventListener('click', () => {
-    for (const k in MAP_OPTIONS) { if (k === 'startRes') continue; const ks = Object.keys(MAP_OPTIONS[k].choices); $('opt_' + k).value = ks[Math.floor(Math.random() * ks.length)]; }
+    for (const k in MAP_OPTIONS) { if (k === 'startRes' || k === 'events') continue; const ks = Object.keys(MAP_OPTIONS[k].choices); $('opt_' + k).value = ks[Math.floor(Math.random() * ks.length)]; }
     $('seed').value = '';
   });
   $('start').addEventListener('click', startGame);

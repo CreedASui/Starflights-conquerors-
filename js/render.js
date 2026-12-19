@@ -1,304 +1,538 @@
 'use strict';
 /* ------------------------------------------------------------------
-   Rendering. All ship / station "models" are simple code-drawn
-   placeholders in MODELS below - one function per type, drawn facing
-   +x at the origin. Replace them with art through SPRITES (config.js)
-   or by editing the functions. Visual effects are in drawFx().
+   3D rendering (three.js). The simulation is flat: sim (x, y) maps to
+   world (x, 0, y). Two stacked canvases:
+     #gl    - the lit 3D scene: models, asteroids, shields, events
+     #game  - a transparent 2D overlay drawn in screen space: selection
+              rings, health bars, lasers, blast warnings, event paths.
+   LIGHTING (config.js) holds every light / colour setting.
 ------------------------------------------------------------------- */
 
-const cam = { x: 0, y: 0, zoom: 1 };
-let cv, ctx, mmCv, mmCtx, fogCv, fogCtx, fogImg, starLayers = [], VW = 0, VH = 0, DPR = 1;
-const spriteImgs = {};
+const cam = { x: 0, y: 0, zoom: 1 };           // x, y = the point on the map the camera looks at
+let cv, ctx, glCv, mmCv, mmCtx, fogCv, fogCtx, fogImg, VW = 0, VH = 0, DPR = 1;
+let renderer, scene, camera3, sun, fogTex, fogPlane, starField, border, flashLights = [];
+const objs = new Map();                          // entity id -> THREE.Group
+const evObjs = new Map();                        // event -> THREE.Group
+const shotPool = [], blastPool = [], domePool = [];
+const loadedModels = {};                         // type -> THREE.Object3D loaded from MODEL_FILES
+const V3 = () => new THREE.Vector3();
+const _v = typeof THREE !== 'undefined' ? new THREE.Vector3() : null;
 
 function initRender() {
   cv = document.getElementById('game'); ctx = cv.getContext('2d');
+  glCv = document.getElementById('gl');
   mmCv = document.getElementById('minimap'); mmCtx = mmCv.getContext('2d');
   fogCv = document.createElement('canvas'); fogCtx = fogCv.getContext('2d');
-  for (const k in SPRITES) { const im = new Image(); im.src = SPRITES[k]; im.onload = () => { spriteImgs[k] = im; }; }
-  const R = makeRng(7);
-  [[70, 1, 0.5], [45, 1.5, 0.75], [20, 2.2, 1]].forEach(([n, sz, al]) => {
-    const c = document.createElement('canvas'); c.width = c.height = 512;
-    const x = c.getContext('2d');
-    for (let i = 0; i < n; i++) {
-      x.fillStyle = `rgba(${200 + R() * 55 | 0},${200 + R() * 55 | 0},255,${al * (0.4 + R() * 0.6)})`;
-      x.fillRect(R() * 512, R() * 512, sz, sz);
-    }
-    starLayers.push(c);
-  });
+  const L = LIGHTING;
+  renderer = new THREE.WebGLRenderer({ canvas: glCv, antialias: true });
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = L.exposure;
+  scene = new THREE.Scene(); scene.background = new THREE.Color(L.background);
+  camera3 = new THREE.PerspectiveCamera(L.fov, 1, 20, 60000);
+  scene.add(new THREE.HemisphereLight(L.skyColor, L.groundColor, L.ambient));
+  sun = new THREE.DirectionalLight(L.sunColor, L.sun); sun.position.set(...L.sunDir); scene.add(sun);
+  const rim = new THREE.DirectionalLight(L.rimColor, L.rim); rim.position.set(-L.sunDir[0], L.sunDir[1] * 0.5, -L.sunDir[2]); scene.add(rim);
+  for (let i = 0; i < 4; i++) { const p = new THREE.PointLight(L.explosionColor, 0, 700, 2); scene.add(p); flashLights.push(p); }
+  initModelLib();
+  // distant stars: a shell of points that follows the camera
+  const R = makeRng(7), pos = [], colr = [];
+  for (let i = 0; i < 2600; i++) {
+    const a = R() * 6.2832, u = R() * 2 - 1, s = Math.sqrt(1 - u * u), d = 30000;
+    pos.push(Math.cos(a) * s * d, -Math.abs(u) * d * 0.9 - 200, Math.sin(a) * s * d);
+    const b = 0.5 + R() * 0.5; colr.push(b * (0.8 + R() * 0.2), b * (0.8 + R() * 0.2), b);
+  }
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); sg.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+  starField = new THREE.Points(sg, new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, vertexColors: true, depthWrite: false }));
+  starField.frustumCulled = false; scene.add(starField);
+  loadModelFiles();
   resize(); window.addEventListener('resize', resize);
 }
 function resize() {
-  DPR = window.devicePixelRatio || 1; VW = window.innerWidth; VH = window.innerHeight;
+  DPR = Math.min(window.devicePixelRatio || 1, 2); VW = window.innerWidth; VH = window.innerHeight;
   cv.width = VW * DPR; cv.height = VH * DPR;
+  renderer.setPixelRatio(DPR); renderer.setSize(VW, VH, false);
+  camera3.aspect = VW / VH; camera3.updateProjectionMatrix();
+  aimCamera();
 }
-function clampCam() {
-  const m = 300, vw = VW / cam.zoom, vh = VH / cam.zoom;
-  cam.x = vw > G.size + m * 2 ? (G.size - vw) / 2 : clamp(cam.x, -m, G.size + m - vw);
-  cam.y = vh > G.size + m * 2 ? (G.size - vh) / 2 : clamp(cam.y, -m, G.size + m - vh);
+
+/* ART HOOK: real models listed in MODEL_FILES replace the placeholder builders (needs the page served over http). */
+function loadModelFiles() {
+  if (!THREE.GLTFLoader || !Object.keys(MODEL_FILES).length) return;
+  const loader = new THREE.GLTFLoader();
+  for (const k in MODEL_FILES) loader.load(MODEL_FILES[k], g => { loadedModels[k] = g.scene; for (const [id, o] of objs) if (o.userData.type === k) { scene.remove(o); objs.delete(id); } }, undefined, () => console.warn('Could not load model for', k));
 }
-function centerCam(x, y) { cam.x = x - VW / cam.zoom / 2; cam.y = y - (VH - 190) / cam.zoom / 2; clampCam(); }
 
-/* ---------------- placeholder models ---------------- */
-
-const HULL = '#2b3442', HULL2 = '#465264', DARK = '#161b24';
-function poly(c, pts) { c.beginPath(); c.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]); c.closePath(); }
-function disc(c, x, y, r) { c.beginPath(); c.arc(x, y, r, 0, 6.2832); }
-
-const MODELS = {
-  miner(c, e, col) {
-    c.fillStyle = HULL2; poly(c, [8, -3, 12, -7, 12, -3]); c.fill(); poly(c, [8, 3, 12, 7, 12, 3]); c.fill();
-    c.fillStyle = HULL; c.strokeStyle = col; c.lineWidth = 1.5;
-    poly(c, [9, -4, 9, 4, -4, 8, -10, 4, -10, -4, -4, -8]); c.fill(); c.stroke();
-    c.fillStyle = e.carry ? ASTEROIDS[e.carryType].color : DARK; c.fillRect(-7, -3.5, 7, 7);
-    c.fillStyle = col; c.fillRect(2, -2, 4, 4);
-  },
-  fighter(c, e, col) {
-    c.fillStyle = HULL; c.strokeStyle = col; c.lineWidth = 1.5;
-    poly(c, [12, 0, -8, -9, -4, 0, -8, 9]); c.fill(); c.stroke();
-    c.fillStyle = col; poly(c, [5, 0, -2, -3, -2, 3]); c.fill();
-  },
-  frigate(c, e, col) {
-    c.fillStyle = HULL2; poly(c, [-2, -6, -12, -15, -14, -6]); c.fill(); poly(c, [-2, 6, -12, 15, -14, 6]); c.fill();
-    c.fillStyle = HULL; c.strokeStyle = col; c.lineWidth = 2;
-    poly(c, [17, 0, 8, -6, -14, -7, -16, 0, -14, 7, 8, 6]); c.fill(); c.stroke();
-    c.fillStyle = col; c.fillRect(-9, -2.5, 14, 5);
-  },
-  cruiser(c, e, col) {
-    c.fillStyle = HULL2; c.fillRect(-22, -17, 16, 7); c.fillRect(-22, 10, 16, 7);
-    c.fillStyle = HULL; c.strokeStyle = col; c.lineWidth = 2.5;
-    poly(c, [27, 0, 14, -10, -8, -14, -24, -9, -24, 9, -8, 14, 14, 10]); c.fill(); c.stroke();
-    c.fillStyle = HULL2; c.fillRect(-12, -7, 20, 14);
-    c.fillStyle = col; c.fillRect(-16, -3, 22, 6); disc(c, 14, 0, 3.5); c.fill();
-  },
-  command(c, e, col) {
-    const r = e.r, t = G.time * 0.25;
-    c.strokeStyle = HULL2; c.lineWidth = 9; disc(c, 0, 0, r - 6); c.stroke();
-    c.strokeStyle = col; c.lineWidth = 2; disc(c, 0, 0, r - 1); c.stroke();
-    c.strokeStyle = HULL2; c.lineWidth = 5;
-    for (let i = 0; i < 4; i++) { const a = t + i * 1.5708; c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(a) * (r - 8), Math.sin(a) * (r - 8)); c.stroke(); }
-    c.fillStyle = HULL; c.strokeStyle = col; c.lineWidth = 2; disc(c, 0, 0, r * 0.42); c.fill(); c.stroke();
-    c.fillStyle = col; disc(c, 0, 0, r * 0.18); c.fill();
-  },
-  reactor(c, e, col) {
-    const r = e.r, pulse = 0.5 + 0.5 * Math.sin(G.time * 3 + e.id);
-    c.fillStyle = HULL; c.strokeStyle = col; c.lineWidth = 2;
-    poly(c, [r, 0, r * 0.5, r * 0.87, -r * 0.5, r * 0.87, -r, 0, -r * 0.5, -r * 0.87, r * 0.5, -r * 0.87]); c.fill(); c.stroke();
-    c.fillStyle = `rgba(120,255,220,${0.35 + pulse * 0.5})`; disc(c, 0, 0, r * 0.45); c.fill();
-    c.fillStyle = '#eaffff'; disc(c, 0, 0, r * 0.18); c.fill();
-  },
-  refinery(c, e, col) {
-    const r = e.r;
-    c.fillStyle = HULL; c.strokeStyle = col; c.lineWidth = 2;
-    c.beginPath(); c.rect(-r * 0.8, -r * 0.8, r * 1.6, r * 1.6); c.fill(); c.stroke();
-    c.fillStyle = HULL2; disc(c, -r * 0.35, -r * 0.35, r * 0.3); c.fill(); disc(c, r * 0.35, -r * 0.35, r * 0.3); c.fill();
-    c.fillStyle = ASTEROIDS.ore.color; c.fillRect(-r * 0.6, r * 0.2, r * 1.2, r * 0.4);
-  },
-  shipyard(c, e, col) {
-    const r = e.r;
-    c.fillStyle = HULL; c.strokeStyle = col; c.lineWidth = 2;
-    poly(c, [-r, -r * 0.85, r, -r * 0.85, r, -r * 0.45, -r * 0.4, -r * 0.45, -r * 0.4, r * 0.45, r, r * 0.45, r, r * 0.85, -r, r * 0.85]);
-    c.fill(); c.stroke();
-    c.fillStyle = HULL2; c.fillRect(-r * 0.85, -r * 0.3, r * 0.3, r * 0.6);
-    c.fillStyle = col; for (let i = 0; i < 3; i++) { c.fillRect(-r * 0.2 + i * r * 0.4, -r * 0.72, r * 0.15, r * 0.12); c.fillRect(-r * 0.2 + i * r * 0.4, r * 0.6, r * 0.15, r * 0.12); }
-  },
-  lab(c, e, col) {
-    const r = e.r;
-    c.fillStyle = HULL; c.strokeStyle = col; c.lineWidth = 2; disc(c, 0, 0, r * 0.9); c.fill(); c.stroke();
-    c.strokeStyle = HULL2; c.lineWidth = 4; disc(c, 0, 0, r * 0.6); c.stroke();
-    c.save(); c.rotate(G.time * 0.6);
-    c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(0, 0, r * 0.6, -0.7, 0.7); c.stroke();
-    c.restore();
-    c.fillStyle = '#c9a6ff'; disc(c, 0, 0, r * 0.22); c.fill();
-  },
-  turret(c, e, col) {
-    const r = e.r;
-    c.save(); c.rotate(-e.angle);          // the base does not rotate, only the barrel
-    c.fillStyle = HULL; c.strokeStyle = col; c.lineWidth = 2;
-    poly(c, [r, 0, 0, r, -r, 0, 0, -r]); c.fill(); c.stroke();
-    c.restore();
-    c.fillStyle = HULL2; c.fillRect(0, -3, r + 4, 6);
-    c.fillStyle = col; disc(c, 0, 0, r * 0.45); c.fill();
-  },
-  ore(c, e) { rock(c, e, '#6f6254', '#8d7b68', '#b59a7a'); },
-  crystal(c, e) {
-    rock(c, e, '#2c4a5e', '#3d6c84', null);
-    c.fillStyle = '#52d9ff'; c.strokeStyle = '#c8f6ff'; c.lineWidth = 1;
-    const r = e.r;
-    for (let i = 0; i < 3; i++) {
-      const a = i * 2.1 + 0.4, x = Math.cos(a) * r * 0.3, y = Math.sin(a) * r * 0.3, s = r * (0.34 + e.shape[i] * 0.12);
-      poly(c, [x, y - s, x + s * 0.45, y, x, y + s, x - s * 0.45, y]); c.fill(); c.stroke();
+/* A loaded model is scaled to the entity radius. Naming conventions inside the file (all optional):
+     material named "team..."  -> tinted with the owner's colour
+     node named "spin"         -> rotates all the time (rings, dishes)      node named "head"  -> turns to aim (turrets)
+     node named "core"         -> pulses; hidden while a shield or reactor is down
+     node named "flame"        -> shown only while the ship is moving       node named "cargo" -> shown only while carrying ore */
+function useModelFile(e) {
+  const o = new THREE.Group(), m = loadedModels[e.type].clone(true);
+  m.scale.setScalar(e.def.radius); o.add(m);
+  const col = e.owner >= 0 ? new THREE.Color(G.players[e.owner].color) : null;
+  m.traverse(n => {
+    if (n.isMesh && col && n.material && /^team/i.test(n.material.name || '')) {
+      n.material = n.material.clone(); n.material.color.copy(col);
+      if (n.material.emissive) { n.material.emissive.copy(col); n.material.emissiveIntensity = Math.max(n.material.emissiveIntensity || 0, 0.8); }
     }
-  },
-};
-function rock(c, e, fill, edge, speck) {
-  const r = e.r * (0.6 + 0.4 * e.amount / e.maxAmount), n = e.shape.length;
-  c.beginPath();
-  for (let i = 0; i < n; i++) { const a = i / n * 6.2832, rr = r * e.shape[i] * 1.1; i ? c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : c.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
-  c.closePath(); c.fillStyle = fill; c.fill(); c.strokeStyle = edge; c.lineWidth = 2; c.stroke();
-  if (speck) { c.fillStyle = speck; for (let i = 0; i < 4; i++) c.fillRect(Math.cos(i * 1.7) * r * 0.45 - 2, Math.sin(i * 1.7) * r * 0.45 - 2, 4, 4); }
+    const k = (n.name || '').toLowerCase();
+    if (k === 'spin' || k === 'head' || k === 'core' || k === 'flame' || k === 'cargo') o.userData[k] = n;
+  });
+  if (o.userData.flame) o.userData.flame.visible = false;
+  return o;
 }
 
-function drawEntity(e) {
-  const col = e.owner >= 0 ? G.players[e.owner].color : '#999';
-  ctx.save();
-  ctx.translate(e.x, e.y);
-  if (e.kind === 'building' && !e.built) ctx.globalAlpha = 0.35 + 0.5 * e.progress;
-  ctx.rotate(e.kind === 'building' && e.type !== 'turret' ? 0 : e.angle);
-  if (e.kind === 'unit' && e.moving) {                 // engine glow
-    ctx.fillStyle = 'rgba(140,210,255,0.8)';
-    poly(ctx, [-e.r * 0.9, -e.r * 0.3, -e.r * (1.5 + 0.3 * Math.sin(G.time * 40 + e.id)), 0, -e.r * 0.9, e.r * 0.3]); ctx.fill();
+/* ---------------- camera ---------------- */
+
+function aimCamera() {
+  const D = LIGHTING.camDistance / cam.zoom, t = LIGHTING.camTilt;
+  camera3.position.set(cam.x, D * Math.sin(t), cam.y + D * Math.cos(t));
+  camera3.lookAt(cam.x, 0, cam.y);
+  camera3.updateMatrixWorld(); camera3.matrixWorldInverse.copy(camera3.matrixWorld).invert();
+}
+function clampCam() { if (G) { cam.x = clamp(cam.x, -200, G.size + 200); cam.y = clamp(cam.y, -200, G.size + 200); } aimCamera(); }
+function centerCam(x, y) { cam.x = x; cam.y = y + 70 / cam.zoom; clampCam(); }
+// the point on the map under a screen pixel
+function screenToWorld(sx, sy) {
+  _v.set(sx / VW * 2 - 1, -(sy / VH) * 2 + 1, 0.5).unproject(camera3).sub(camera3.position);
+  const t = _v.y < -1e-6 ? -camera3.position.y / _v.y : 1e5;
+  return { x: camera3.position.x + _v.x * t, y: camera3.position.z + _v.z * t };
+}
+// screen pixel of a map point at height h; .s = pixels per map unit there (0 if behind the camera)
+function worldToScreen(x, y, h) {
+  _v.set(x, h || 0, y).applyMatrix4(camera3.matrixWorldInverse);
+  const depth = -_v.z;
+  _v.applyMatrix4(camera3.projectionMatrix);
+  return { x: (_v.x + 1) / 2 * VW, y: (1 - _v.y) / 2 * VH, s: depth > 1 ? VH / (2 * Math.tan(camera3.fov * Math.PI / 360) * depth) : 0 };
+}
+function viewPoly() { return [[0, 0], [VW, 0], [VW, VH], [0, VH]].map(([x, y]) => screenToWorld(x, y)); }
+
+/* ---------------- overlay helpers: shapes lying on the map plane ---------------- */
+
+function gPath(pts) { ctx.beginPath(); pts.forEach((p, i) => { const q = worldToScreen(p[0], p[1], 0); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); }
+function gCircle(x, y, r, a0, a1) {
+  const n = r > 300 ? 48 : 28; ctx.beginPath();
+  const from = a0 === undefined ? 0 : a0, to = a1 === undefined ? 6.2832 : a1;
+  for (let i = 0; i <= n; i++) { const a = from + (to - from) * i / n, q = worldToScreen(x + Math.cos(a) * r, y + Math.sin(a) * r, 0); i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }
+  if (a0 === undefined) ctx.closePath();
+}
+function gLine(x0, y0, x1, y1, h) { const a = worldToScreen(x0, y0, h || 0), b = worldToScreen(x1, y1, h || 0); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
+const flyH = e => e.kind === 'unit' ? 16 + e.r * 0.25 : 0;      // ships hover a little above the plane
+
+/* ---------------- 3D object sync ---------------- */
+
+function syncEntities() {
+  const live = new Set();
+  for (const e of G.ents) {
+    if (e.dead) continue;
+    live.add(e.id);
+    let o = objs.get(e.id);
+    if (o && o.userData.type !== e.type) { scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
+    if (!o) {
+      if (loadedModels[e.type]) o = useModelFile(e);
+      else o = buildModel(e);
+      o.userData.type = e.type; if (e.kind === 'asteroid') o.rotation.y = e.id * 1.7;
+      scene.add(o); objs.set(e.id, o);
+    }
+    const vis = isVisible(e);
+    o.visible = vis; if (!vis) continue;
+    const u = o.userData, t = G.time;
+    o.position.set(e.x, flyH(e), e.y);
+    if (e.kind === 'unit') { o.rotation.y = -e.angle; if (u.flame) { u.flame.visible = e.moving; u.flame.scale.y = (u.flameBase || (u.flameBase = u.flame.scale.y)) * (0.85 + 0.25 * Math.sin(t * 40 + e.id)) * (e.hasteUntil > t ? 1.8 : 1); } }
+    else if (e.kind === 'building') {
+      o.scale.y = e.built ? 1 : 0.12 + 0.88 * e.progress;                                    // stations rise as they are built
+      if (u.head) u.head.rotation.y = -e.angle;
+    } else {
+      const k = 0.6 + 0.4 * e.amount / (e.maxAmount || 1), s = e.r / e.def.radius * k;
+      o.scale.set(s, s, s); o.rotation.y += e.spin * 0.02;
+    }
+    if (u.spin) { const rate = (u.spinRate || 1) * (e.gorgeUntil > t ? 5 : 1); if (u.spinFlat) u.spin.rotation.z = t * rate; else u.spin.rotation.y = t * rate; }
+    if (u.core) { const p = 0.85 + 0.15 * Math.sin(t * (e.armT > 0 ? 30 : 3) + e.id); u.core.scale.setScalar(u.core.userData.base || (u.core.userData.base = u.core.scale.x)); u.core.scale.multiplyScalar(p); u.core.visible = !(e.def.shield && !shieldUp(e)) && !(e.def.field && isDark(e)) && !e.husk; }
+    if (u.cargo) u.cargo.visible = e.carry > 0;
   }
-  const im = spriteImgs[e.type];
-  if (im) { const s = e.r * 2.4; ctx.drawImage(im, -s / 2, -s / 2, s, s); }
-  else MODELS[e.type](ctx, e, col);
-  ctx.restore();
+  for (const [id, o] of objs) if (!live.has(id)) { scene.remove(o); objs.delete(id); }
 }
 
-function drawBars(e, selected) {
-  if (e.kind === 'asteroid') return;
-  const w = Math.max(24, e.r * 2), x = e.x - w / 2;
-  let y = e.y - e.r - 12;
-  if (selected || e.hp < e.maxHp) {
-    const f = clamp(e.hp / e.maxHp, 0, 1);
-    ctx.fillStyle = '#000a'; ctx.fillRect(x - 1, y - 1, w + 2, 6);
-    ctx.fillStyle = f > 0.6 ? '#4be06a' : f > 0.3 ? '#f2c53d' : '#ff4a3d'; ctx.fillRect(x, y, w * f, 4);
-    y -= 7;
+function pooled(pool, i, make) { let o = pool[i]; if (!o) { o = make(); pool[i] = o; scene.add(o); } o.visible = true; return o; }
+function hideRest(pool, n) { for (let i = n; i < pool.length; i++) pool[i].visible = false; }
+const seen = (x, y) => G.revealAll || G.fog.visible[fogIndex(x, y)];
+
+function syncEffects() {
+  const t = G.time;
+  // missiles and plasma bolts
+  let n = 0;
+  for (const s of G.shots) {
+    if (!seen(s.x, s.y)) continue;
+    const o = pooled(shotPool, n++, () => new THREE.Mesh(GEO.sph, glow('#ffffff', 2)));
+    const plasma = s.kind === 'plasma';
+    o.material = plasma ? glow('#bb99ff', 2.2) : glow('#ffb347', 2);
+    o.position.set(s.x, 18, s.y); o.rotation.y = -(s.angle || 0);
+    plasma ? o.scale.setScalar(5 + (s.splash || 0) * 0.05) : o.scale.set(8, 2, 2);
   }
-  if (e.owner !== G.human && !G.revealAll) return;
-  let prog = -1;
-  if (e.kind === 'building' && !e.built) prog = e.progress;
-  else if (e.kind === 'building' && e.queue.length) prog = e.prodT / UNITS[e.queue[0]].buildTime;
-  if (prog >= 0) {
-    ctx.fillStyle = '#000a'; ctx.fillRect(x - 1, y - 1, w + 2, 6);
-    ctx.fillStyle = '#7fd4ff'; ctx.fillRect(x, y, w * prog, 4);
+  hideRest(shotPool, n);
+  // falling meteors and flying Slingstones
+  n = 0;
+  for (const b of G.blasts) {
+    if (!(b.owner === G.human || seen(b.x, b.y)) || (b.kind !== 'meteor' && b.kind !== 'stone')) continue;
+    const o = pooled(blastPool, n++, () => new THREE.Mesh(GEO.rocks[0], mat('#8d7b68', { emissive: '#ff6a1c', emissiveIntensity: 0.9, roughness: 0.9, metalness: 0 })));
+    const k = 1 - b.t / b.total;
+    if (b.kind === 'stone') { o.position.set(b.sx + (b.x - b.sx) * k, 30 + Math.sin(k * Math.PI) * 260, b.sy + (b.y - b.sy) * k); o.scale.setScalar(22); }
+    else { const h = (1 - k) * 900; o.position.set(b.x + h * 0.35, h, b.y - h * 0.2); o.scale.setScalar(b.r * 0.22); }
+    o.rotation.set(t * 3, t * 2, 0);
   }
+  hideRest(blastPool, n);
+  // shield domes
+  n = 0;
+  for (const s of G.shields || []) {
+    if (!s.built || !isVisible(s)) continue;
+    const S = s.def.shield, up = shieldUp(s), o = pooled(domePool, n++, () => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16, 0, 6.2832, 0, Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+      m.renderOrder = 5; return m;
+    });
+    const flash = clamp(1 - (t - s.shieldHit) / 0.4, 0, 1), f = clamp(s.shieldHp / S.hp, 0, 1);
+    o.position.set(s.x, 0, s.y); o.scale.set(S.radius, S.radius * 0.55, S.radius);
+    o.material.color.set(flash > 0 ? '#ffffff' : G.players[s.owner].color);
+    o.material.opacity = up ? LIGHTING.shieldOpacity * (0.4 + 0.6 * f) + flash * 0.25 : 0.0;
+  }
+  hideRest(domePool, n);
+  // explosion flashes light up nearby hulls
+  const ex = G.fx.filter(f => f.type === 'explosion' && seen(f.x, f.y)).sort((a, b) => b.size - a.size);
+  flashLights.forEach((p, i) => {
+    const f = ex[i];
+    if (!f) { p.intensity = 0; return; }
+    p.position.set(f.x, 60, f.y); p.intensity = LIGHTING.explosionLight * (1 - f.t / f.life) * Math.min(3, f.size / 20); p.distance = 300 + f.size * 8;
+  });
 }
 
-/* ---------------- effects: swap these for real FX later ---------------- */
+function syncEvents() {
+  const t = G.time, live = new Set(G.events);
+  for (const ev of G.events) {
+    let o = evObjs.get(ev);
+    if (!o) {
+      o = new THREE.Group(); const C = EVENTS[ev.type];
+      if (ev.type === 'blackhole') {
+        P(o, 'sph', new THREE.MeshBasicMaterial({ color: 0x000000 }), C.core, C.core, C.core, 0, 30);
+        const disk = new THREE.Mesh(new THREE.RingGeometry(C.core * 1.05, C.burnR * 1.5, 48), new THREE.MeshBasicMaterial({ color: '#ffb060', transparent: true, opacity: 0.85, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+        disk.rotation.x = -AX; disk.position.y = 30; o.add(disk); o.userData.disk = disk;
+        const halo = new THREE.Mesh(new THREE.RingGeometry(C.burnR * 1.5, C.capture, 48), new THREE.MeshBasicMaterial({ color: '#8a4bd0', transparent: true, opacity: 0.22, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+        halo.rotation.x = -AX; halo.position.y = 12; o.add(halo);
+        const l = new THREE.PointLight('#ff9a50', 2.2, 900, 2); l.position.y = 80; o.add(l);
+      } else if (ev.type === 'wormhole') {
+        o.userData.mouths = ev.m.map(m => {
+          const g = new THREE.Group(); g.position.set(m.x, 26, m.y);
+          for (let i = 0; i < 3; i++) P(g, 'ring', glow(C.color, 1.6), 22 + i * 16, 22 + i * 16, 22 + i * 16, 0, 0, 0, AX);
+          P(g, 'sph', new THREE.MeshBasicMaterial({ color: 0x05000a }), 20, 8, 20);
+          const l = new THREE.PointLight(C.color, 1.5, 500, 2); l.position.y = 40; g.add(l);
+          o.add(g); return g;
+        });
+      } else if (ev.type === 'comet') {
+        P(o, 'sph', glow('#dff8ff', 2.5), 20, 20, 20, 0, 40);
+        const tail = P(o, 'cone', new THREE.MeshBasicMaterial({ color: '#52d9ff', transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }), 26, 520, 26, 0, 40, 0);
+        o.userData.tail = tail; const l = new THREE.PointLight('#9fe8ff', 2, 800, 2); l.position.y = 60; o.add(l);
+      } else if (ev.type === 'flare') {
+        const wall = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: C.color, transparent: true, opacity: 0.3, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+        o.add(wall); o.userData.wall = wall;
+      }
+      scene.add(o); evObjs.set(ev, o);
+    }
+    const u = o.userData, active = ev.state === 'active';
+    if (ev.type === 'blackhole') { o.visible = active; o.position.set(ev.x, 0, ev.y); u.disk.rotation.z = t * 1.5; }
+    else if (ev.type === 'wormhole') u.mouths.forEach((g, i) => { g.children.forEach((c, j) => { if (j < 3) c.rotation.z = t * (2 - j * 0.5) * (i ? -1 : 1); }); g.scale.setScalar(active ? 1 : 0.45 + 0.1 * Math.sin(t * 4)); });
+    else if (ev.type === 'comet') {
+      o.visible = active; o.position.set(ev.x, 0, ev.y);
+      const a = Math.atan2(ev.y1 - ev.y0, ev.x1 - ev.x0);
+      u.tail.rotation.set(0, -a, AX); u.tail.position.set(-Math.cos(a) * 270, 40, -Math.sin(a) * 270);
+    } else if (ev.type === 'flare') {
+      o.visible = active;
+      const vert = ev.dir < 2, flip = ev.dir % 2 === 1, p = flip ? G.size - ev.pos : ev.pos, S = G.size;
+      u.wall.scale.set(S, 420, 1); u.wall.position.set(vert ? S / 2 : p, 210, vert ? p : S / 2); u.wall.rotation.y = vert ? 0 : AX;
+    }
+  }
+  for (const [ev, o] of evObjs) if (!live.has(ev)) { scene.remove(o); evObjs.delete(ev); }
+}
+
+function syncWorld() {
+  // fog of war: one big plane over the map, textured from a tiny canvas
+  if (!fogPlane || fogPlane.userData.size !== G.size) {
+    if (fogPlane) { scene.remove(fogPlane); scene.remove(border); for (const o of scene.children.filter(c => c.userData.nebula)) scene.remove(o); }
+    updateFogCanvas(true);
+    fogTex = new THREE.CanvasTexture(fogCv); fogTex.magFilter = THREE.LinearFilter; fogTex.minFilter = THREE.LinearFilter; fogTex.encoding = THREE.sRGBEncoding;
+    fogPlane = new THREE.Mesh(new THREE.PlaneGeometry(G.size, G.size), new THREE.MeshBasicMaterial({ map: fogTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+    fogPlane.rotation.x = -AX; fogPlane.position.set(G.size / 2, 0, G.size / 2); fogPlane.renderOrder = 20; fogPlane.userData.size = G.size;
+    scene.add(fogPlane);
+    const S = G.size, pts = [[0, 0], [S, 0], [S, S], [0, S], [0, 0]].map(p => new THREE.Vector3(p[0], 0, p[1]));
+    border = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: LIGHTING.borderColor })); scene.add(border);
+    // nebula clouds far below the play plane give depth as the camera pans
+    for (const nb of G.nebulae) {
+      const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+      const g = x.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, `hsla(${nb.hue},75%,55%,0.5)`); g.addColorStop(1, `hsla(${nb.hue},75%,45%,0)`);
+      x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(nb.r * 5, nb.r * 5), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: LIGHTING.nebula }));
+      m.rotation.x = -AX; m.position.set(nb.x, -1400 - (nb.hue % 7) * 150, nb.y); m.userData.nebula = true; m.renderOrder = -5; scene.add(m);
+    }
+  }
+  fogPlane.visible = !G.revealAll;
+  if (!G.revealAll && updateFogCanvas()) fogTex.needsUpdate = true;
+  starField.position.copy(camera3.position);
+}
+
+function updateFogCanvas(force) {
+  const f = G.fog;
+  if (!force && !f.dirty && fogImg && fogCv.width === f.w) return false;
+  if (fogCv.width !== f.w || !fogImg) { fogCv.width = fogCv.height = f.w; fogImg = fogCtx.createImageData(f.w, f.w); }
+  const d = fogImg.data;
+  for (let i = 0; i < f.visible.length; i++) {
+    d[i * 4] = 9; d[i * 4 + 1] = 13; d[i * 4 + 2] = 24;
+    d[i * 4 + 3] = f.visible[i] ? 0 : f.explored[i] ? 120 : 236;
+  }
+  fogCtx.putImageData(fogImg, 0, 0);
+  f.dirty = false;
+  return true;
+}
+
+/* ---------------- overlay: effects (swap these for real FX later) ---------------- */
 
 function drawFx(f) {
-  const k = f.t / f.life;
+  const k = f.t / f.life, p = worldToScreen(f.x, f.y, f.type === 'ring' ? 0 : 16);
+  if (!p.s) return;
   switch (f.type) {
-    case 'laser':
-      ctx.strokeStyle = f.color; ctx.globalAlpha = 1 - k; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2, f.y2); ctx.stroke();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.stroke();
+    case 'laser': {
+      const q = worldToScreen(f.x2, f.y2, 16);
+      ctx.strokeStyle = f.color; ctx.globalAlpha = 1 - k; ctx.lineWidth = (f.wide ? 7 : 3.5) * Math.max(0.5, p.s);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1, 1.2 * p.s); ctx.stroke();
       break;
+    }
     case 'hit':
-      ctx.fillStyle = '#ffe9a8'; ctx.globalAlpha = 1 - k; disc(ctx, f.x, f.y, 2 + k * 5); ctx.fill();
+      ctx.fillStyle = '#ffe9a8'; ctx.globalAlpha = 1 - k; ctx.beginPath(); ctx.arc(p.x, p.y, (2 + k * 5) * p.s, 0, 6.2832); ctx.fill();
       break;
     case 'spark':
-      ctx.fillStyle = f.color; ctx.globalAlpha = 1 - k; ctx.fillRect(f.x - 2, f.y - 2 - k * 10, 3, 3);
+      ctx.fillStyle = f.color; ctx.globalAlpha = 1 - k; ctx.fillRect(p.x - 2, p.y - 2 - k * 12 * p.s, 3, 3);
       break;
-    case 'explosion':
-      ctx.globalAlpha = 1 - k;
-      ctx.fillStyle = '#ff9a3d'; disc(ctx, f.x, f.y, f.size * (0.4 + k * 1.3)); ctx.fill();
-      ctx.fillStyle = '#fff3c4'; disc(ctx, f.x, f.y, f.size * (0.2 + k * 0.6)); ctx.fill();
-      ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 2; disc(ctx, f.x, f.y, f.size * (0.6 + k * 2.2)); ctx.stroke();
+    case 'explosion': {
+      const r = f.size * p.s; ctx.globalAlpha = 1 - k;
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * (0.5 + k * 1.5));
+      g.addColorStop(0, '#fff8dc'); g.addColorStop(0.35, '#ffb347'); g.addColorStop(1, 'rgba(255,90,40,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r * (0.5 + k * 1.5), 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 2; gCircle(f.x, f.y, f.size * (0.6 + k * 2.2)); ctx.stroke();
       break;
+    }
     case 'ring':
       ctx.strokeStyle = f.color; ctx.globalAlpha = 1 - k; ctx.lineWidth = 2;
-      disc(ctx, f.x, f.y, f.size * (f.shrink ? 1 - k * 0.8 : 0.3 + k)); ctx.stroke();
+      gCircle(f.x, f.y, f.size * (f.shrink ? 1 - k * 0.8 : 0.3 + k)); ctx.stroke();
       break;
   }
   ctx.globalAlpha = 1;
 }
-function drawShot(s) {
-  ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.angle || 0);
-  if (s.kind === 'plasma') { ctx.fillStyle = '#b9f'; disc(ctx, 0, 0, 5); ctx.fill(); ctx.fillStyle = '#fff'; disc(ctx, 0, 0, 2.5); ctx.fill(); }
-  else { ctx.fillStyle = '#ffb347'; ctx.fillRect(-10, -1, 6, 2); ctx.fillStyle = '#eee'; ctx.fillRect(-4, -1.5, 8, 3); }
-  ctx.restore();
+
+function drawBars(e, selected) {
+  if (e.kind === 'asteroid') return;
+  const p = worldToScreen(e.x, e.y, flyH(e) + e.r * 0.9 + 14); if (!p.s) return;
+  const w = Math.max(26, e.r * 2 * p.s), x = p.x - w / 2;
+  let y = p.y - 8;
+  const bar = (f, color) => { ctx.fillStyle = '#000a'; ctx.fillRect(x - 1, y - 1, w + 2, 6); ctx.fillStyle = color; ctx.fillRect(x, y, w * clamp(f, 0, 1), 4); y -= 7; };
+  if (selected || e.hp < e.maxHp) { const f = e.hp / e.maxHp; bar(f, f > 0.6 ? '#4be06a' : f > 0.3 ? '#f2c53d' : '#ff4a3d'); }
+  if (e.def.shield && e.built && (selected || e.shieldHp < e.def.shield.hp)) bar(Math.max(0, e.shieldHp) / e.def.shield.hp, '#7fd4ff');
+  if (e.switchT > 0) bar(1 - e.switchT / (e.switchTotal || ABILITIES.brace.switchTime), '#ffd27a');
+  if (e.owner !== G.human && !G.revealAll) return;
+  if (e.kind === 'building' && !e.built) bar(e.progress, '#7fd4ff');
+  else if (e.kind === 'building' && e.queue.length) bar(e.prodT / UNITS[e.queue[0]].buildTime, '#7fd4ff');
+}
+
+// status rings around a ship or station
+function drawMarks(e) {
+  if (e.braced) { ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 2; for (let i = 0; i < 4; i++) { gCircle(e.x, e.y, e.r + 6, i * 1.5708 + 0.45, i * 1.5708 + 1.12); ctx.stroke(); } }
+  if (e.offUntil > G.time && e.def.dmg) { ctx.strokeStyle = '#f2c53d'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 4]); gCircle(e.x, e.y, e.r + 3); ctx.stroke(); ctx.setLineDash([]); }
+  if (e.guardUntil > G.time) { ctx.strokeStyle = '#7fd4ff'; ctx.lineWidth = 2; gCircle(e.x, e.y, e.r + 4); ctx.stroke(); }
+  if (e.kind === 'building' && e.built && !e.powered) {              // no power
+    const p = worldToScreen(e.x, e.y, e.r);
+    ctx.fillStyle = '#000a'; ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, 6.2832); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(p.x - 6, p.y + 6); ctx.lineTo(p.x + 6, p.y - 6); ctx.stroke();
+  }
+  if (e.armT > 0) { ctx.strokeStyle = '#ff5a4a'; ctx.fillStyle = 'rgba(255,90,74,0.15)'; ctx.lineWidth = 2; gCircle(e.x, e.y, e.def.blastR); ctx.fill(); ctx.stroke(); }
+  if (e.kind === 'asteroid' && e.coolUntil > G.time) { ctx.fillStyle = `rgba(82,217,255,${0.2 + 0.15 * Math.sin(G.time * 5)})`; gCircle(e.x, e.y, e.r + 9); ctx.fill(); }
+  if (e.kind === 'asteroid' && e.surgeUntil > G.time) { ctx.strokeStyle = '#78ffdc'; ctx.lineWidth = 2; gCircle(e.x, e.y, e.r + 5 + 3 * Math.sin(G.time * 6 + e.id)); ctx.stroke(); }
+}
+
+/* ---------------- overlay: space event warnings (shown through the fog, to everyone) ---------------- */
+
+function drawEvent(ev) {
+  const C = EVENTS[ev.type], warn = ev.state === 'warn', t = G.time;
+  ctx.strokeStyle = C.color; ctx.fillStyle = C.color; ctx.lineWidth = 2;
+  switch (ev.type) {
+    case 'blackhole':
+      ctx.globalAlpha = 0.6; ctx.setLineDash([14, 10]); gLine(ev.x, ev.y, ev.x1, ev.y1); ctx.stroke();
+      gCircle(ev.x1, ev.y1, 210); ctx.stroke(); ctx.setLineDash([]);
+      if (warn) { ctx.globalAlpha = 0.5 + 0.4 * Math.sin(t * 5); gCircle(ev.x0, ev.y0, 80); ctx.stroke(); }
+      else {
+        ctx.globalAlpha = 0.1; gCircle(ev.x, ev.y, C.pull); ctx.fill();
+        for (let i = 0; i < 3; i++) { const k = (t * 0.35 + i / 3) % 1; ctx.globalAlpha = k * 0.6; ctx.strokeStyle = '#c06bff'; gCircle(ev.x, ev.y, C.pull * (1 - k)); ctx.stroke(); }
+      }
+      break;
+    case 'comet':
+      ctx.globalAlpha = 0.45; ctx.setLineDash([10, 10]); gLine(ev.x, ev.y, ev.x1, ev.y1); ctx.stroke(); ctx.setLineDash([]);
+      break;
+    case 'flare': {
+      const vert = ev.dir < 2, flip = ev.dir % 2 === 1, S = G.size, p = flip ? S - Math.max(0, warn ? 0 : ev.pos) : Math.max(0, warn ? 0 : ev.pos);
+      ctx.globalAlpha = warn ? 0.35 + 0.3 * Math.sin(t * 4) : 0.9; ctx.lineWidth = warn ? 8 : 4;
+      vert ? gLine(0, p, S, p) : gLine(p, 0, p, S); ctx.stroke();
+      if (warn) {                                     // arrows across the screen showing which way it will sweep
+        const c = screenToWorld(VW / 2, VH * 0.42), sg = flip ? -1 : 1, q = 60 / cam.zoom;
+        ctx.globalAlpha = 0.8;
+        for (let i = -1; i <= 1; i++) {
+          const ax = c.x + (vert ? i * q * 5 : 0), ay = c.y + (vert ? 0 : i * q * 5);
+          vert ? gPath([[ax, ay + sg * q], [ax - q * 0.7, ay - sg * q * 0.5], [ax + q * 0.7, ay - sg * q * 0.5]]) : gPath([[ax + sg * q, ay], [ax - sg * q * 0.5, ay - q * 0.7], [ax - sg * q * 0.5, ay + q * 0.7]]);
+          ctx.closePath(); ctx.fill();
+        }
+      }
+      break;
+    }
+    case 'wormhole':
+      ctx.globalAlpha = 0.25; ctx.setLineDash([8, 12]); gLine(ev.m[0].x, ev.m[0].y, ev.m[1].x, ev.m[1].y); ctx.stroke(); ctx.setLineDash([]);
+      ctx.globalAlpha = warn ? 0.4 : 0.9; for (const m of ev.m) { gCircle(m.x, m.y, C.mouth); ctx.stroke(); }
+      break;
+    case 'meteors': {
+      const ux = Math.cos(ev.a), uy = Math.sin(ev.a), c = (u, v) => [ev.x + ux * u - uy * v, ev.y + uy * u + ux * v];
+      gPath([c(-C.halfLen, -C.halfWid), c(C.halfLen, -C.halfWid), c(C.halfLen, C.halfWid), c(-C.halfLen, C.halfWid)]); ctx.closePath();
+      ctx.globalAlpha = warn ? 0.1 + 0.06 * Math.sin(t * 5) : 0.1; ctx.fill();
+      ctx.globalAlpha = 0.7; ctx.setLineDash([12, 8]); ctx.stroke(); ctx.setLineDash([]);
+      break;
+    }
+    case 'hulk':
+      if (warn) { ctx.globalAlpha = 0.5 + 0.4 * Math.sin(t * 4); ctx.setLineDash([8, 8]); gCircle(ev.x, ev.y, 60); ctx.stroke(); ctx.setLineDash([]); }
+      break;
+    case 'surge':
+      ctx.globalAlpha = warn ? 0.35 : 0.7; ctx.setLineDash([10, 10]); gCircle(ev.x, ev.y, C.radius); ctx.stroke(); ctx.setLineDash([]);
+      if (!warn) { ctx.globalAlpha = 0.06 + 0.04 * Math.sin(t * 4); ctx.fill(); }
+      break;
+  }
+  ctx.globalAlpha = 1;
+}
+// where to look for an event (used by the forecast chips)
+function eventSpot(ev) {
+  if (ev.type === 'wormhole') return ev.m[0];
+  if (ev.type === 'flare') return { x: G.size / 2, y: G.size / 2 };
+  return { x: ev.x, y: ev.y };
 }
 
 /* ---------------- frame ---------------- */
 
 function render() {
-  const z = cam.zoom;
+  aimCamera();
+  syncWorld(); syncEntities(); syncEffects(); syncEvents();
+  renderer.render(scene, camera3);
+
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = '#05070d'; ctx.fillRect(0, 0, VW, VH);
-  starLayers.forEach((layer, i) => {                    // parallax stars
-    const f = 0.08 + i * 0.12, ox = -((cam.x * f * z) % 512 + 512) % 512, oy = -((cam.y * f * z) % 512 + 512) % 512;
-    for (let x = ox; x < VW; x += 512) for (let y = oy; y < VH; y += 512) ctx.drawImage(layer, x, y);
-  });
-  ctx.setTransform(DPR * z, 0, 0, DPR * z, -cam.x * z * DPR, -cam.y * z * DPR);
-  const vx0 = cam.x - 80, vy0 = cam.y - 80, vx1 = cam.x + VW / z + 80, vy1 = cam.y + VH / z + 80;
-  const onScreen = (x, y, r) => x + r > vx0 && x - r < vx1 && y + r > vy0 && y - r < vy1;
-
-  for (const n of G.nebulae) {
-    if (!onScreen(n.x, n.y, n.r)) continue;
-    const g = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, n.r);
-    g.addColorStop(0, `hsla(${n.hue},70%,45%,0.16)`); g.addColorStop(1, `hsla(${n.hue},70%,45%,0)`);
-    ctx.fillStyle = g; ctx.fillRect(n.x - n.r, n.y - n.r, n.r * 2, n.r * 2);
-  }
-  ctx.strokeStyle = '#2b5a8a'; ctx.lineWidth = 3; ctx.setLineDash([16, 10]); ctx.strokeRect(0, 0, G.size, G.size); ctx.setLineDash([]);
-
+  ctx.clearRect(0, 0, VW, VH);
+  ctx.lineJoin = 'round';
+  const onScreen = (x, y, r) => { const p = worldToScreen(x, y, 0); return p.s > 0 && p.x > -r * p.s - 60 && p.x < VW + r * p.s + 60 && p.y > -r * p.s - 60 && p.y < VH + r * p.s + 60; };
   const selSet = new Set(UI.sel.map(e => e.id));
-  const vis = G.ents.filter(e => onScreen(e.x, e.y, e.r) && isVisible(e));
-  // selection rings + rally lines go under everything
+  const vis = G.ents.filter(e => isVisible(e) && onScreen(e.x, e.y, e.r));
+
+  // Charter power fields: shown while placing a station that needs one, or with a field source selected
+  const placing = UI.mode && UI.mode.type === 'place' ? BUILDINGS[UI.mode.btype] : null;
+  if ((placing && placing.needsField) || UI.sel.some(e => e.owner === G.human && e.def.field)) {
+    for (const s of G.ents) {
+      if (s.owner !== G.human || s.kind !== 'building' || !s.def.field || !s.built || !onScreen(s.x, s.y, s.def.field)) continue;
+      const dark = isDark(s);
+      ctx.fillStyle = dark ? 'rgba(255,90,74,0.05)' : 'rgba(120,255,220,0.07)'; ctx.strokeStyle = dark ? 'rgba(255,90,74,0.6)' : 'rgba(120,255,220,0.6)'; ctx.lineWidth = 1.5;
+      gCircle(s.x, s.y, s.def.field); ctx.fill(); ctx.setLineDash([6, 8]); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+  // selection rings, rally lines, weapon ranges
   for (const e of vis) {
     if (!selSet.has(e.id)) continue;
-    ctx.strokeStyle = e.owner === G.human ? '#5dff8a' : e.owner < 0 ? '#ffe27a' : '#ff5a4a'; ctx.lineWidth = 1.5 / z + 0.5;
-    disc(ctx, e.x, e.y, e.r + 5); ctx.stroke();
-    if (e.owner === G.human && e.kind === 'building' && e.rally) {
-      ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.moveTo(e.x, e.y); ctx.lineTo(e.rally.x, e.rally.y); ctx.stroke(); ctx.setLineDash([]);
-      disc(ctx, e.rally.x, e.rally.y, 5); ctx.stroke();
-    }
-    if (e.owner === G.human && e.kind === 'unit' && e.order && e.order.type === 'build') {
-      ctx.globalAlpha = 0.4; disc(ctx, e.order.x, e.order.y, BUILDINGS[e.order.btype].radius); ctx.stroke(); ctx.globalAlpha = 1;
-    }
+    ctx.strokeStyle = e.owner === G.human ? '#5dff8a' : e.owner < 0 ? '#ffe27a' : '#ff5a4a'; ctx.lineWidth = 2;
+    gCircle(e.x, e.y, e.r + 5); ctx.stroke();
+    if (e.owner !== G.human) continue;
+    if (e.kind === 'building' && e.rally) { ctx.setLineDash([6, 6]); gLine(e.x, e.y, e.rally.x, e.rally.y); ctx.stroke(); ctx.setLineDash([]); gCircle(e.rally.x, e.rally.y, 8); ctx.stroke(); }
+    if (e.kind === 'unit' && e.order && e.order.type === 'build') { ctx.globalAlpha = 0.5; gCircle(e.order.x, e.order.y, BUILDINGS[e.order.btype].radius); ctx.stroke(); ctx.globalAlpha = 1; }
+    if (e.def.dmg && e.def.range > 100 && UI.sel.length <= 12) { ctx.globalAlpha = 0.22; ctx.setLineDash([4, 8]); gCircle(e.x, e.y, rangeOf(e) + e.r); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
   }
-  for (const k of ['asteroid', 'building', 'unit']) for (const e of vis) if (e.kind === k) drawEntity(e);
-  for (const s of G.shots) if (onScreen(s.x, s.y, 10) && (G.revealAll || G.fog.visible[fogIndex(s.x, s.y)])) drawShot(s);
-  for (const f of G.fx) if (onScreen(f.x, f.y, 60) && (f.ui || G.revealAll || G.fog.visible[fogIndex(f.x, f.y)])) drawFx(f);
+  for (const e of vis) drawMarks(e);
+  // shield edge on the ground (the dome itself is 3D)
+  for (const s of vis) {
+    if (!s.def.shield || s.kind !== 'building' || !s.built) continue;
+    const up = shieldUp(s);
+    ctx.strokeStyle = up ? G.players[s.owner].color : '#ff8a7a'; ctx.globalAlpha = up ? 0.55 : 0.3; ctx.lineWidth = up ? 1.5 : 1;
+    if (!up) ctx.setLineDash([4, 10]);
+    gCircle(s.x, s.y, s.def.shield.radius); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+  }
+  // incoming blasts: a ring that fills as the impact gets closer, so ships can dodge
+  for (const b of G.blasts) {
+    if (!onScreen(b.x, b.y, b.r) || !(b.owner === G.human || seen(b.x, b.y))) continue;
+    const k = 1 - b.t / b.total, hostile = b.owner !== G.human;
+    ctx.strokeStyle = hostile ? '#ff5a4a' : '#ffd27a'; ctx.fillStyle = hostile ? 'rgba(255,90,74,0.2)' : 'rgba(255,210,122,0.16)'; ctx.lineWidth = 2;
+    gCircle(b.x, b.y, b.r); ctx.stroke(); gCircle(b.x, b.y, b.r * k); ctx.fill();
+  }
+  for (const e of vis) if (e.kind === 'building' && e.sling) { ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 2; ctx.setLineDash([6, 6]); gCircle(e.sling.x, e.sling.y, ABILITIES.slingstone.radius); ctx.stroke(); gLine(e.x, e.y, e.sling.x, e.sling.y); ctx.stroke(); ctx.setLineDash([]); }
+  for (const f of G.fx) if ((f.ui || seen(f.x, f.y)) && onScreen(f.x, f.y, f.size || 60)) drawFx(f);
   for (const e of vis) drawBars(e, selSet.has(e.id));
+  for (const ev of G.events) drawEvent(ev);
 
-  if (!G.revealAll) {                                   // fog of war, softened by upscaling a tiny canvas
-    updateFogCanvas();
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(fogCv, 0, 0, G.fog.w * FOG_CELL, G.fog.w * FOG_CELL);
+  // placement ghost (snaps to the asteroid for burrowed stations) and ability targeting
+  const m = UI.mouse;
+  if (placing) {
+    const host = placing.needsHost ? hostAt(m.wx, m.wy) : null;
+    const gx = host ? host.x : m.wx, gy = host ? host.y : m.wy, ok = canPlace(UI.mode.btype, m.wx, m.wy, G.human);
+    ctx.fillStyle = ok ? 'rgba(90,255,140,0.28)' : 'rgba(255,80,70,0.32)'; ctx.strokeStyle = ok ? '#5dff8a' : '#ff5a4a'; ctx.lineWidth = 2;
+    gCircle(gx, gy, placing.radius); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha = 0.45; ctx.setLineDash([5, 7]);
+    for (const r of [placing.range, placing.shield && placing.shield.radius, placing.field]) if (r) { gCircle(gx, gy, r); ctx.stroke(); }
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
   }
-
-  // placement ghost
-  if (UI.mode && UI.mode.type === 'place') {
-    const d = BUILDINGS[UI.mode.btype], ok = canPlace(UI.mode.btype, UI.mouse.wx, UI.mouse.wy, G.human);
-    ctx.fillStyle = ok ? 'rgba(90,255,140,0.25)' : 'rgba(255,80,70,0.3)'; ctx.strokeStyle = ok ? '#5dff8a' : '#ff5a4a'; ctx.lineWidth = 2;
-    disc(ctx, UI.mouse.wx, UI.mouse.wy, d.radius); ctx.fill(); ctx.stroke();
-    if (d.range) { ctx.globalAlpha = 0.4; ctx.setLineDash([5, 7]); disc(ctx, UI.mouse.wx, UI.mouse.wy, d.range); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+  if (UI.mode && UI.mode.type === 'ability') {
+    const A = ABILITIES[UI.mode.key], casters = UI.sel.filter(e => hasAbility(e, UI.mode.key));
+    const ok = casters.some(e => Math.hypot(e.x - m.wx, e.y - m.wy) <= A.range);
+    ctx.strokeStyle = ok ? '#ffd27a' : '#ff5a4a'; ctx.fillStyle = ok ? 'rgba(255,210,122,0.18)' : 'rgba(255,90,74,0.14)'; ctx.lineWidth = 2;
+    gCircle(m.wx, m.wy, A.spread ? A.spread + A.radius : A.radius); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha = 0.3; ctx.setLineDash([6, 10]); for (const e of casters.slice(0, 6)) { gCircle(e.x, e.y, A.range); ctx.stroke(); } ctx.setLineDash([]); ctx.globalAlpha = 1;
   }
-  // drag box
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  if (UI.drag && UI.drag.active) {
+  if (UI.drag && UI.drag.active) {                       // drag box
     const d = UI.drag;
     ctx.strokeStyle = '#5dff8a'; ctx.fillStyle = 'rgba(93,255,138,0.1)'; ctx.lineWidth = 1;
-    ctx.fillRect(d.sx, d.sy, UI.mouse.x - d.sx, UI.mouse.y - d.sy); ctx.strokeRect(d.sx, d.sy, UI.mouse.x - d.sx, UI.mouse.y - d.sy);
+    ctx.fillRect(d.sx, d.sy, m.x - d.sx, m.y - d.sy); ctx.strokeRect(d.sx, d.sy, m.x - d.sx, m.y - d.sy);
   }
-}
-
-function updateFogCanvas() {
-  const f = G.fog;
-  if (!f.dirty && fogImg) return;
-  if (fogCv.width !== f.w || !fogImg) { fogCv.width = fogCv.height = f.w; fogImg = fogCtx.createImageData(f.w, f.w); }
-  const d = fogImg.data;
-  for (let i = 0; i < f.visible.length; i++) {
-    d[i * 4] = 4; d[i * 4 + 1] = 6; d[i * 4 + 2] = 12;
-    d[i * 4 + 3] = f.visible[i] ? 0 : f.explored[i] ? 125 : 240;
-  }
-  fogCtx.putImageData(fogImg, 0, 0);
-  f.dirty = false;
 }
 
 function renderMinimap() {
-  const S = mmCv.width, k = S / G.size, c = mmCtx;
+  const S = mmCv.width, k = S / G.size, c = mmCtx, t = G.time;
   c.fillStyle = '#070b14'; c.fillRect(0, 0, S, S);
   for (const e of G.ents) {
     if (!isVisible(e)) continue;
-    if (e.kind === 'asteroid') { c.fillStyle = e.type === 'ore' ? '#6f6254' : '#3fb6d9'; c.fillRect(e.x * k - 1, e.y * k - 1, 2, 2); continue; }
+    if (e.kind === 'asteroid') { c.fillStyle = e.type === 'ore' ? '#6f6254' : e.def.color; c.fillRect(e.x * k - 1, e.y * k - 1, 2, 2); continue; }
     c.fillStyle = G.players[e.owner].color;
-    const s = e.kind === 'building' ? Math.max(4, e.r * k * 2) : 2.5;
+    const s = e.kind === 'building' ? Math.max(4, e.r * k * 2) : e.def.supreme ? 5 : 2.5;
     c.fillRect(e.x * k - s / 2, e.y * k - s / 2, s, s);
   }
-  if (!G.revealAll) { c.imageSmoothingEnabled = false; c.drawImage(fogCv, 0, 0, S, S); }
+  if (!G.revealAll) { updateFogCanvas(); c.imageSmoothingEnabled = false; c.drawImage(fogCv, 0, 0, S, S); }
+  for (const ev of G.events) {                         // events are marked for everyone
+    const C = EVENTS[ev.type], blink = ev.state === 'warn' && Math.floor(t * 3) % 2;
+    c.strokeStyle = c.fillStyle = C.color; c.lineWidth = 1.5; c.globalAlpha = blink ? 0.4 : 1;
+    const line = (x0, y0, x1, y1) => { c.beginPath(); c.moveTo(x0 * k, y0 * k); c.lineTo(x1 * k, y1 * k); c.stroke(); };
+    if (ev.type === 'blackhole') { c.setLineDash([3, 3]); line(ev.x, ev.y, ev.x1, ev.y1); c.setLineDash([]); c.fillStyle = '#000'; c.beginPath(); c.arc(ev.x * k, ev.y * k, 4.5, 0, 6.2832); c.fill(); c.stroke(); }
+    else if (ev.type === 'comet') { c.setLineDash([2, 3]); line(ev.x, ev.y, ev.x1, ev.y1); c.setLineDash([]); c.fillRect(ev.x * k - 2, ev.y * k - 2, 4, 4); }
+    else if (ev.type === 'flare') {
+      const vert = ev.dir < 2, flip = ev.dir % 2 === 1, p = ev.state === 'warn' ? 0 : clamp(ev.pos, 0, G.size), q = flip ? G.size - p : p;
+      c.lineWidth = 3; vert ? line(0, q, G.size, q) : line(q, 0, q, G.size);
+    }
+    else if (ev.type === 'wormhole') { for (const m of ev.m) { c.beginPath(); c.arc(m.x * k, m.y * k, 4, 0, 6.2832); c.stroke(); } }
+    else if (ev.type === 'meteors') { c.save(); c.translate(ev.x * k, ev.y * k); c.rotate(ev.a); c.strokeRect(-C.halfLen * k, -C.halfWid * k, C.halfLen * 2 * k, C.halfWid * 2 * k); c.restore(); }
+    else { c.beginPath(); c.arc(ev.x * k, ev.y * k, ev.type === 'surge' ? C.radius * k : 5, 0, 6.2832); c.stroke(); }
+    c.globalAlpha = 1;
+  }
   const p = G.players[G.human];
   if (p.alert && G.time - p.alert.time < 4 && Math.floor(G.time * 4) % 2) { c.strokeStyle = '#ff4a3d'; c.lineWidth = 2; c.strokeRect(p.alert.x * k - 6, p.alert.y * k - 6, 12, 12); }
-  c.strokeStyle = '#fff'; c.lineWidth = 1; c.strokeRect(cam.x * k + 0.5, cam.y * k + 0.5, VW / cam.zoom * k, VH / cam.zoom * k);
+  c.strokeStyle = '#fff'; c.lineWidth = 1; c.beginPath();              // what the camera sees
+  viewPoly().forEach((q, i) => { const x = clamp(q.x, -G.size, G.size * 2) * k, y = clamp(q.y, -G.size, G.size * 2) * k; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+  c.closePath(); c.stroke();
+}
+
+// called when a match ends or restarts: drop every 3D object of the old game
+function resetRender() {
+  for (const [, o] of objs) scene.remove(o); objs.clear();
+  for (const [, o] of evObjs) scene.remove(o); evObjs.clear();
+  for (const pool of [shotPool, blastPool, domePool]) for (const o of pool) o.visible = false;
 }

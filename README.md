@@ -1,29 +1,98 @@
 # Starflight Conquerors
 
-A real-time strategy game set in space. Mine asteroids, build stations, raise a fleet and wipe out the rival fleets.
+A 3D real-time strategy game set in space. Mine asteroids, build a base, raise a fleet and wipe out the rival factions,
+while black holes, comets and solar flares rearrange the map around you.
 
-No build step and no dependencies: open `index.html` in a browser.
+No build step: open `index.html` in a browser. (three.js is included in `lib/`.)
+To load real 3D model files the page must be served over http, for example `python3 -m http.server` or GitHub Pages.
+
+All models and effects are simple placeholders built in code. The list of real art, effects and lighting to
+generate is in [ASSET_REQUESTS.md](ASSET_REQUESTS.md).
 
 ## Playing
 
-- Pick a map size (Small / Medium / Large / Huge), the number of AI opponents and the difficulty, then **Launch**.
-- **Miner Drones** harvest ore and crystal from asteroids and construct stations.
-- **Power Reactors** raise your supply limit; **Shipyards** build warships; a **Research Lab** unlocks Battlecruisers.
-- You win when every rival has no stations left. You lose when you have none.
+Pick a faction, a map size, the number of rivals and their difficulty, then **Launch**.
+You win when every rival has no stations left. You lose when you have none.
 
 | Input | Action |
 | --- | --- |
 | Left click / drag | Select (double-click: all of that type on screen, Shift: add) |
-| Right click | Move, attack, harvest, or set a rally point for a station |
+| Right click | Move, attack, harvest an asteroid, or set a rally point |
 | A, S | Attack-move, stop |
-| Letter on a button | Hotkey for that build / train command |
+| Letter on a button | Hotkey for that build, train or ability command |
 | Arrows, screen edge, minimap | Scroll the camera |
 | Mouse wheel | Zoom |
-| Space | Jump to your Command Station |
+| Space | Jump to your main base |
 | Ctrl+1-9 / 1-9 | Save / recall a control group |
 | P, Esc | Pause, cancel |
 
-## Map generation
+## Factions
+
+Each faction builds its base in a different way.
+
+### Meridian Charter: the power grid
+
+Stations only work inside the power field of a Command Station or Power Reactor, so the base grows outward as a chain of Reactors.
+Stations covered by two fields are reinforced. Kill a Reactor and everything it powered goes dark.
+
+- Ships: Miner Drone, Interceptor, Frigate, Battlecruiser.
+- **Brace** (Frigate, Battlecruiser): lock in place for more range and less damage taken.
+- **Overcharge** (Reactor): stations in the field work 50% faster for 20 s, then the Reactor goes dark for 15 s.
+- **Bulkheads** (Command Station): nearby stations take half damage for 8 s.
+- Shield: **Aegis Pylon**. Supreme unit: **Sovereign**, a dreadnought with a siege cannon and an orbital **Barrage**.
+
+### Driftwake Caravan: a base that flies
+
+Every station is a ship. Build it at the Ark, fly it anywhere and **Anchor** it to start working; weigh anchor to move the whole base.
+Haulers anchor right beside the rocks, and Tugs salvage wrecks twice as fast.
+
+- Ships: Tug, Skiff (fires while moving, double damage to workers), Cutter, Windjammer.
+- **Slipstream** (Ark): nearby ships move 60% faster for 6 s with weapons offline. An escape tool.
+- Shield: **Veil Raft** (works only while anchored). Supreme unit: **Leviathan**, six beams at once, with a **Broadside** that triples its fire rate.
+
+### The Marrow: a hive inside the rocks
+
+Grubs burrow into asteroids and grow into stations; the Grub is consumed. Bores eat their own asteroid for income, with no harvesters at all.
+
+- Swarm: Mite pairs, Shard pairs, the Maw, and the **Fuse**, a suicide drone that arms and explodes.
+- **Gorge** (Bore): triple yield for 15 s, but it takes double damage.
+- **Slingstone** (Bore): hurl the Bore and its rock across the map as an area bomb.
+- Shield: **Carapace**. Supreme unit: **Worldeater**, a living moon that chews through stations, **Devours** asteroids to heal and erupts when it dies.
+
+## Shields and supreme units
+
+- A shield generator projects a bubble that absorbs all damage to your ships and stations inside it.
+  When it is drained it collapses, stays down for 20 to 24 seconds, then reboots at half strength and recharges.
+  A shield that is not being hit recharges after 5 seconds.
+- Each faction has one supreme unit. It costs 1300 to 1500 ore and 800 to 900 crystal, takes 10 supply and two minutes to build,
+  and can break a defended base on its own.
+
+## Space events
+
+Random events are announced in advance by a warning chip at the top of the screen; click the chip to jump to where it will hit.
+Dangerous events never start close to a starting base.
+
+| Event | What it does |
+| --- | --- |
+| Black hole | Crosses the map along a marked path. Pulls ships in, destroys what reaches the core, burns stations, and carries asteroids away to drop them as a new field where it evaporates |
+| Comet | Leaves a permanent trail of crystal across neutral space |
+| Solar flare | Damages ships that are not sheltering behind an asteroid or station |
+| Wormhole | Opens a temporary shortcut between two points |
+| Meteor shower | Bombards a marked band of the map |
+| Derelict hulk | Drifts in with 900 ore for whoever claims it |
+| Resonance surge | An asteroid field gives double yield for a while |
+
+The **Space events** menu option sets how often they happen: Off, Calm, Normal or Chaotic.
+
+## Maps
+
+| Size | Width | Asteroid fields | Most rivals |
+| --- | --- | --- | --- |
+| Small | 4200 | 6 | 2 |
+| Medium | 6800 | 12 | 3 |
+| Large | 9600 | 20 | 5 |
+| Huge | 13000 | 32 | 7 |
+| Colossal | 17000 | 50 | 7 |
 
 Every game generates a new random map. The **Map layout** section of the menu controls how:
 
@@ -37,28 +106,40 @@ Every game generates a new random map. The **Map layout** section of the menu co
 | Home field | Small, Normal, Large (asteroids next to each start) |
 | Rich centre field | Yes / No |
 | Starting ore | 50, 150, 500, 2000 |
+| Space events | Off, Calm, Normal, Chaotic |
 | Map seed | Leave blank for a new map each game, or type a number or word to get the same map again |
 
 The seed of the current map is shown in the top bar. **Randomize options** rolls every layout option at once.
-The options and their values are defined in `MAP_OPTIONS` in `js/config.js`.
+
+## AI difficulty
+
+The AI plays all three factions by the same rules as the player, with no free units.
+It is deliberately held back: its fleet may only grow at a set pace, and it does not attack before a grace period ends.
+
+| | Easy | Normal | Hard |
+| --- | --- | --- | --- |
+| Income compared with the player | 70% | 90% | 110% |
+| First attack no earlier than | 10 min | 7 min | 5 min |
+| Fleet allowance (supply) | 6, +1.5 per minute, at most 30 | 10, +2.5 per minute, at most 70 | 12, +4 per minute |
+| Uses abilities | No | Yes | Yes |
+| Builds a supreme unit | Never | After 16 min | After 11 min |
+
+Measured against a player who builds nothing, the first attack arrived at about 10:25, 7:25 and 5:25 with roughly 16 to 30 ships.
+All of these numbers are in `DIFFICULTY` in `js/config.js`.
 
 ## Code layout
 
 | File | Contents |
 | --- | --- |
-| `js/config.js` | All game data: map sizes, units, stations, costs, difficulty, sprite table |
-| `js/game.js` | Simulation: map generation, orders, movement, combat, economy, fog of war |
-| `js/ai.js` | Computer opponent |
-| `js/render.js` | Drawing: placeholder models, effects, fog, minimap |
-| `js/ui.js` | Mouse / keyboard input, selection, HUD, command card |
+| `js/config.js` | All game data: map sizes and options, factions, units, stations, abilities, events, difficulty, `LIGHTING`, `MODEL_FILES` |
+| `js/game.js` | Simulation: map generation, orders, movement, combat, shields, abilities, economy, fog of war |
+| `js/events.js` | Space events |
+| `js/ai.js` | Computer opponents |
+| `js/models.js` | Placeholder 3D models, one builder per unit and station type |
+| `js/render.js` | three.js scene, camera, lighting, effects, fog, HUD overlay, minimap |
+| `js/ui.js` | Mouse / keyboard input, selection, command card |
 | `js/main.js` | Menu and main loop |
+| `lib/` | three.js r147 and its GLTF loader (MIT licence) |
 
-## Replacing the placeholder art and effects
-
-Everything on screen is drawn with simple shapes so real art can be dropped in later.
-
-- **Ships, stations, asteroids:** add an image path per type to `SPRITES` in `js/config.js`
-  (for example `fighter: 'assets/fighter.png'`). Sprites must face right and are scaled to the entity's radius.
-  Types without an entry keep their code-drawn model from `MODELS` in `js/render.js`.
-- **Effects:** lasers, hits, mining sparks, explosions and build rings are each one `case` in `drawFx()` in
-  `js/render.js`; missiles and plasma bolts are in `drawShot()`. The simulation only calls `addFx(type, x, y, options)`.
+The simulation is flat: a position `(x, y)` in the game is `(x, 0, y)` in the 3D scene.
+`render.js` and `models.js` only read the game state, so art and effects can change without touching the rules.

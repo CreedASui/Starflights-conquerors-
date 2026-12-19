@@ -2,120 +2,141 @@
 /* ------------------------------------------------------------------
    Computer opponent. Runs once per `think` seconds per AI player and
    only uses the same cmd* functions the human player uses.
+   One loop plays all three factions through FACTIONS[...].roles; only
+   the "how do I get a station built" step differs per faction rule.
 ------------------------------------------------------------------- */
 
 function aiThink(p) {
-  const s = p.ai;
-  const mine = G.ents.filter(e => e.owner === p.id && !e.dead);
-  const blds = mine.filter(e => e.kind === 'building');
-  if (!blds.length) return;
-  const units = mine.filter(e => e.kind === 'unit');
-  const miners = units.filter(u => u.def.builder);
+  const s = p.ai, D = s.diff, F = FACTIONS[p.faction], role = F.roles;
+  const own = G.ents.filter(e => e.owner === p.id && !e.dead);
+  const blds = own.filter(e => e.kind === 'building');
+  const units = own.filter(e => e.kind === 'unit');
+  const packed = units.filter(u => u.def.deploysTo);
+  if (!blds.length && !packed.length) return;
+  const workers = units.filter(u => u.def.carry || u.def.builder);
   const army = units.filter(u => u.def.dmg);
-  const cmds = blds.filter(b => b.type === 'command' && b.built);
-  const home = cmds[0] || blds[0];
-  const dropoffs = blds.filter(b => b.def.dropoff && b.built);
-  const pending = t => miners.filter(m => m.order && m.order.type === 'build' && m.order.btype === t).length;
-  const count = t => blds.filter(b => b.type === t).length + pending(t);
-  const unbuilt = t => blds.filter(b => b.type === t && !b.built).length + pending(t);
+  const hqs = blds.filter(b => b.type === F.hq && b.built);
+  const home = hqs[0] || blds[0] || packed[0];
+  const dropoffs = blds.filter(isDropoff);
+  const pendingBuild = t => workers.filter(m => m.order && m.order.type === 'build' && m.order.btype === t).length;
+  const queued = t => blds.reduce((n, b) => n + b.queue.filter(q => q === t + '_p').length, 0);
+  const count = t => blds.filter(b => b.type === t).length + pendingBuild(t) + packed.filter(u => u.def.deploysTo === t).length + queued(t);
+  const unbuilt = t => count(t) - blds.filter(b => b.type === t && b.built).length;
   const sup = supply(p.id);
+  const safe = (x, y) => holeDanger(x, y) > 480 && !G.events.some(ev => ev.type === 'meteors' && Math.hypot(ev.x - x, ev.y - y) < 900);
 
-  // --- economy: put idle miners to work, a quarter of them on crystal
-  const onCrystal = miners.filter(m => m.order && m.order.rtype === 'crystal').length;
-  let wantCrystal = count('shipyard') > 0 ? Math.floor(miners.length / 4) - onCrystal : 0;
-  for (const m of miners) {
+  aiEvents(p, units);
+
+  // --- economy: put idle harvesters to work, a quarter of them on crystal
+  const harvesters = workers.filter(u => u.def.carry);
+  const onCrystal = harvesters.filter(m => m.order && m.order.rtype === 'crystal').length;
+  let wantCrystal = count(role.yard) > 0 ? Math.floor(harvesters.length / 4) - onCrystal : 0;
+  if (wantCrystal > 0) {                 // nobody is idle: move a few ore harvesters over to crystal
+    for (const m of harvesters) {
+      if (wantCrystal <= 0) break;
+      if (!m.order || m.order.type !== 'harvest' || m.order.rtype !== 'ore' || m.carry) continue;
+      let a = null; for (const d of dropoffs) { a = nearestAsteroid(d, 'crystal', 700); if (a) break; }
+      if (!a) break;
+      cmdHarvest([m], a); wantCrystal--;
+    }
+  }
+  for (const m of harvesters) {
     if (m.order) continue;
     let best = null, bd = Infinity;
     for (const d of dropoffs) {
       let a = wantCrystal > 0 ? nearestAsteroid(d, 'crystal', 700) : null;
       if (!a) a = nearestAsteroid(d, 'ore', 700) || nearestAsteroid(d, null, 700);
-      if (a && dist(a, m) < bd) { bd = dist(a, m); best = a; }
+      if (a && holeDanger(a.x, a.y) > 600 && dist(a, m) < bd) { bd = dist(a, m); best = a; }
     }
     if (best) { cmdHarvest([m], best); if (best.type === 'crystal') wantCrystal--; }
   }
-  const minerGoal = Math.min(26, 12 * Math.max(1, cmds.length));
-  for (const c of cmds) if (miners.length + c.queue.length < minerGoal && c.queue.length < 1) cmdTrain(c, 'miner');
 
-  // --- construction: one decision per think, in priority order
+  // --- what station do we want next? (shared priority list, by role)
   const oreNearby = dropoffs.some(d => nearestAsteroid(d, 'ore', 700));
   let want = null, essential = false;
-  if (!cmds.length && !unbuilt('command')) { want = 'command'; essential = true; }
-  else if (sup.cap - sup.used <= 3 && sup.cap < MAX_SUPPLY && !unbuilt('reactor')) { want = 'reactor'; essential = true; }
-  else if (count('shipyard') < 1) { want = 'shipyard'; essential = true; }
-  else if (!oreNearby && !unbuilt('command')) { want = 'command'; essential = true; }
-  else if (count('turret') < 1 && G.time > 150) want = 'turret';
-  else if (count('lab') < 1 && miners.length >= 8) want = 'lab';
-  else if (count('shipyard') < 2 && p.res.ore > 400) want = 'shipyard';
-  else if (count('turret') < 3 && p.res.ore > 350) want = 'turret';
-  else if (count('shipyard') < 3 && p.res.ore > 800) want = 'shipyard';
+  if (F.rule !== 'burrow') {
+    if (!hqs.length && !unbuilt(F.hq)) { want = F.hq; essential = true; }
+    else if (sup.cap - sup.used <= 3 && sup.cap < MAX_SUPPLY && !unbuilt(role.supply)) { want = role.supply; essential = true; }
+    else if (count(role.yard) < 1) { want = role.yard; essential = true; }
+    else if (!oreNearby && !unbuilt(F.rule === 'anchor' ? role.supply : F.hq)) { want = F.rule === 'anchor' ? role.supply : F.hq; essential = true; }
+    else if (count(role.turret) < 1 && G.time > 150) want = role.turret;
+    else if (count(role.lab) < 1 && harvesters.length >= 8) want = role.lab;
+    else if (count(role.shield) < 1 && G.time > 300 && p.res.crystal >= 75) want = role.shield;
+    else if (count(role.yard) < Math.min(2, D.yards) && p.res.ore > 400) want = role.yard;
+    else if (count(role.turret) < 3 && p.res.ore > 350) want = role.turret;
+    else if (count(role.yard) < D.yards && p.res.ore > 800) want = role.yard;
+  }
+  const wantDef = want && BUILDINGS[want];
+  const wantOk = want && canAfford(p, wantDef.cost) && (!wantDef.requires || hasBuilding(p.id, wantDef.requires));
 
-  if (want) {
-    const def = BUILDINGS[want];
-    if (canAfford(p, def.cost) && (!def.requires || hasBuilding(p.id, def.requires))) {
-      const builder = miners.find(m => !m.order) || miners.find(m => m.order.type === 'harvest' && !m.carry) || miners.find(m => m.order.type !== 'build');
-      let anchor = home, minD = home.r + def.radius + 30, maxD = 380;
-      if (want === 'command') {            // expand next to the closest untouched ore
-        let best = null, bd = Infinity;
-        for (const a of G.ents) {
-          if (a.kind !== 'asteroid' || a.type !== 'ore' || a.amount < 600) continue;
-          if (blds.some(b => b.def.dropoff && dist(a, b) < 700)) continue;
-          const d = dist(a, home); if (d < bd) { bd = d; best = a; }
-        }
-        if (best) { anchor = best; minD = best.r + def.radius + 60; maxD = 260; }
-      }
-      if (builder) {
-        for (let i = 0; i < 25; i++) {
-          const a = G.rand() * 6.28, d = minD + G.rand() * (maxD - minD);
-          const x = anchor.x + Math.cos(a) * d, y = anchor.y + Math.sin(a) * d;
-          if (canPlace(want, x, y, p.id) && !cmdBuild(builder, want, x, y)) break;
-        }
-      }
-    }
+  if (F.rule === 'grid') aiBuildCharter(p, { want, wantOk, workers, harvesters, blds, home, safe });
+  else if (F.rule === 'anchor') aiBuildCaravan(p, { want, wantOk, blds, hqs, packed, home, dropoffs, safe, harvesters, count });
+  else essential = aiBuildMarrow(p, { workers, blds, hqs, home, sup, count, safe, D });
+
+  // --- workers
+  if (F.rule !== 'burrow') {
+    const goal = Math.min(D.workers, 12 * (dropoffs.length > 1 ? 2 : 1));
+    for (const c of hqs) if (harvesters.length + c.queue.filter(q => q === F.worker).length < goal && c.queue.length < 1) cmdTrain(c, F.worker);
   }
 
   // --- fleet production (hold back while saving for something essential)
-  const saving = want && essential && !canAfford(p, BUILDINGS[want].cost);
+  const saving = F.rule === 'burrow' ? essential : (want && essential && !wantOk);
   if (!saving) {
-    const hasLab = hasBuilding(p.id, 'lab');
+    const supremes = units.filter(u => u.def.supreme).length + blds.reduce((n, b) => n + b.queue.filter(q => q === role.supreme).length, 0);
+    // the fleet is only allowed to grow at a set pace, so the AI cannot snowball far past a human player
+    let fleetSup = army.reduce((n, u) => n + (u.def.supreme ? 0 : u.def.supply), 0) + blds.reduce((n, b) => n + b.queue.reduce((m, q) => m + (UNITS[q].dmg && !UNITS[q].supreme ? UNITS[q].supply * (UNITS[q].count || 1) : 0), 0), 0);
+    const fleetCap = Math.min(D.fleetMax, D.fleet0 + D.fleetRate * G.time / 60);
     for (const y of blds) {
-      if (y.type !== 'shipyard' || !y.built || y.queue.length >= 2) continue;
-      const r = G.rand();
-      if (hasLab && canAfford(p, UNITS.cruiser.cost) && r < 0.5) cmdTrain(y, 'cruiser');
-      else if (canAfford(p, UNITS.frigate.cost) && r < 0.7) cmdTrain(y, 'frigate');
-      else if (canAfford(p, UNITS.fighter.cost)) cmdTrain(y, 'fighter');
+      if (y.type !== role.yard || !y.built || !y.powered || y.switchT > 0 || y.queue.length >= 2) continue;
+      const SU = UNITS[role.supreme];
+      if (supremes < 1 && D.supremeAt && G.time > D.supremeAt && hasBuilding(p.id, SU.requires) && sup.cap - sup.used >= SU.supply) {
+        if (canAfford(p, SU.cost)) { cmdTrain(y, role.supreme); continue; }
+        if (p.res.ore > SU.cost.ore * 0.6 && army.length >= 8) continue;      // close: save up instead of spending
+      }
+      if (fleetSup >= fleetCap) continue;
+      let r = G.rand(), pick = role.light;
+      for (const k of ['heavy', 'mid', 'extra', 'light']) {
+        const w = F.ai.mix[k] || 0, t = role[k];
+        if (r < w && t && canAfford(p, UNITS[t].cost) && (!UNITS[t].requires || hasBuilding(p.id, UNITS[t].requires))) { pick = t; break; }
+        r -= w;
+      }
+      if (canAfford(p, UNITS[pick].cost)) { cmdTrain(y, pick); fleetSup += UNITS[pick].supply * (UNITS[pick].count || 1); }
     }
   }
+
+  aiAbilities(p, { army, blds, units });
 
   // --- fleet control
   const c = G.size / 2, hd = Math.hypot(c - home.x, c - home.y) || 1;
   const rallyX = home.x + (c - home.x) / hd * 260, rallyY = home.y + (c - home.y) / hd * 260;
   const armySupply = army.reduce((n, u) => n + u.def.supply, 0);
+  const free = u => !u.fleeUntil || G.time > u.fleeUntil;
 
   if (s.attacking) {
     let t = s.target && getEnt(s.target);
     if (!t) { t = aiPickTarget(p, home); s.target = t ? t.id : null; }
     if (!t || armySupply < s.wave * 0.25) {
       s.attacking = false;
-      if (army.length) cmdMove(army, rallyX, rallyY, false);
+      if (army.length) cmdMove(army.filter(free), rallyX, rallyY, false);
     } else {
-      const idle = army.filter(u => !u.order);
+      const idle = army.filter(u => !u.order && !u.braced && free(u));
       if (idle.length) cmdMove(idle, t.x, t.y, true);
     }
   } else {
     const threatened = p.alert && G.time - p.alert.time < 4;
     if (threatened) {
-      const free = army.filter(u => !u.order || u.order.type === 'move');
-      if (free.length) cmdMove(free, p.alert.x, p.alert.y, true);
+      const avail = army.filter(u => (!u.order || u.order.type === 'move') && free(u));
+      if (avail.length) cmdMove(avail, p.alert.x, p.alert.y, true);
     } else {
-      const stray = army.filter(u => !u.order && Math.hypot(u.x - rallyX, u.y - rallyY) > 220);
+      const stray = army.filter(u => !u.order && !u.braced && free(u) && Math.hypot(u.x - rallyX, u.y - rallyY) > 220);
       if (stray.length) cmdMove(stray, rallyX, rallyY, true);
     }
     if (armySupply >= s.wave && G.time > s.grace) {
       const t = aiPickTarget(p, home);
       if (t) {
         s.attacking = true; s.target = t.id;
-        s.wave = Math.min(s.wave + 5, 45);
-        cmdMove(army, t.x, t.y, true);
+        s.wave = Math.min(s.wave + D.waveGrow, D.waveMax);
+        cmdMove(army.filter(free), t.x, t.y, true);
       }
     }
   }
@@ -124,8 +145,224 @@ function aiThink(p) {
 function aiPickTarget(p, home) {
   let best = null, bd = Infinity;
   for (const e of G.ents) {
-    if (e.owner < 0 || e.owner === p.id || e.kind !== 'building' || e.dead) continue;
-    const d = dist(e, home); if (d < bd) { bd = d; best = e; }
+    if (e.owner < 0 || e.owner === p.id || e.dead || !isBase(e)) continue;
+    const d = dist(e, home) * (e.def.raidWeight || 1); if (d < bd) { bd = d; best = e; }
   }
   return best;
+}
+
+/* ---- Charter: a miner constructs it, inside the power field ---- */
+function aiBuildCharter(p, c) {
+  const { workers, blds, home } = c;
+  let want = c.want, ok = c.wantOk;
+  // an expansion that lost its Reactor is switched off: re-link it first
+  const dark = blds.find(b => b.built && !b.powered);
+  if (dark && !workers.some(m => m.order && m.order.type === 'build' && m.order.btype === 'reactor') && canAfford(p, BUILDINGS.reactor.cost)) { want = 'reactor'; ok = true; }
+  if (!want || !ok) return;
+  const def = BUILDINGS[want];
+  const builder = workers.find(m => !m.order) || workers.find(m => m.order.type === 'harvest' && !m.carry) || workers.find(m => m.order.type !== 'build');
+  if (!builder) return;
+  let anchor = dark && want === 'reactor' ? dark : home, minD = anchor.r + def.radius + 30, maxD = dark && want === 'reactor' ? 330 : 420;
+  if (want === 'command') {            // expand next to the closest untouched ore
+    const best = aiFreshField(p, home, blds);
+    if (best) { anchor = best; minD = best.r + def.radius + 60; maxD = 260; }
+  } else if (want === 'reactor' && !dark && G.rand() < 0.5) {
+    // push the grid outward: put some Reactors near the edge of an existing field
+    const srcs = blds.filter(b => b.def.field && b.built);
+    if (srcs.length) { anchor = srcs[Math.floor(G.rand() * srcs.length)]; minD = anchor.def.field * 0.55; maxD = anchor.def.field * 0.95; }
+  }
+  for (let i = 0; i < 30; i++) {
+    const a = G.rand() * 6.28, d = minD + G.rand() * (maxD - minD);
+    const x = anchor.x + Math.cos(a) * d, y = anchor.y + Math.sin(a) * d;
+    if (c.safe(x, y) && canPlace(want, x, y, p.id) && !cmdBuild(builder, want, x, y)) break;
+  }
+}
+// the nearest ore asteroid that nobody of ours is set up next to
+function aiFreshField(p, home, blds) {
+  let best = null, bd = Infinity;
+  for (const a of G.ents) {
+    if (a.kind !== 'asteroid' || a.type !== 'ore' || a.amount < 600 || !minable(a)) continue;
+    if (blds.some(b => b.def.dropoff && dist(a, b) < 700) || holeDanger(a.x, a.y) < 700) continue;
+    const d = dist(a, home); if (d < bd) { bd = d; best = a; }
+  }
+  return best;
+}
+
+/* ---- Caravan: the Ark builds a station-ship, which flies to a site and anchors ---- */
+function aiBuildCaravan(p, c) {
+  const { want, wantOk, blds, hqs, packed, home, dropoffs } = c;
+  const ark = hqs.find(b => !(b.switchT > 0));
+  if (want && wantOk) {
+    if (want === 'ark') { const f = blds.find(b => b.type === 'foundry' && b.built && !(b.switchT > 0)); if (f && f.queue.length < 2) cmdTrain(f, 'ark_p'); }
+    else if (ark && ark.queue.filter(q => q.endsWith('_p')).length < 1) cmdTrain(ark, want + '_p');
+  }
+  for (const u of packed) {
+    if (u.switchT > 0 || (u.fleeUntil && G.time < u.fleeUntil)) continue;
+    if (u.aiSite && !u.order) {
+      if (Math.hypot(u.x - u.aiSite.x, u.y - u.aiSite.y) < 40 && !cmdAbility([u], 'anchor')) { u.aiSite = null; continue; }
+      u.aiSite = null;                    // could not get there or no room: choose again
+    }
+    if (u.order) continue;
+    const t = u.def.deploysTo, def = BUILDINGS[t];
+    let anchor = blds.find(b => b.type === 'ark') || home, minD = 110, maxD = 400;
+    if (t === 'hauler') {                 // right beside the rocks: at home first, then at a fresh field
+      const homeRock = dropoffs.length && !blds.some(b => b.type === 'hauler') ? nearestAsteroid(home, 'ore', 700) : null;
+      const rock = homeRock || aiFreshField(p, home, blds) || nearestAsteroid(home, 'ore', 1500);
+      if (rock) { anchor = rock; minD = rock.r + def.radius + 24; maxD = minD + 60; }
+    } else if (t === 'ark') { anchor = u; minD = 0; maxD = 300; }
+    if (anchor === u && roomFor(t, u.x, u.y)) { if (!cmdAbility([u], 'anchor')) continue; }
+    for (let i = 0; i < 30; i++) {
+      const a = G.rand() * 6.28, d = minD + G.rand() * (maxD - minD);
+      const x = clamp(anchor.x + Math.cos(a) * d, 80, G.size - 80), y = clamp(anchor.y + Math.sin(a) * d, 80, G.size - 80);
+      if (!c.safe(x, y) || !roomFor(t, x, y)) continue;
+      if (packed.some(o => o !== u && o.aiSite && Math.hypot(o.aiSite.x - x, o.aiSite.y - y) < 110)) continue;
+      u.aiSite = { x, y }; setOrder(u, { type: 'move', x, y });
+      break;
+    }
+  }
+}
+
+/* ---- Marrow: each idle Grub burrows into a rock. Returns true while saving for something essential. ---- */
+function aiBuildMarrow(p, c) {
+  const { workers, blds, hqs, home, sup, count, D } = c;
+  const bores = count('bore'), cradles = count('cradle');
+  const free = (pos, type, maxD) => {
+    let best = null, bd = maxD;
+    for (const a of G.ents) {
+      if (a.kind !== 'asteroid' || !canHost(a) || (type && a.type !== type) || a.def.gives === 'ore' && a.type === 'wreck') continue;
+      if (holeDanger(a.x, a.y) < 480) continue;
+      if (workers.some(w => w.order && w.order.type === 'build' && w.order.host === a.id)) continue;
+      const d = dist(a, pos); if (d < bd) { bd = d; best = a; }
+    }
+    return best;
+  };
+  const nearHive = (type, maxD) => { let best = null, bd = Infinity; for (const h of hqs.length ? hqs : [home]) { const a = free(h, type, maxD); if (a && dist(a, h) < bd) { bd = dist(a, h); best = a; } } return best; };
+  // what a Grub should grow next: [station, asteroid]
+  const plan = () => {
+    const can = t => canAfford(p, BUILDINGS[t].cost) && (!BUILDINGS[t].requires || hasBuilding(p.id, BUILDINGS[t].requires));
+    const spot = () => nearHive(null, 800) || nearHive(null, 1400);
+    if (!hqs.length && !count('heartrock')) return can('heartrock') ? ['heartrock', free(home, 'ore', 3000)] : ['save'];
+    if (cradles < 1 && bores >= 4) return can('cradle') ? ['cradle', spot()] : ['save'];
+    const low = sup.cap - sup.used <= 3 && sup.cap < MAX_SUPPLY;
+    const rock = (cradles && bores % 4 === 3 ? nearHive('crystal', 800) : null) || nearHive('ore', 800) || nearHive(null, 800) || (low ? nearHive(null, 1400) : null);
+    if (bores < 5 || low) { if (rock) return ['bore', rock]; }
+    if (count('spine') < 1 && G.time > 150 && can('spine')) return ['spine', spot()];
+    if (count('deepvein') < 1 && bores >= 7 && can('deepvein')) return ['deepvein', spot()];
+    if (count('carapace') < 1 && G.time > 300 && can('carapace')) return ['carapace', spot()];
+    if (rock && bores < D.workers) return ['bore', rock];
+    if (cradles < Math.min(2, D.yards) && p.res.ore > 400) return ['cradle', spot()];
+    if (count('spine') < 3 && p.res.ore > 350) return ['spine', spot()];
+    if (cradles < D.yards && p.res.ore > 800) return ['cradle', spot()];
+    if (!nearHive('ore', 800) && p.res.ore >= 300 && count('heartrock') < 4) {       // out of rocks: found a new hive in a fresh field
+      let best = null, bd = Infinity;
+      for (const a of G.ents) {
+        if (a.kind !== 'asteroid' || a.type !== 'ore' || a.amount < 600 || !canHost(a) || holeDanger(a.x, a.y) < 700) continue;
+        if (blds.some(b => b.type === 'heartrock' && dist(a, b) < 800)) continue;
+        const d = dist(a, home); if (d < bd) { bd = d; best = a; }
+      }
+      if (best) return ['heartrock', best];
+    }
+    return null;
+  };
+  let saving = false, idle = 0;
+  for (const g of workers) {
+    if (g.order || (g.fleeUntil && G.time < g.fleeUntil)) continue;
+    const pl = plan();
+    if (!pl) { idle++; continue; }
+    if (pl[0] === 'save') { saving = true; idle++; continue; }
+    if (!pl[1] || cmdBuild(g, pl[0], pl[1].x, pl[1].y)) idle++;
+  }
+  // hatch a Grub whenever there is something for it to do and none is waiting
+  const next = plan();
+  if (next && next[0] !== 'save' && !idle) {
+    const hatching = blds.reduce((n, b) => n + b.queue.filter(q => q === 'grub').length, 0);
+    for (const h of hqs) if (!hatching && h.queue.length < 1) { cmdTrain(h, 'grub'); break; }
+  }
+  if (next && next[0] === 'save') saving = true;
+  return saving;
+}
+
+/* ---- active abilities ---- */
+function aiAbilities(p, c) {
+  const s = p.ai, easy = !s.diff.abilities;
+  if (easy) return;
+  for (const u of c.army) {
+    if (u.switchT > 0) continue;
+    if (hasAbility(u, 'brace')) {                  // dig in when sieging a station or facing a crowd
+      const R = u.def.range * ABILITIES.brace.rangeMult;
+      if (!u.braced) {
+        const t = acquire(u, R);
+        if (t && (t.kind === 'building' || near(u.x, u.y, 450).filter(o => o.owner >= 0 && o.owner !== p.id && o.kind === 'unit').length >= 3)) cmdAbility([u], 'brace');
+      } else if (!acquire(u, R + 100)) { if ((u.aiCalm = (u.aiCalm || 0) + 1) >= 2) { u.aiCalm = 0; cmdAbility([u], 'brace'); } }
+      else u.aiCalm = 0;
+    }
+    if (hasAbility(u, 'barrage') && !abilityLeft(u, 'barrage')) {
+      let best = null, bd = ABILITIES.barrage.range;
+      for (const o of near(u.x, u.y, bd)) { if (o.owner < 0 || o.owner === p.id || o.kind !== 'building') continue; const d = dist(o, u); if (d < bd) { bd = d; best = o; } }
+      if (best) cmdAbility([u], 'barrage', { x: best.x, y: best.y });
+    }
+    if (hasAbility(u, 'broadside') && !abilityLeft(u, 'broadside') && acquire(u, u.def.range)) cmdAbility([u], 'broadside');
+    if (hasAbility(u, 'devour') && !abilityLeft(u, 'devour') && u.hp < u.maxHp * 0.6) cmdAbility([u], 'devour');
+  }
+  if (easy) return;
+  for (const b of c.blds) {
+    if (!b.built || b.switchT > 0) continue;
+    if (hasAbility(b, 'overcharge') && !abilityLeft(b, 'overcharge') && p.res.crystal >= 75) {
+      const busy = c.blds.some(y => y.queue.length >= 2 && dist(y, b) <= b.def.field);
+      if (busy && !acquire(b, 900)) cmdAbility([b], 'overcharge');
+    }
+    if (hasAbility(b, 'bulkheads') && !abilityLeft(b, 'bulkheads') && p.res.crystal >= 50) {
+      if (c.blds.some(o => dist(o, b) <= 900 && o.hp < o.maxHp * 0.6 && G.time - o.lastHit < 2)) cmdAbility([b], 'bulkheads');
+    }
+    if (hasAbility(b, 'gorge') && !abilityLeft(b, 'gorge') && b.host) {
+      const a = getEnt(b.host);
+      if (a && a.amount > 200 && !acquire(b, 600)) cmdAbility([b], 'gorge');
+    }
+    if (hasAbility(b, 'slipstream') && !abilityLeft(b, 'slipstream')) {
+      const hurt = c.units.filter(u => dist(u, b) < 650 && G.time - u.lastHit < 2 && u.hp < u.maxHp * 0.5).length;
+      if (hurt >= 3 && !s.attacking) cmdAbility([b], 'slipstream');
+    }
+  }
+  // Slingstone: while attacking, hurl a spent or nearly spent Bore at an enemy station in reach
+  if (s.attacking && G.time - s.lastSling > 20) {
+    const A = ABILITIES.slingstone;
+    const bores = c.blds.filter(b => hasAbility(b, 'slingstone') && !b.sling && (!b.host || (getEnt(b.host) || {}).amount < 400));
+    if (bores.length && (p.res.crystal >= A.cost.crystal || bores.some(b => !b.host))) {
+      for (const e of G.ents) {
+        if (e.owner < 0 || e.owner === p.id || e.kind !== 'building') continue;
+        const inReach = bores.filter(b => dist(b, e) <= A.range);
+        if (inReach.length && !cmdAbility(inReach, 'slingstone', { x: e.x, y: e.y })) { s.lastSling = G.time; break; }
+      }
+    }
+  }
+}
+
+/* ---- reacting to space events: get ships out of a black hole's reach and out of a meteor band ---- */
+function aiEvents(p, units) {
+  for (const ev of G.events) {
+    if (ev.state !== 'active') continue;
+    let cx, cy, R;
+    if (ev.type === 'blackhole') { cx = ev.x; cy = ev.y; R = EVENTS.blackhole.pull + 80; }
+    else if (ev.type === 'meteors') { cx = ev.x; cy = ev.y; R = 0; }
+    else continue;
+    for (const u of units) {
+      if (u.switchT > 0 || u.armT > 0) continue;
+      let dx = u.x - cx, dy = u.y - cy, d = Math.hypot(dx, dy) || 1;
+      if (ev.type === 'meteors') {
+        const C = EVENTS.meteors, al = dx * Math.cos(ev.a) + dy * Math.sin(ev.a), ac = -dx * Math.sin(ev.a) + dy * Math.cos(ev.a);
+        if (Math.abs(al) > C.halfLen + 60 || Math.abs(ac) > C.halfWid + 60) continue;
+        const sgn = ac >= 0 ? 1 : -1;                               // leave sideways, the short way
+        setOrder(u, { type: 'move', x: clamp(u.x - Math.sin(ev.a) * sgn * (C.halfWid + 160 - Math.abs(ac)), 20, G.size - 20), y: clamp(u.y + Math.cos(ev.a) * sgn * (C.halfWid + 160 - Math.abs(ac)), 20, G.size - 20) });
+        u.fleeUntil = G.time + 4;
+        continue;
+      }
+      if (d > R) continue;
+      // flee straight away from the hole, or sideways if it is heading right at us
+      const hx = ev.x1 - ev.x0, hy = ev.y1 - ev.y0, hl = Math.hypot(hx, hy) || 1;
+      if ((dx * hx + dy * hy) / (d * hl) > 0.7) { const sgn = dx * -hy + dy * hx >= 0 ? 1 : -1; dx = -hy / hl * sgn; dy = hx / hl * sgn; d = 1; }
+      if (u.braced) cmdAbility([u], 'brace');
+      setOrder(u, { type: 'move', x: clamp(cx + dx / d * (R + 260), 20, G.size - 20), y: clamp(cy + dy / d * (R + 260), 20, G.size - 20) });
+      u.fleeUntil = G.time + 5;
+    }
+  }
 }

@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<canvas id="gl"></canvas>
 <canvas id="game"></canvas>
 
 <div id="hud">
@@ -18,6 +19,7 @@
     <span class="res" id="seedLabel"></span>
     <button id="quit">Menu</button>
   </div>
+  <div id="forecast"></div>
   <div id="msgs"></div>
   <div id="bottom">
     <canvas id="minimap" width="170" height="170"></canvas>
@@ -32,12 +34,19 @@
   <div class="panel">
     <h1>Starflight Conquerors</h1>
     <p class="tag">Mine the asteroids. Build your stations. Conquer the sector.</p>
+    <h3>Faction</h3>
+    <div class="row">
+      <label class="field">Your faction <select id="faction"></select></label>
+      <label class="field">Rival factions <select id="aiFaction"></select></label>
+    </div>
+    <p id="factionDesc" class="tag small"></p>
     <h3>Map size</h3>
     <div class="row maps">
       <label><input type="radio" name="map" value="small"><span>Small</span></label>
       <label><input type="radio" name="map" value="medium" checked><span>Medium</span></label>
       <label><input type="radio" name="map" value="large"><span>Large</span></label>
       <label><input type="radio" name="map" value="huge"><span>Huge</span></label>
+      <label><input type="radio" name="map" value="colossal"><span>Colossal</span></label>
     </div>
     <div class="row">
       <label class="field">Opponents <select id="aiCount"></select></label>
@@ -56,7 +65,8 @@
     <ul class="help">
       <li><b>Left click / drag</b> select · <b>double-click</b> all of a type · <b>Shift</b> add</li>
       <li><b>Right click</b> move, attack, harvest an asteroid, or set a rally point</li>
-      <li><b>A</b> attack-move · <b>S</b> stop · letter on each button is its hotkey</li>
+      <li><b>A</b> attack-move · <b>S</b> stop · letter on each button is its hotkey (abilities too)</li>
+      <li><b>Space events</b> are announced in advance: click a warning chip to see where it will hit</li>
       <li><b>Arrows / screen edge</b> scroll · <b>wheel</b> zoom · <b>Space</b> jump to base</li>
       <li><b>Ctrl+1-9</b> save group · <b>1-9</b> recall · <b>P</b> pause · <b>Esc</b> cancel</li>
     </ul>
@@ -71,9 +81,13 @@
   </div>
 </div>
 
+<script src="lib/three.min.js"></script>
+<script src="lib/GLTFLoader.js"></script>
 <script src="js/config.js"></script>
 <script src="js/game.js"></script>
+<script src="js/events.js"></script>
 <script src="js/ai.js"></script>
+<script src="js/models.js"></script>
 <script src="js/render.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/main.js"></script>

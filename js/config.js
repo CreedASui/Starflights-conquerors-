@@ -2,19 +2,29 @@
 /* ------------------------------------------------------------------
    Starflight Conquerors - game data.
    Everything balance-related lives here: tweak numbers freely.
+   Distances are pixels, speeds pixels/second, times seconds.
 ------------------------------------------------------------------- */
 
 const MAP_SIZES = {
-  small:  { label: 'Small',  size: 3200,  fields: 4,  maxAI: 2 },
-  medium: { label: 'Medium', size: 5200,  fields: 9,  maxAI: 3 },
-  large:  { label: 'Large',  size: 7600,  fields: 16, maxAI: 5 },
-  huge:   { label: 'Huge',   size: 10000, fields: 26, maxAI: 7 },
+  small:    { label: 'Small',    size: 4200,  fields: 6,  maxAI: 2 },
+  medium:   { label: 'Medium',   size: 6800,  fields: 12, maxAI: 3 },
+  large:    { label: 'Large',    size: 9600,  fields: 20, maxAI: 5 },
+  huge:     { label: 'Huge',     size: 13000, fields: 32, maxAI: 7 },
+  colossal: { label: 'Colossal', size: 17000, fields: 50, maxAI: 7 },
 };
 
+/* AI difficulty. Deliberately gentle: the AI gets no head start and attacks late.
+     gather   - resource multiplier (1 = same as the player)
+     grace    - seconds before it may launch its first attack
+     wave     - fleet supply it gathers before the first attack (later waves grow by waveGrow, up to waveMax)
+     think    - seconds between decisions (higher = slower to react)
+     yards    - most warship factories it will build;  workers - most harvesters
+     fleet0 / fleetRate / fleetMax - the fleet supply it may have at the start, how much that allowance grows per minute, and its ceiling
+     abilities / supremeAt - whether it uses active abilities, and from when it may build a supreme unit (0 = never) */
 const DIFFICULTY = {
-  easy:   { label: 'Easy',   gather: 0.75, wave: 10, grace: 420, think: 2.0 },
-  normal: { label: 'Normal', gather: 1.0,  wave: 10, grace: 300, think: 1.0 },
-  hard:   { label: 'Hard',   gather: 1.35, wave: 12, grace: 210, think: 0.7 },
+  easy:   { label: 'Easy',   gather: 0.7, grace: 600, wave: 10, waveGrow: 3, waveMax: 26, think: 2.5, yards: 1, workers: 14, fleet0: 6, fleetRate: 1.5, fleetMax: 30, abilities: false, supremeAt: 0 },
+  normal: { label: 'Normal', gather: 0.9, grace: 420, wave: 12, waveGrow: 4, waveMax: 38, think: 1.2, yards: 2, workers: 20, fleet0: 10, fleetRate: 2.5, fleetMax: 70, abilities: true,  supremeAt: 960 },
+  hard:   { label: 'Hard',   gather: 1.1, grace: 300, wave: 14, waveGrow: 5, waveMax: 50, think: 0.8, yards: 3, workers: 26, fleet0: 12, fleetRate: 4, fleetMax: 999, abilities: true,  supremeAt: 660 },
 };
 
 /* Map generator options shown in the menu. `v` is the value the generator uses. */
@@ -27,6 +37,7 @@ const MAP_OPTIONS = {
   home:     { label: 'Home field',       def: 'normal', choices: { small: 'Small', normal: 'Normal', large: 'Large' },        v: { small: 5, normal: 8, large: 12 } },
   centre:   { label: 'Rich centre field', def: 'on',    choices: { on: 'Yes', off: 'No' } },
   startRes: { label: 'Starting ore',     def: 'normal', choices: { low: '50', normal: '150', high: '500', huge: '2000' },     v: { low: 50, normal: 150, high: 500, huge: 2000 } },
+  events:   { label: 'Space events',     def: 'normal', choices: { off: 'Off', calm: 'Calm', normal: 'Normal', chaotic: 'Chaotic' } },
 };
 
 const PLAYER_COLORS = ['#4aa8ff', '#ff5a4a', '#59d66a', '#f2c53d', '#c06bff', '#ff8ad0', '#3fe0d0', '#ff9a3d'];
@@ -35,10 +46,41 @@ const PLAYER_NAMES = ['You', 'Crimson Fleet', 'Verdant Pact', 'Solar Union', 'Vi
 const MAX_SUPPLY = 100;
 const MAX_QUEUE = 5;
 const FOG_CELL = 100;
-const START_RES = { ore: 150, crystal: 0 };
 
-// weapon: 'laser' = instant beam, 'missile' / 'plasma' = homing projectile
+/* ------------------------------------------------------------------
+   FACTIONS. Each has ONE defining rule:
+     grid   - stations must be placed inside a power field
+     anchor - stations are ships: built at the Ark, then anchored anywhere
+     burrow - stations are grown inside asteroids and consume the worker
+   `roles` lets the AI play every faction with the same logic.
+------------------------------------------------------------------- */
+const FACTIONS = {
+  charter: {
+    name: 'Meridian Charter', rule: 'grid', hq: 'command', worker: 'miner', startWorkers: 5,
+    builds: ['command', 'reactor', 'refinery', 'shipyard', 'lab', 'turret', 'aegis'], supplyHint: 'build Power Reactors',
+    roles: { supply: 'reactor', yard: 'shipyard', lab: 'lab', turret: 'turret', shield: 'aegis', light: 'fighter', mid: 'frigate', heavy: 'cruiser', supreme: 'sovereign' },
+    ai: { mix: { light: 0.3, mid: 0.4, heavy: 0.3 }, waveMult: 1.0 },
+    desc: 'Builders. Stations only work inside the power grid, so Reactors chain your base outward. Sturdy ships that Brace into long-range siege lines.',
+  },
+  caravan: {
+    name: 'Driftwake Caravan', rule: 'anchor', hq: 'ark', worker: 'tug', startWorkers: 5,
+    builds: [], supplyHint: 'build Haulers',
+    roles: { supply: 'hauler', yard: 'foundry', lab: 'chartroom', turret: 'gunraft', shield: 'veil', light: 'skiff', mid: 'cutter', heavy: 'windjammer', supreme: 'leviathan' },
+    ai: { mix: { light: 0.45, mid: 0.3, heavy: 0.25 }, waveMult: 0.9 },
+    desc: 'Nomads. Every station is a ship: build it at the Ark, fly it anywhere and anchor. Fast, fragile raiders that salvage wrecks.',
+  },
+  marrow: {
+    name: 'The Marrow', rule: 'burrow', hq: 'heartrock', worker: 'grub', startWorkers: 5,
+    builds: ['bore', 'cradle', 'deepvein', 'spine', 'carapace', 'heartrock'], supplyHint: 'grow more stations',
+    roles: { supply: 'bore', yard: 'cradle', lab: 'deepvein', turret: 'spine', shield: 'carapace', light: 'mite', mid: 'shard', heavy: 'maw', extra: 'fuse', supreme: 'worldeater' },
+    ai: { mix: { light: 0.35, mid: 0.35, extra: 0.1, heavy: 0.2 }, waveMult: 1.3 },
+    desc: 'Burrowers. Grubs grow stations inside asteroids. Bores eat their rock for income and can be hurled as Slingstones. Cheap swarms and suicide Fuses.',
+  },
+};
+
+// weapon: 'laser' = instant beam, 'missile' / 'plasma' = homing projectile, 'fuse' = suicide blast
 const UNITS = {
+  /* ---- Meridian Charter ---- */
   miner: {
     name: 'Miner Drone', key: 'm', cost: { ore: 50 }, supply: 1, hp: 60, speed: 115, radius: 10,
     buildTime: 9, sight: 320, carry: 5, mineTime: 2.0, builder: true,
@@ -51,60 +93,290 @@ const UNITS = {
   },
   frigate: {
     name: 'Frigate', key: 'f', cost: { ore: 125, crystal: 25 }, supply: 2, hp: 190, speed: 125, radius: 14,
-    buildTime: 18, sight: 420, dmg: 18, range: 230, cooldown: 1.1, weapon: 'missile', shotSpeed: 420,
-    desc: 'Mid-range missile ship.',
+    buildTime: 18, sight: 420, dmg: 18, range: 230, cooldown: 1.1, weapon: 'missile', shotSpeed: 420, ability: ['brace'],
+    desc: 'Mid-range missile ship. Can Brace for extra range.',
   },
   cruiser: {
     name: 'Battlecruiser', key: 'c', cost: { ore: 300, crystal: 150 }, supply: 4, hp: 560, speed: 78, radius: 23,
-    buildTime: 36, sight: 460, dmg: 48, range: 310, cooldown: 1.8, weapon: 'plasma', shotSpeed: 360,
-    requires: 'lab',
-    desc: 'Heavy capital ship. Requires a Research Lab.',
+    buildTime: 36, sight: 460, dmg: 48, range: 310, cooldown: 1.8, weapon: 'plasma', shotSpeed: 360, splash: 45,
+    requires: 'lab', ability: ['brace'],
+    desc: 'Heavy capital ship with splash damage. Requires a Research Lab.',
+  },
+  sovereign: {
+    name: 'Sovereign', key: 'v', cost: { ore: 1500, crystal: 900 }, supply: 10, hp: 6500, speed: 46, radius: 56,
+    buildTime: 120, sight: 560, dmg: 170, range: 430, cooldown: 2.4, weapon: 'plasma', shotSpeed: 340, splash: 110,
+    requires: 'lab', supreme: true, ability: ['barrage'],
+    desc: 'SUPREME UNIT. Dreadnought with a siege cannon and an orbital Barrage. Requires a Research Lab.',
+  },
+  /* ---- Driftwake Caravan ---- */
+  tug: {
+    name: 'Tug', key: 't', cost: { ore: 50 }, supply: 1, hp: 55, speed: 125, radius: 10,
+    buildTime: 9, sight: 320, carry: 5, mineTime: 2.0, salvage: 2,
+    desc: 'Harvests asteroids. Salvages wrecks twice as fast.',
+  },
+  skiff: {
+    name: 'Skiff', key: 'k', cost: { ore: 70 }, supply: 1, hp: 60, speed: 225, radius: 9,
+    buildTime: 10, sight: 400, dmg: 5, range: 130, cooldown: 0.45, weapon: 'laser', moveFire: true, vsWorker: 2,
+    desc: 'Raider. Fires while moving and deals double damage to workers.',
+  },
+  cutter: {
+    name: 'Cutter', key: 'c', cost: { ore: 120, crystal: 25 }, supply: 2, hp: 150, speed: 150, radius: 13,
+    buildTime: 17, sight: 420, dmg: 16, range: 220, cooldown: 1.1, weapon: 'missile', shotSpeed: 440,
+    desc: 'Fast missile ship.',
+  },
+  windjammer: {
+    name: 'Windjammer', key: 'w', cost: { ore: 280, crystal: 140 }, supply: 4, hp: 440, speed: 100, radius: 22,
+    buildTime: 34, sight: 460, dmg: 40, range: 280, cooldown: 1.7, weapon: 'plasma', shotSpeed: 380, splash: 40,
+    requires: 'chartroom',
+    desc: 'Quick capital ship. Requires an anchored Chartroom.',
+  },
+  leviathan: {
+    name: 'Leviathan', key: 'l', cost: { ore: 1400, crystal: 850 }, supply: 10, hp: 6000, speed: 72, radius: 54,
+    buildTime: 115, sight: 600, dmg: 15, range: 310, cooldown: 0.4, weapon: 'laser', salvo: 6, moveFire: true,
+    requires: 'chartroom', supreme: true, ability: ['broadside'],
+    desc: 'SUPREME UNIT. Gunship that fires six beams at once, even while moving. Requires a Chartroom.',
+  },
+  /* ---- The Marrow ---- */
+  grub: {
+    name: 'Grub', key: 'g', cost: { ore: 40 }, supply: 1, hp: 45, speed: 120, radius: 9,
+    buildTime: 8, sight: 320, builder: true,
+    desc: 'Burrows into an asteroid to grow a station. It is consumed.',
+  },
+  mite: {
+    name: 'Mite pair', key: 'm', cost: { ore: 70 }, supply: 1, hp: 40, speed: 210, radius: 7, count: 2,
+    buildTime: 10, sight: 360, dmg: 4, range: 110, cooldown: 0.45, weapon: 'laser',
+    desc: 'Two tiny, fast biters per order.',
+  },
+  shard: {
+    name: 'Shard pair', key: 'r', cost: { ore: 140, crystal: 30 }, supply: 1, hp: 100, speed: 135, radius: 10, count: 2,
+    buildTime: 16, sight: 400, dmg: 9, range: 210, cooldown: 1.1, weapon: 'missile', shotSpeed: 400,
+    desc: 'Two spine-throwers per order.',
+  },
+  fuse: {
+    name: 'Fuse', key: 'f', cost: { ore: 60, crystal: 15 }, supply: 1, hp: 50, speed: 200, radius: 8,
+    buildTime: 9, sight: 340, dmg: 70, range: 30, cooldown: 99, weapon: 'fuse', blastR: 85, armTime: 1.0, vsStation: 0.5,
+    ability: ['detonate'],
+    desc: 'Suicide drone. Arms for 1 second, then blasts everything nearby.',
+  },
+  maw: {
+    name: 'Maw', key: 'w', cost: { ore: 260, crystal: 120 }, supply: 4, hp: 620, speed: 85, radius: 22,
+    buildTime: 32, sight: 420, dmg: 30, range: 150, cooldown: 0.8, weapon: 'laser', requires: 'deepvein',
+    desc: 'Short-range brawler with a huge hull. Requires a Deepvein.',
+  },
+  worldeater: {
+    name: 'Worldeater', key: 'e', cost: { ore: 1300, crystal: 800 }, supply: 10, hp: 8500, speed: 42, radius: 58,
+    buildTime: 125, sight: 520, dmg: 95, range: 190, cooldown: 0.6, weapon: 'laser', vsStation: 1.5,
+    requires: 'deepvein', supreme: true, ability: ['devour'], deathBlast: { r: 230, dmg: 320 },
+    desc: 'SUPREME UNIT. A living moon that chews through stations, eats asteroids to heal, and erupts when it dies. Requires a Deepvein.',
   },
 };
 
 const BUILDINGS = {
+  /* ---- Meridian Charter: `field` projects power, `needsField` requires it ---- */
   command: {
     name: 'Command Station', key: 'c', cost: { ore: 400 }, hp: 2600, radius: 48, buildTime: 45, sight: 480,
-    produces: ['miner'], dropoff: true, supplyGive: 10,
-    desc: 'Main base. Builds miners, receives cargo, +10 supply.',
+    produces: ['miner'], dropoff: true, supplyGive: 10, field: 520,
+    dmg: 6, range: 300, cooldown: 1.0, weapon: 'laser', lowThreat: true, ability: ['bulkheads'],
+    desc: 'Main base. Builds miners, receives cargo, +10 supply, projects a power field.',
   },
   reactor: {
     name: 'Power Reactor', key: 'r', cost: { ore: 100 }, hp: 600, radius: 26, buildTime: 16, sight: 300,
-    supplyGive: 8,
-    desc: 'Powers your fleet: +8 supply.',
+    supplyGive: 8, field: 400, needsField: true, ability: ['overcharge'], raidWeight: 0.7,
+    desc: '+8 supply and extends the power field. Two overlapping Reactors reinforce stations.',
   },
   refinery: {
     name: 'Refinery', key: 'f', cost: { ore: 150 }, hp: 900, radius: 32, buildTime: 20, sight: 320,
-    dropoff: true,
+    dropoff: true, needsField: true,
     desc: 'Cargo drop-off point. Build it next to distant asteroids.',
   },
   shipyard: {
     name: 'Shipyard', key: 'y', cost: { ore: 150 }, hp: 1400, radius: 40, buildTime: 26, sight: 360,
-    produces: ['fighter', 'frigate', 'cruiser'],
+    produces: ['fighter', 'frigate', 'cruiser', 'sovereign'], needsField: true,
     desc: 'Builds warships.',
   },
   lab: {
     name: 'Research Lab', key: 'l', cost: { ore: 150, crystal: 100 }, hp: 800, radius: 30, buildTime: 30, sight: 320,
-    requires: 'shipyard',
+    requires: 'shipyard', needsField: true,
     desc: 'Unlocks Battlecruisers. Requires a Shipyard.',
   },
   turret: {
     name: 'Defense Turret', key: 't', cost: { ore: 125 }, hp: 650, radius: 18, buildTime: 16, sight: 380,
-    dmg: 16, range: 290, cooldown: 0.6, weapon: 'laser',
+    dmg: 16, range: 290, cooldown: 0.6, weapon: 'laser', needsField: true, aims: true,
     desc: 'Static laser defense.',
   },
+  aegis: {
+    name: 'Aegis Pylon', key: 'e', cost: { ore: 200, crystal: 75 }, hp: 700, radius: 22, buildTime: 28, sight: 320,
+    requires: 'shipyard', needsField: true, shield: { radius: 280, hp: 1000, regen: 30, delay: 5, down: 22 },
+    desc: 'Projects a shield bubble that absorbs damage to everything of yours inside. It collapses when drained and reboots after 22 s.',
+  },
+  /* ---- Driftwake Caravan: `mobile` stations are trained as ships and anchored ---- */
+  ark: {
+    name: 'Ark', key: 'r', cost: { ore: 400 }, hp: 2200, radius: 48, buildTime: 45, sight: 480,
+    produces: ['tug', 'hauler_p', 'foundry_p', 'chartroom_p', 'gunraft_p', 'veil_p'], dropoff: true, supplyGive: 12,
+    dmg: 6, range: 300, cooldown: 1.0, weapon: 'laser', lowThreat: true,
+    mobile: { speed: 40, radius: 30 }, ability: ['anchor', 'slipstream'],
+    desc: 'Mothership. Builds Tugs and station-ships, receives cargo, +12 supply.',
+  },
+  hauler: {
+    name: 'Hauler', key: 'h', cost: { ore: 125 }, hp: 550, radius: 26, buildTime: 16, sight: 320,
+    supplyGive: 8, dropoff: true, raidWeight: 0.6, mobile: { speed: 70, radius: 16 }, ability: ['anchor'],
+    desc: '+8 supply and a cargo drop-off you can anchor right beside the rocks.',
+  },
+  foundry: {
+    name: 'Foundry Barge', key: 'f', cost: { ore: 175 }, hp: 1000, radius: 38, buildTime: 26, sight: 360,
+    produces: ['skiff', 'cutter', 'windjammer', 'leviathan', 'ark_p'], mobile: { speed: 55, radius: 24 }, ability: ['anchor'],
+    desc: 'Builds warships while anchored. Can also build a new Ark.',
+  },
+  chartroom: {
+    name: 'Chartroom', key: 'c', cost: { ore: 150, crystal: 100 }, hp: 600, radius: 28, buildTime: 30, sight: 320,
+    requires: 'foundry', mobile: { speed: 55, radius: 18 }, ability: ['anchor'],
+    desc: 'Unlocks Windjammers while anchored. Requires an anchored Foundry Barge.',
+  },
+  gunraft: {
+    name: 'Gun Raft', key: 'g', cost: { ore: 125 }, hp: 500, radius: 18, buildTime: 16, sight: 380,
+    dmg: 14, range: 270, cooldown: 0.6, weapon: 'laser', aims: true, mobile: { speed: 60, radius: 14 }, ability: ['anchor'],
+    desc: 'Mobile turret. Only fires while anchored.',
+  },
+  veil: {
+    name: 'Veil Raft', key: 'e', cost: { ore: 200, crystal: 75 }, hp: 550, radius: 22, buildTime: 28, sight: 320,
+    requires: 'foundry', mobile: { speed: 60, radius: 15 }, ability: ['anchor'], shield: { radius: 250, hp: 800, regen: 30, delay: 5, down: 20 },
+    desc: 'Mobile shield bubble. Only projects while anchored; collapses when drained and reboots after 20 s.',
+  },
+  /* ---- The Marrow: `needsHost` stations grow inside an asteroid ---- */
+  heartrock: {
+    name: 'Heartrock', key: 'h', cost: { ore: 300 }, hp: 2400, radius: 44, buildTime: 45, sight: 480,
+    produces: ['grub'], supplyGive: 10, trickle: 1, needsHost: true,
+    dmg: 6, range: 300, cooldown: 1.0, weapon: 'laser', lowThreat: true,
+    desc: 'Hive core. Hatches Grubs, +10 supply, trickles 1 ore per second.',
+  },
+  bore: {
+    name: 'Bore', key: 'b', cost: {}, hp: 300, radius: 20, buildTime: 12, sight: 300,
+    supplyGive: 4, yield: 1.0, needsHost: true, raidWeight: 0.7, ability: ['gorge', 'slingstone'],
+    desc: 'Eats its asteroid for 1 resource per second. +4 supply. Free to grow.',
+  },
+  cradle: {
+    name: 'Cradle', key: 'c', cost: { ore: 150 }, hp: 1200, radius: 30, buildTime: 26, sight: 360,
+    produces: ['mite', 'shard', 'fuse', 'maw', 'worldeater'], supplyGive: 4, needsHost: true,
+    desc: 'Hatches warships. +4 supply.',
+  },
+  deepvein: {
+    name: 'Deepvein', key: 'd', cost: { ore: 150, crystal: 100 }, hp: 700, radius: 26, buildTime: 30, sight: 320,
+    supplyGive: 4, needsHost: true, requires: 'cradle',
+    desc: 'Unlocks the Maw. +4 supply. Requires a Cradle.',
+  },
+  spine: {
+    name: 'Spine', key: 'n', cost: { ore: 100 }, hp: 550, radius: 18, buildTime: 16, sight: 380,
+    dmg: 20, range: 280, cooldown: 0.9, weapon: 'missile', shotSpeed: 420, supplyGive: 4, needsHost: true, aims: true,
+    desc: 'Defensive spine-thrower. +4 supply.',
+  },
+  carapace: {
+    name: 'Carapace', key: 'e', cost: { ore: 180, crystal: 60 }, hp: 650, radius: 22, buildTime: 28, sight: 320,
+    supplyGive: 4, needsHost: true, requires: 'cradle', shield: { radius: 260, hp: 900, regen: 35, delay: 5, down: 24 },
+    desc: 'Grows a shield shell over nearby stations and ships. It cracks when drained and regrows after 24 s. +4 supply.',
+  },
+};
+
+// Tag every definition with its faction, and generate the "under way" ship form of each mobile station.
+for (const f in FACTIONS) {
+  const F = FACTIONS[f], r = F.roles;
+  for (const k of [F.hq, r.supply, r.yard, r.lab, r.turret, r.shield].concat(F.builds)) BUILDINGS[k].faction = f;
+  for (const k of [F.worker, r.light, r.mid, r.heavy, r.extra, r.supreme]) if (k) UNITS[k].faction = f;
+}
+for (const k in BUILDINGS) {
+  const b = BUILDINGS[k]; if (!b.mobile) continue;
+  b.packsTo = k + '_p';
+  UNITS[k + '_p'] = {
+    name: b.name + ' (under way)', key: b.key, cost: b.cost, supply: 0, hp: b.hp, speed: b.mobile.speed, radius: b.mobile.radius,
+    buildTime: b.buildTime, sight: b.sight, supplyGive: b.supplyGive, requires: b.requires, deploysTo: k,
+    ability: b.ability, raidWeight: b.raidWeight, faction: b.faction, desc: b.desc + ' Press D to anchor.',
+  };
+}
+
+/* Active abilities. `cd` is the cooldown, `target: true` means "then click a point". */
+const ABILITIES = {
+  brace:      { name: 'Brace', key: 'b', switchTime: 2, rangeMult: 1.35, taken: 0.75,
+                tip: 'Toggle. Braced: +35% range, -25% damage taken, cannot move. Takes 2 s to switch.' },
+  overcharge: { name: 'Overcharge', key: 'o', cd: 90, cost: { crystal: 25 }, dur: 20, dark: 15, rate: 1.5,
+                tip: '20 s: stations in this field build and fire 50% faster. Then the Reactor goes dark for 15 s.' },
+  bulkheads:  { name: 'Bulkheads', key: 'g', cd: 120, cost: { crystal: 50 }, dur: 8, radius: 900,
+                tip: '8 s: your stations within 900 take half damage.' },
+  anchor:     { name: 'Anchor', key: 'd', anchorTime: 5, weighTime: 7, taken: 1.5,
+                tip: 'Toggle. Anchor here (5 s) to start working, or weigh anchor (7 s) to move. Vulnerable while switching.' },
+  slipstream: { name: 'Slipstream', key: 'v', cd: 75, dur: 6, radius: 650, speed: 1.6,
+                tip: '6 s: your ships within 650 move 60% faster, weapons offline. An escape tool.' },
+  gorge:      { name: 'Gorge', key: 'g', cd: 60, dur: 15, mult: 3, taken: 2,
+                tip: '15 s: triple yield, but the Bore takes double damage.' },
+  slingstone: { name: 'Slingstone', key: 'l', cost: { crystal: 50 }, range: 1800, windup: 2.5, speed: 160, radius: 130, dmg: 260, vsStation: 1.5, target: true,
+                tip: 'Hurl this Bore and its rock at a point (range 1800). 260 area damage, +50% to stations. Free from an empty Husk.' },
+  barrage:    { name: 'Barrage', key: 'r', cd: 45, range: 700, count: 9, spread: 190, radius: 80, dmg: 150, vsStation: 1.5, target: true,
+                tip: 'Then click a point within 700: nine shells rain on the area over 3 seconds. 150 damage each, +50% to stations.' },
+  broadside:  { name: 'Broadside', key: 'b', cd: 40, dur: 7, rate: 3,
+                tip: '7 s: all guns fire three times as fast.' },
+  devour:     { name: 'Devour', key: 'e', cd: 25, range: 260, heal: 1200,
+                tip: 'Eat the nearest free asteroid within 260 to restore 1200 hull.' },
+  detonate:   { name: 'Detonate', key: 't', tip: 'Arm now: explodes after 1 second.' },
 };
 
 const ASTEROIDS = {
   ore:     { name: 'Ore Asteroid',     radius: 24, amount: 1500, color: '#8d7b68' },
   crystal: { name: 'Crystal Asteroid', radius: 20, amount: 1000, color: '#52d9ff' },
+  wreck:   { name: 'Wreckage',         radius: 12, amount: 0,    color: '#9aa3ad', gives: 'ore' },
+  hulk:    { name: 'Derelict Hulk',    radius: 38, amount: 900,  color: '#aab4c0', gives: 'ore' },
+};
+const WRECK_VALUE = 0.3, WRECK_LIFE = 150;
+const UNLOAD_TIME = 0.8;      // seconds a harvester spends docked at a drop-off
+
+/* ------------------------------------------------------------------
+   SPACE EVENTS. Every event is announced `warn` seconds ahead and drawn
+   on the map and minimap for all players. `hazard` events never come
+   within 900 px of a start position.
+------------------------------------------------------------------- */
+const EVENT_RATES = {
+  calm:    { first: 360, gap: [200, 280], hazardsFrom: 480, holeFrom: 720, holeGap: 99999, overlap: false },
+  normal:  { first: 240, gap: [120, 170], hazardsFrom: 360, holeFrom: 480, holeGap: 300,   overlap: false },
+  chaotic: { first: 150, gap: [60, 90],   hazardsFrom: 240, holeFrom: 300, holeGap: 150,   overlap: true },
+};
+const EVENTS = {
+  blackhole: { name: 'Black hole',      hazard: true,  color: '#ff5a4a', weight: 2, warn: 45, speed: 34, pull: 560, pullSpeed: 100, capture: 320, orbit: 110, core: 70, burnR: 150, burn: 30, swallowBelow: 300,
+               msg: 'Singularity detected: a black hole will cross the marked path' },
+  comet:     { name: 'Comet',           hazard: false, color: '#52d9ff', weight: 3, warn: 30, speed: 140, every: 400, amount: 350, cool: 40,
+               msg: 'Comet inbound: it will leave crystal fragments along its trail' },
+  flare:     { name: 'Solar flare',     hazard: true,  color: '#f2c53d', weight: 3, warn: 30, speed: 800, hpLoss: 0.2, offline: 6, shadow: 240,
+               msg: 'Solar flare incoming: shelter ships behind asteroids or stations' },
+  wormhole:  { name: 'Wormhole',        hazard: false, color: '#c06bff', weight: 2, warn: 40, dur: 120, mouth: 60, trigger: 40, lock: 6, offline: 2,
+               msg: 'A wormhole pair is forming: a shortcut across the map' },
+  meteors:   { name: 'Meteor shower',   hazard: true,  color: '#f2c53d', weight: 3, warn: 25, dur: 20, rate: 2.5, halfLen: 800, halfWid: 250, blastR: 70, fuse: 1.2, dmg: 60, vsStation: 0.5, leave: 400,
+               msg: 'Meteor shower incoming on the marked band' },
+  hulk:      { name: 'Derelict hulk',   hazard: false, color: '#aab4c0', weight: 2, warn: 30,
+               msg: 'A derelict hulk is drifting into the sector: 900 ore for whoever claims it' },
+  surge:     { name: 'Resonance surge', hazard: false, color: '#78ffdc', weight: 3, warn: 45, dur: 90, radius: 350,
+               msg: 'An asteroid field is starting to resonate: double yield there soon' },
 };
 
 /* ------------------------------------------------------------------
-   ART HOOK: to replace a code-drawn placeholder with real art, add an
-   entry here, e.g.  fighter: 'assets/fighter.png'
-   Sprites must face RIGHT (+x). They are scaled to the entity radius.
-   Keys: any unit / building type, plus 'ore' and 'crystal'.
+   LIGHTING and camera. Change these to restyle the whole scene.
 ------------------------------------------------------------------- */
-const SPRITES = {
+const LIGHTING = {
+  background: '#03050b',
+  exposure: 1.0,                       // overall brightness
+  skyColor: '#9fb6ff', groundColor: '#1a1026', ambient: 0.42,     // soft fill light from above / below
+  sunColor: '#fff1d6', sun: 1.25, sunDir: [-0.5, 1, 0.35],          // the main star: colour, strength, direction (x, up, z)
+  rimColor: '#5f8bff', rim: 0.55,                                   // cool back light that outlines hulls
+  explosionColor: '#ffb060', explosionLight: 2.2,                   // flash cast on nearby ships by explosions
+  shieldOpacity: 0.11,
+  nebula: 0.55,
+  borderColor: '#2b5a8a',
+  fov: 40, camDistance: 1500, camTilt: 1.0,                         // camera: field of view, distance at zoom 1, tilt in radians (1.57 = straight down)
+};
+
+/* ------------------------------------------------------------------
+   ART HOOK: to replace a placeholder with a real 3D model, add an entry
+   here, e.g.  fighter: 'assets/models/fighter.glb'
+   Models must face +X with Y up and fit inside a sphere of radius 1;
+   they are scaled to the entity radius. Keys: any unit / station type,
+   plus 'ore', 'crystal', 'wreck', 'hulk'. See ASSET_REQUESTS.md.
+   (Loading files needs the page served over http, e.g. GitHub Pages or
+   "python3 -m http.server"; opening index.html directly shows placeholders.)
+------------------------------------------------------------------- */
+const MODEL_FILES = {
 };

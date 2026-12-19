@@ -14,7 +14,7 @@ function initUI() {
   const cvs = $('game');
   window.addEventListener('mousemove', ev => {
     UI.mouse.x = ev.clientX; UI.mouse.y = ev.clientY; UI.mouse.inWindow = true;
-    UI.mouse.wx = cam.x + ev.clientX / cam.zoom; UI.mouse.wy = cam.y + ev.clientY / cam.zoom;
+    if (G) { const w = screenToWorld(ev.clientX, ev.clientY); UI.mouse.wx = w.x; UI.mouse.wy = w.y; }
     if (UI.drag && Math.hypot(ev.clientX - UI.drag.sx, ev.clientY - UI.drag.sy) > 6) UI.drag.active = true;
     if (UI.mmDrag) minimapJump(ev);
   });
@@ -27,9 +27,10 @@ function initUI() {
   cvs.addEventListener('contextmenu', ev => { ev.preventDefault(); if (G) rightClick(UI.mouse.wx, UI.mouse.wy); });
   cvs.addEventListener('wheel', ev => {
     ev.preventDefault(); if (!G) return;
-    const wx = UI.mouse.wx, wy = UI.mouse.wy;
-    cam.zoom = clamp(cam.zoom * (ev.deltaY < 0 ? 1.1 : 0.9), 0.4, 1.6);
-    cam.x = wx - UI.mouse.x / cam.zoom; cam.y = wy - UI.mouse.y / cam.zoom; clampCam();
+    const before = screenToWorld(UI.mouse.x, UI.mouse.y);
+    cam.zoom = clamp(cam.zoom * (ev.deltaY < 0 ? 1.1 : 0.9), 0.2, 1.8); aimCamera();
+    const after = screenToWorld(UI.mouse.x, UI.mouse.y);              // keep the point under the cursor in place
+    cam.x += before.x - after.x; cam.y += before.y - after.y; clampCam();
   }, { passive: false });
   const mm = $('minimap');
   mm.addEventListener('mousedown', ev => {
@@ -40,6 +41,10 @@ function initUI() {
     ev.preventDefault(); if (!G) return;
     const r = mm.getBoundingClientRect();
     rightClick((ev.clientX - r.left) / r.width * G.size, (ev.clientY - r.top) / r.height * G.size, true);
+  });
+  $('forecast').addEventListener('click', ev => {
+    const i = ev.target.dataset && ev.target.dataset.i, e = G && G.events[i];
+    if (e) { const s = eventSpot(e); centerCam(s.x, s.y); }
   });
   window.addEventListener('keydown', onKey);
   window.addEventListener('keyup', ev => { UI.keys[ev.key] = false; });
@@ -63,7 +68,7 @@ function entityAt(wx, wy) {
     if (!isVisible(e)) continue;
     const d = Math.hypot(e.x - wx, e.y - wy);
     if (d > e.r + 6) continue;
-    const s = d + (e.kind === 'unit' ? 0 : 40);
+    const s = d + (e.kind === 'unit' ? 0 : e.kind === 'building' ? 20 : 40);
     if (s < bs) { bs = s; best = e; }
   }
   return best;
@@ -83,6 +88,11 @@ function leftDown(ev) {
     if (err) say(err); else { ping(wx, wy, '#5dff8a'); if (!ev.shiftKey) UI.mode = null; }
     return;
   }
+  if (UI.mode && UI.mode.type === 'ability') {
+    const err = cmdAbility(UI.sel.filter(mine), UI.mode.key, { x: wx, y: wy });
+    if (err) say(err); else { ping(wx, wy, '#ffd27a'); if (!ev.shiftKey) UI.mode = null; }
+    return;
+  }
   if (UI.mode && UI.mode.type === 'amove') {
     const t = entityAt(wx, wy), us = selUnits();
     if (t && t.owner >= 0 && !mine(t)) cmdAttack(us, t); else cmdMove(us, wx, wy, true);
@@ -95,8 +105,8 @@ function leftDown(ev) {
 function finishDrag(ev) {
   const d = UI.drag, wx = UI.mouse.wx, wy = UI.mouse.wy;
   if (d.active) {
-    const x0 = Math.min(d.wx, wx), x1 = Math.max(d.wx, wx), y0 = Math.min(d.wy, wy), y1 = Math.max(d.wy, wy);
-    const inBox = G.ents.filter(e => mine(e) && e.x > x0 && e.x < x1 && e.y > y0 && e.y < y1);
+    const x0 = Math.min(d.sx, UI.mouse.x), x1 = Math.max(d.sx, UI.mouse.x), y0 = Math.min(d.sy, UI.mouse.y), y1 = Math.max(d.sy, UI.mouse.y);
+    const inBox = G.ents.filter(e => { if (!mine(e)) return false; const p = worldToScreen(e.x, e.y, 0); return p.s > 0 && p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1; });
     let pick = inBox.filter(e => e.kind === 'unit');
     if (!pick.length) pick = inBox.filter(e => e.kind === 'building');
     if (d.shift) { for (const e of pick) if (!UI.sel.includes(e)) UI.sel.push(e); } else if (pick.length) UI.sel = pick;
@@ -105,8 +115,7 @@ function finishDrag(ev) {
   const e = entityAt(wx, wy), now = performance.now();
   if (!e) { if (!d.shift) UI.sel = []; return; }
   if (mine(e) && now - UI.lastClick.t < 320 && UI.lastClick.type === e.type) {      // double click: same type on screen
-    const vw = VW / cam.zoom, vh = VH / cam.zoom;
-    UI.sel = G.ents.filter(o => mine(o) && o.type === e.type && o.x > cam.x && o.x < cam.x + vw && o.y > cam.y && o.y < cam.y + vh);
+    UI.sel = G.ents.filter(o => { if (!mine(o) || o.type !== e.type) return false; const p = worldToScreen(o.x, o.y, 0); return p.s > 0 && p.x > 0 && p.x < VW && p.y > 0 && p.y < VH; });
   } else if (d.shift && mine(e) && UI.sel.every(mine)) {
     const i = UI.sel.indexOf(e); if (i >= 0) UI.sel.splice(i, 1); else UI.sel.push(e);
   } else UI.sel = [e];
@@ -118,7 +127,13 @@ function rightClick(wx, wy, fromMinimap) {
   const us = selUnits(), bs = selBuildings();
   const t = fromMinimap ? null : entityAt(wx, wy);
   if (us.length) {
-    if (t && t.kind === 'asteroid') { cmdHarvest(us, t); ping(wx, wy, '#ffe27a'); }
+    const grubs = us.filter(u => u.def.builder && !u.def.carry);
+    if (t && t.kind === 'asteroid' && grubs.length && canHost(t)) {          // Marrow: right-click a rock to grow a Bore in it
+      grubs.sort((a, b) => ((a.order && a.order.type === 'build') - (b.order && b.order.type === 'build')) || (dist(a, t) - dist(b, t)));
+      const err = cmdBuild(grubs[0], 'bore', t.x, t.y);
+      if (err) say(err); else ping(t.x, t.y, '#ffe27a');
+    }
+    else if (t && t.kind === 'asteroid') { cmdHarvest(us, t); ping(wx, wy, '#ffe27a'); }
     else if (t && t.owner >= 0 && !mine(t)) { cmdAttack(us, t); ping(wx, wy, '#ff5a4a'); }
     else if (t && mine(t) && t.kind === 'building' && t.built && t.def.dropoff && us.some(u => u.carry)) {
       for (const u of us) { if (u.carry) setOrder(u, { type: 'return' }); else setOrder(u, { type: 'move', x: wx, y: wy }); }
@@ -132,13 +147,14 @@ function rightClick(wx, wy, fromMinimap) {
 /* ---------------- command card ---------------- */
 
 function getCard() {
-  const us = selUnits(), bs = selBuildings(), p = G.players[G.human], card = [];
+  const us = selUnits(), bs = selBuildings(), p = G.players[G.human], F = FACTIONS[p.faction], card = [];
+  const own = us.length ? us : (bs.length && bs.every(b => b.type === bs[0].type) ? bs : []);
   if (us.length) {
-    if (us.every(u => u.def.builder)) {
-      for (const bt in BUILDINGS) {
+    if (us.every(u => u.def.builder) && F.builds.length) {
+      for (const bt of F.builds) {
         const d = BUILDINGS[bt], locked = d.requires && !hasBuilding(G.human, d.requires);
         card.push({
-          label: d.name, key: d.key, sub: costText(d.cost), tip: d.desc, disabled: locked || !canAfford(p, d.cost),
+          label: d.name, key: d.key, sub: costText(d.cost) || 'free', tip: d.desc, disabled: locked || !canAfford(p, d.cost),
           active: UI.mode && UI.mode.btype === bt,
           run() { if (locked) say('Requires ' + BUILDINGS[d.requires].name); else if (!canAfford(p, d.cost)) say('Not enough resources'); else UI.mode = { type: 'place', btype: bt }; },
         });
@@ -146,19 +162,40 @@ function getCard() {
     }
     if (us.some(u => u.def.dmg)) card.push({ label: 'Attack-move', key: 'a', sub: 'then click', tip: 'Move and attack anything on the way.', active: UI.mode && UI.mode.type === 'amove', run() { UI.mode = { type: 'amove' }; } });
     card.push({ label: 'Stop', key: 's', sub: '', tip: 'Cancel current orders.', run() { cmdStop(us); } });
-  } else if (bs.length && bs.every(b => b.type === bs[0].type)) {
+  } else if (own.length) {
     const def = bs[0].def;
     for (const ut of def.produces || []) {
       const d = UNITS[ut], locked = d.requires && !hasBuilding(G.human, d.requires);
       card.push({
-        label: d.name, key: d.key, sub: costText(d.cost) + ' · ' + d.supply + ' sup', tip: d.desc, disabled: locked || !canAfford(p, d.cost),
+        label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: costText(d.cost) + (d.supply ? ' · ' + d.supply * (d.count || 1) + ' sup' : ''), tip: d.desc,
+        disabled: locked || !canAfford(p, d.cost), big: d.supreme,
         run() {
-          const b = bs.filter(x => x.built).sort((a, c) => a.queue.length - c.queue.length)[0] || bs[0];
+          const b = bs.filter(x => x.built && x.powered && !(x.switchT > 0)).sort((a, c) => a.queue.length - c.queue.length)[0] || bs[0];
           const err = cmdTrain(b, ut); if (err) say(err);
         },
       });
     }
     if (bs.some(b => b.queue.length)) card.push({ label: 'Cancel last', key: 'x', sub: 'refund', tip: 'Remove the last queued ship.', run() { const b = bs.slice().sort((a, c) => c.queue.length - a.queue.length)[0]; cmdCancelLast(b); } });
+  }
+  // active abilities of whatever is selected
+  const keys = [];
+  for (const e of own) for (const k of e.def.ability || []) if (hasAbility(e, k) && !keys.includes(k)) keys.push(k);
+  for (const k of keys) {
+    const A = ABILITIES[k], casters = own.filter(e => hasAbility(e, k));
+    const left = Math.min(...casters.map(e => abilityLeft(e, k)));
+    let label = A.name, sub = A.cost ? costText(A.cost) : '';
+    if (k === 'anchor') label = casters[0].kind === 'unit' ? 'Anchor' : 'Weigh anchor';
+    if (k === 'brace') label = casters.every(e => e.braced) ? 'Un-brace' : 'Brace';
+    if (k === 'slingstone' && casters.some(e => !e.host)) sub = 'free (Husk)';
+    if (left > 0) sub = Math.ceil(left) + ' s';
+    else if (A.target) sub = (sub ? sub + ' · ' : '') + 'then click';
+    card.push({
+      label, key: A.key, sub, tip: A.tip, disabled: left > 0, ability: true, active: UI.mode && UI.mode.key === k,
+      run() {
+        if (A.target) { UI.mode = { type: 'ability', key: k }; return; }
+        const err = cmdAbility(own, k); if (err) say(err);
+      },
+    });
   }
   return card;
 }
@@ -178,7 +215,23 @@ function updateHUD() {
     const e = sel[0], owner = e.owner >= 0 ? G.players[e.owner] : null;
     html = `<div class="name" style="color:${owner ? owner.color : '#ddd'}">${e.def.name}</div>`;
     if (owner) html += `<div class="dim">${owner.name}</div><div>Hull ${Math.ceil(e.hp)} / ${e.maxHp}</div>`;
-    if (e.kind === 'asteroid') html += `<div>${e.amount} ${e.type} remaining</div>`;
+    if (e.kind === 'asteroid') {
+      html += `<div>${Math.ceil(e.amount)} ${e.def.gives || e.type} remaining</div>`;
+      if (e.host) html += `<div class="dim">Occupied by a station</div>`;
+      if (e.coolUntil > G.time) html += `<div class="dim">Too hot to mine for ${Math.ceil(e.coolUntil - G.time)} s</div>`;
+      if (e.surgeUntil > G.time) html += `<div style="color:#78ffdc">Resonating: double yield</div>`;
+    }
+    const notes = [];
+    if (e.kind === 'building' && e.built && !e.powered) notes.push('<span style="color:#ff7a6a">No power</span>');
+    if (e.boost) notes.push('Reinforced (+20%)');
+    if (e.oc) notes.push('Overcharged');
+    if (e.braced) notes.push('Braced');
+    if (e.switchT > 0) notes.push('Switching ' + Math.ceil(e.switchT) + ' s');
+    if (e.husk) notes.push('Husk (rock is empty)');
+    if (e.offUntil > G.time && e.def.dmg) notes.push('Weapons offline');
+    if (e.def.shield && e.built) notes.push(shieldUp(e) ? `Shield ${Math.ceil(e.shieldHp)} / ${e.def.shield.hp}` : '<span style="color:#ff7a6a">Shield down' + (e.shieldDownUntil > G.time ? ' ' + Math.ceil(e.shieldDownUntil - G.time) + ' s' : '') + '</span>');
+    if (e.kind === 'building' && e.host && e.def.yield) { const a = getEnt(e.host); if (a) notes.push(Math.ceil(a.amount) + ' ' + (a.def.gives || a.type) + ' left in rock'); }
+    if (notes.length) html += `<div>${notes.join(' · ')}</div>`;
     if (e.def.dmg) html += `<div class="dim">Damage ${e.def.dmg} · Range ${e.def.range}</div>`;
     if (e.kind === 'unit' && e.carry) html += `<div>Cargo: ${e.carry} ${e.carryType}</div>`;
     if (e.kind === 'building' && mine(e)) {
@@ -195,14 +248,14 @@ function updateHUD() {
 
   // command card - only rebuild the buttons when something actually changed
   const card = getCard();
-  const sig = card.map(b => b.label + (b.disabled ? 0 : 1) + (b.active ? 'a' : '')).join('|');
+  const sig = card.map(b => b.label + (b.disabled ? 0 : 1) + (b.active ? 'a' : '') + (b.ability ? b.sub : '')).join('|');
   UI.card = card;
   if (sig !== UI.cardSig) {
     UI.cardSig = sig;
     const el = $('card'); el.innerHTML = '';
     card.forEach((b, i) => {
       const btn = document.createElement('button');
-      btn.className = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '');
+      btn.className = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '');
       btn.title = b.tip || '';
       btn.innerHTML = `<span class="key">${b.key.toUpperCase()}</span><span class="lbl">${b.label}</span><span class="sub">${b.sub || ''}</span>`;
       btn.addEventListener('click', () => UI.card[i] && UI.card[i].run());
@@ -210,7 +263,10 @@ function updateHUD() {
     });
   }
 
-  const msgs = G.messages.filter(m => G.time - m.time < 5);
+  // event forecast chips (click one to look at it)
+  const fc = G.events.map(ev => { const C = EVENTS[ev.type]; return `<button class="chip" data-i="${G.events.indexOf(ev)}" style="border-color:${C.color};color:${C.color}">${C.name} · ${ev.state === 'warn' ? 'in ' : ''}${Math.ceil(ev.t)} s</button>`; }).join('');
+  if ($('forecast').innerHTML !== fc) $('forecast').innerHTML = fc;
+  const msgs = G.messages.filter(m => G.time - m.time < 6);
   const mh = msgs.map(m => `<div>${m.text}</div>`).join('');
   if ($('msgs').innerHTML !== mh) $('msgs').innerHTML = mh;
   $('game').style.cursor = UI.mode ? 'crosshair' : 'default';
@@ -226,7 +282,7 @@ function onKey(ev) {
   if (k === 'p') { UI.paused = !UI.paused; $('paused').style.display = UI.paused ? 'flex' : 'none'; return; }
   if (k === ' ') {
     ev.preventDefault();
-    const b = G.ents.find(e => mine(e) && e.type === 'command') || G.ents.find(mine);
+    const b = G.ents.find(e => mine(e) && e.type === FACTIONS[G.players[G.human].faction].hq) || G.ents.find(e => mine(e) && isBase(e)) || G.ents.find(mine);
     if (b) centerCam(b.x, b.y);
     return;
   }
@@ -256,7 +312,8 @@ function updateCamera(dt) {
     if (m.y < edge) dy -= 1; else if (m.y > VH - edge) dy += 1;
   }
   cam.x += dx * sp; cam.y += dy * sp; clampCam();
-  m.wx = cam.x + m.x / cam.zoom; m.wy = cam.y + m.y / cam.zoom;
+  const w = screenToWorld(m.x, m.y); m.wx = w.x; m.wy = w.y;
   UI.sel = UI.sel.filter(e => !e.dead && isVisible(e));
-  if (UI.mode && !selUnits().length) UI.mode = null;
+  if (UI.mode && UI.mode.type !== 'ability' && !selUnits().length) UI.mode = null;
+  if (UI.mode && UI.mode.type === 'ability' && !UI.sel.some(e => mine(e) && hasAbility(e, UI.mode.key))) UI.mode = null;
 }
