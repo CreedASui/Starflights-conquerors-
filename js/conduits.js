@@ -52,16 +52,25 @@ function initConduits() {
           if(j<n)rail(t,t+(r-l)/n,-4,4,-3,-3,.92,'#bacbe1');
         }
       }else if(faction==='caravan'){
-        for (const s of [-1,1]) for(let j=0;j<8;j++){
-          const t=j/8,u=(j+1)/8;
-          const sag=v=>Math.sin(v*Math.PI);
-          rail(l+t*(r-l),l+u*(r-l),s*(2+6*sag(t)),s*(2+6*sag(u)),
-            -1-8*sag(t),-1-8*sag(u),1.32,'#ffae53',true);
+        // A luminous double helix carries energy between floating irises.
+        const span=r-l, turns=span>135 ? 2 : 1;
+        const angle=v=>v*Math.PI*2*turns;
+        const scale=Math.min(5.2,span*.071);
+        for (const sign of [-1,1]) {
+          const off=v=>sign*scale*Math.sin(angle(v));
+          const y=v=>sign*scale*Math.cos(angle(v));
+          for(let j=0;j<14;j++){
+            const t=j/14,u=(j+1)/14;
+            rail(l+t*span,l+u*span,off(t),off(u),y(t),y(u),.84,sign<0?'#3cbfb7':'#45efd9',true);
+          }
         }
-        for(let j=0;j<3;j++){
-          const t=l+(r-l)*(.13+.37*j);
-          rail(t-6,t+6,0,0,-4,-4,5,'#ae6434');
-          rail(t-2,t+2,0,0,-4,-4,5.4,'#ffd996',true);
+        rail(l,r,0,0,0,0,.83,'#9bc4cb');
+        if(span>26){
+          const mid=(l+r)*.5;
+          for(const sign of [-1,1]) {
+            rail(mid-4,mid+4,sign*6,sign*6,0,0,1.36,'#ffdfa2');
+          }
+          rail(mid-2.5,mid+2.5,0,0,0,0,2.3,'#76ffdb',true);
         }
       }else{
         for(let j=0;j<14;j++){

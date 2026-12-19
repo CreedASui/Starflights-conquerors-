@@ -71,7 +71,7 @@ const FACTIONS = {
     roles: { supply: 'hauler', yard: 'foundry', lab: 'chartroom', turret: 'gunraft', shield: 'veil', light: 'skiff', mid: 'cutter', heavy: 'windjammer', supreme: 'leviathan', sun: 'sunsail' },
     extras: ['sower', 'harpooner', 'squall'], spawned: ['driftmine'],
     ai: { mix: { light: 0.45, mid: 0.3, heavy: 0.25 }, waveMult: 0.9 },
-    desc: 'Nomads. Every station is a ship: build it at the Ark, fly it anywhere and anchor. Fast, fragile raiders that salvage wrecks.',
+    desc: 'Alien nomads who carry entire cities between stars. Build stations at the Ark, fly them anywhere and anchor. Fast, fragile raiders salvage wrecks.',
   },
   marrow: {
     name: 'The Marrow', rule: 'burrow', hq: 'heartrock', worker: 'grub', startWorkers: 5,
@@ -611,7 +611,7 @@ const MODEL_SCALE = {
   grub: 1.3, mite: 1.25, fuse: 1.25, lurk: 1.15, larva: 1.35, worldeater: 1.3,
   ark_p: 2, hauler_p: 1.95, foundry_p: 1.85, chartroom_p: 1.95, gunraft_p: 1.8, veil_p: 2.15, sunsail_p: 1.95,
   // stations
-  aegis: 1.45, solar: 1.4, ark: 1.9, gunraft: 1.45, sunsail: 1.4, bore: 1.1, spine: 1.45, sunroot: 1.45,
+  aegis: 1.45, solar: 1.4, ark: 1.55, gunraft: 1.45, sunsail: 1.4, bore: 1.1, spine: 1.45, sunroot: 1.45,
   command: 1.15, chartroom: 1.2, veil: 1.15, heartrock: 1.2, cradle: 1.2, carapace: 1.15,
   // rocks and wrecks (anything not listed is drawn at 1)
   ore: 1.25, crystal: 1.35, hulk: 1.2,

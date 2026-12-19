@@ -280,14 +280,15 @@ async function loadModelFiles() {
       else for (const [key,url] of Object.entries(MODEL_FILES)) job(url,async()=>{
         const file=await models.loadAsync(url);
         const rock=/^(ore|crystal)_/.test(key);
-        const living=(UNITS[key]||BUILDINGS[key])?.faction==='marrow';
+        const faction=(UNITS[key]||BUILDINGS[key])?.faction;
+        const living=faction==='marrow';
         file.scene.traverse(n=>{
           if(living && n.isMesh && !n.geometry.attributes.normal) {
             n.geometry.computeVertexNormals();
             n.material.flatShading=false;
           }
           prepareMesh(n);
-          if(n.isMesh && (n.material.name==='paint'||n.material.name.startsWith('team')))finishSurface(n,rock,living);
+          if(n.isMesh && (n.material.name==='paint'||n.material.name.startsWith('team')))finishSurface(n,rock,living,faction==='caravan');
         });
         loadedModels[key]=file.scene;
       });
@@ -578,11 +579,11 @@ function upgradeSpace(){
 }
 
 // Local shading for the existing PBR meshes. Derivatives remove subpixel detail at strategic zoom.
-function finishSurface(mesh, rock, living) {
+function finishSurface(mesh, rock, living, caravan) {
   const mat=mesh.material;
-  mat.roughness=rock ? .87 : living ? .37 : .34;
-  mat.metalness=rock ? .16 : living ? .05 : .48;
-  mat.customProgramCacheKey=()=>rock?'mineral':living?'shell':'alloy';
+  mat.roughness=rock ? .87 : living ? .37 : caravan ? .27 : .34;
+  mat.metalness=rock ? .16 : living ? .05 : caravan ? .35 : .48;
+  mat.customProgramCacheKey=()=>rock?'mineral':living?'shell':caravan?'nacre':'alloy';
   {
     const g=mesh.geometry;
     if(!g.attributes.normal)g.computeVertexNormals();
@@ -628,6 +629,21 @@ function finishSurface(mesh, rock, living) {
       roughnessFactor+=.19*(cells-.5);
       normal=normalize(normal-vec3(dFdx(cells),dFdy(cells),0.)*.31);
       totalEmissiveRadiance+=vec3(.17,.006,.042)*channels*(.68+.32*sin(simTime*2.7+localPos.x*7.));
+    `:caravan?`
+      // Curved bands of nacre follow the hull. Fade the engraved lines at distance.
+      vec3 q=localPos*vec3(.84,1.22,1.);
+      float angle=dot(normal,normalize(vViewPosition));
+      float rim=1.-clamp(angle,0.,1.);
+      float phase=length(q.xz+vec2(.21,.0))+.32*q.x+.24*q.y+.025*sin(14.*q.z);
+      float stripe=phase*13.;
+      float visible=1.-smoothstep(.26,.82,fwidth(stripe));
+      float engraving=visible*(1.-smoothstep(.023,.123,abs(fract(stripe)-.5)));
+      float nacre=.5+.5*cos(phase*34.+angle*6.);
+      vec3 interference=mix(vec3(.83,1.,.97),vec3(1.,.936,.812),nacre);
+      diffuseColor.rgb*=interference*(.98-.56*engraving);
+      roughnessFactor+=.14*engraving;
+      totalEmissiveRadiance+=vec3(.02,.196,.206)*rim*rim;
+      totalEmissiveRadiance+=vec3(.032,.148,.13)*engraving*(.5+.5*sin(phase*12.-simTime*1.7));
     `:`
       // Blend the geometric flats with the smoothed normals along rounded ribs.
       vec3 facet=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
@@ -1532,7 +1548,7 @@ function drawDetails(vis){
     if(e.kind==='unit'){
       if(e.moving){
         const fast=e.hasteUntil>t,frost=e.slowUntil>t;
-        const c=frost||fast?'#91eaff':e.def.faction==='marrow'?'#ff60a3':e.def.faction==='caravan'?'#ffae45':'#80dfff';
+        const c=frost||fast?'#91eaff':e.def.faction==='marrow'?'#ff60a3':e.def.faction==='caravan'?'#57ffdb':'#80dfff';
         const q=along(-wakeOffset(e));halo(q,clamp(r*.68,4,34),c,.58);
         if(fast||frost)for(let i=-1;i<=1;i++)trail(along(-e.r,i*e.r*.42),along(-e.r-(fast?86:38)*(1+i*.14),i*e.r*.52),c,1+i%2*.4,.54);
       }
@@ -1720,7 +1736,7 @@ function moveHull(o,e,t) {
 function traffic(e,p,r,t,along) {
   if(reducedMotion.matches||r<4)return;
   const wake=objs.get(e.id)?.userData.wake;
-  const color=e.def.faction==='marrow'?'#ff5893':e.def.faction==='caravan'?'#ffac52':'#83dcff';
+  const color=e.def.faction==='marrow'?'#ff5893':e.def.faction==='caravan'?'#53fce1':'#83dcff';
   ctx.save();
   ctx.globalCompositeOperation='lighter';
   if(wake?.length>1){
@@ -1815,10 +1831,10 @@ function setUpFlightDeck() {
   show(0);
   document.getElementById('seed').placeholder='Random';
   launch.innerHTML='Launch skirmish <svg aria-hidden="true" width="24" height="20" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 10h19m-7-7 7 7-7 7"/></svg>';
-  // The three insignia follow the wheel, sails and jaws of their respective flagships.
+  // The three insignia follow the wheel, crescent and jaws of their respective flagships.
   const sigils={
     charter:'M20 3 36 12V29L20 38 4 29V12ZM20 9 30 15V26L20 32 10 26V15ZM20 3V14M4 29 14 23M36 29 26 23M20 17 23 22H17Z',
-    caravan:'M22 3 8 26 20 23ZM26 10 35 25 24 23ZM4 30 20 27 36 30 20 36Z',
+    caravan:'M20 3Q18 12 10 17Q3 22 3 34Q7 25 16 25L20 36L24 25Q33 25 37 34Q37 22 30 17Q22 12 20 3ZM20 14A4 4 0 1 0 20 22A4 4 0 1 0 20 14Z',
     marrow:'M19 36 5 24 4 9 14 20 19 36ZM21 36 35 24 36 9 26 20 21 36ZM20 3 25 13 20 23 15 13Z',
     random:'M4 10H12L28 30H36M30 24 36 30 30 36M4 30H12L28 10H36M30 4 36 10 30 16'
   };

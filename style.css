@@ -72,7 +72,7 @@ select {appearance:none;padding-right:29px;background-image:url("data:image/svg+
 option {background:#0d1a29}
 .insignia {display:flex;align-items:center;gap:16px;margin:14px 0 21px;padding:11px 0;min-height:81px}
 .insignia svg {flex:none;width:41px;color:#74d5ff;filter:drop-shadow(0 0 9px #399cea5e)}
-.insignia[data-faction=caravan] svg {color:#ffc786}.insignia[data-faction=marrow] svg {color:#ffa3d1}
+.insignia[data-faction=caravan] svg {color:#83f2d6}.insignia[data-faction=marrow] svg {color:#ffa3d1}
 #factionDesc {font-size:13px;line-height:1.58;color:#c1d1e1}
 .maps {gap:5px;margin:8px 0 21px}
 .maps label {position:relative;flex:1}
@@ -144,8 +144,11 @@ option {background:#0d1a29}
 .res+.res {border-left:1px solid var(--line)}
 .res b {font:700 16px Space,system-ui;color:#f3f8fd}
 .ico {display:inline-block;width:18px;height:18px;background-size:100% 100%;background-repeat:no-repeat;vertical-align:middle}
-.ore {background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath fill='%23ffe2ac' d='M2 6 11 1 20 6 11 11Z'/%3E%3Cpath fill='%23e59850' d='M2 7 10.5 12 10.5 21 2 16Z'/%3E%3Cpath fill='%23ffbe6c' d='M20 7 11.5 12 11.5 21 20 16Z'/%3E%3C/svg%3E")}
-.crystal {background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath fill='%234ccdff' d='M11 0 19 9 11 22 3 9Z'/%3E%3Cpath fill='%23b2f5ff' d='M11 0 3 9 11 12Z'/%3E%3Cpath fill='%232099d7' d='M11 22 19 9 11 12Z'/%3E%3C/svg%3E")}
+.ore {background-image:url("assets/icons/ore-cluster.svg")}
+.resources .ico:is(.ore,.crystal) {width:24px;height:24px;filter:drop-shadow(0 0 5px #ffac4536)}
+.resources .ico.crystal {filter:drop-shadow(0 0 5px #35d9ff45)}
+@media(max-width:700px){.resources .ico:is(.ore,.crystal){width:17px;height:17px}}
+.crystal {background-image:url("assets/icons/crystal-spires.svg")}
 .sup {background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath fill='%2376ebc4' d='M11 1 15 13 11 11 7 13ZM4 9 8 21 4 19 0 21ZM18 9 22 21 18 19 14 21Z'/%3E%3C/svg%3E")}
 #seedLabel {font:500 12px Space,sans-serif;color:#b0c7db;letter-spacing:.06em}
 #clock {font-size:14px}
@@ -271,7 +274,7 @@ option {background:#0d1a29}
 }
 #researchTree::backdrop {background:#000713bc;backdrop-filter:blur(5px)}
 #researchTree[data-faction=marrow] {--tone:#fd9cca;--link:#ab567b;background:radial-gradient(ellipse at 0 0,#3b233f,transparent 54%),#101020}
-#researchTree[data-faction=caravan] {--tone:#ffcb88;--link:#a57a49;background:radial-gradient(ellipse at 0 0,#3a3025,transparent 54%),#101622}
+#researchTree[data-faction=caravan] {--tone:#80ffe1;--link:#488f87;background:radial-gradient(ellipse at 0 0,#153638,transparent 54%),#101622}
 #researchTree header,#rtBank,.rt-build,.rt-node small {display:flex;align-items:center;gap:10px}
 #researchTree header {padding:24px 30px;gap:24px;border-bottom:1px solid #b3cceb24}
 .rt-eyebrow {font:600 11px Space;letter-spacing:.14em;text-transform:uppercase;color:var(--tone)}

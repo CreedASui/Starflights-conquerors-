@@ -5,7 +5,7 @@
    Y up, sized from the entity radius `r`.
 
    Faction look:  Charter = angular grey metal,
-                  Caravan = long copper hulls with engine pods and fins,
+                  Caravan = crescent fins and luminous cores,
                   Marrow  = lumpy living rock with glowing organs.
 
    ART HOOK: to replace a placeholder with a real model, add the file to
@@ -56,8 +56,6 @@ const AX = Math.PI / 2;         // rotate a Y-axis shape to lie along X: rz = -A
 const STEEL = () => mat('#56627a', { metalness: 0.7, roughness: 0.45 });
 const STEEL2 = () => mat('#8793a8', { metalness: 0.7, roughness: 0.4 });
 const DARKM = () => mat('#1c222d', { metalness: 0.4, roughness: 0.7 });
-const COPPER = () => mat('#8a6a4e', { metalness: 0.75, roughness: 0.4 });
-const COPPER2 = () => mat('#c9a27a', { metalness: 0.7, roughness: 0.35 });
 const FLESHM = () => mat('#6a4a6e', { metalness: 0.05, roughness: 0.85 });
 const FLESH2M = () => mat('#9a6f96', { metalness: 0.05, roughness: 0.8 });
 const BONE = () => mat('#efe6c8', { metalness: 0, roughness: 0.6 });
@@ -135,71 +133,36 @@ const BUILD = {
   },
 
   /* ---------- Driftwake Caravan ---------- */
-  tug(g, r, team) {
-    P(g, 'cyl', COPPER(), r * 0.5, r * 1.7, r * 0.5, 0, 0, 0, 0, 0, AX); P(g, 'box', team, r * 0.4, r * 0.55, r * 1.05, r * 0.5);
-    P(g, 'box', COPPER2(), r * 0.5, r * 0.35, r * 0.3, -r * 0.8, 0, r * 0.5); P(g, 'box', COPPER2(), r * 0.5, r * 0.35, r * 0.3, -r * 0.8, 0, -r * 0.5);
-    g.userData.cargo = P(g, 'box', DARKM(), r * 0.7, r * 0.5, r * 0.7, -r * 0.2, r * 0.45);
-  },
-  skiff(g, r, team) {
-    P(g, 'cone', COPPER(), r * 0.35, r * 2.4, r * 0.35, 0, 0, 0, 0, 0, -AX);
-    P(g, 'cyl', COPPER2(), r * 0.2, r * 0.9, r * 0.2, -r * 0.6, 0, r * 0.6, 0, 0, AX); P(g, 'cyl', COPPER2(), r * 0.2, r * 0.9, r * 0.2, -r * 0.6, 0, -r * 0.6, 0, 0, AX);
-    P(g, 'box', team, r * 0.3, r * 0.1, r * 1.3, -r * 0.5);
-  },
-  cutter(g, r, team) {
-    P(g, 'cyl', COPPER(), r * 0.42, r * 2.0, r * 0.42, 0, 0, 0, 0, 0, AX); P(g, 'cone', COPPER(), r * 0.42, r * 0.7, r * 0.42, r * 1.35, 0, 0, 0, 0, -AX);
-    P(g, 'cyl', COPPER2(), r * 0.24, r * 1.0, r * 0.24, -r * 0.6, 0, r * 0.7, 0, 0, AX); P(g, 'cyl', COPPER2(), r * 0.24, r * 1.0, r * 0.24, -r * 0.6, 0, -r * 0.7, 0, 0, AX);
-    P(g, 'box', team, r * 1.2, r * 0.9, r * 0.08, -r * 0.1, r * 0.5);                                  // dorsal fin
-  },
-  windjammer(g, r, team) {
-    P(g, 'cyl', COPPER(), r * 0.45, r * 2.2, r * 0.45, 0, 0, 0, 0, 0, AX); P(g, 'cone', COPPER(), r * 0.45, r * 0.7, r * 0.45, r * 1.45, 0, 0, 0, 0, -AX);
-    P(g, 'box', team, r * 1.4, r * 1.1, r * 0.07, -r * 0.1, r * 0.6); P(g, 'box', COPPER2(), r * 0.9, r * 0.07, r * 2.0, -r * 0.3);
-    P(g, 'cyl', COPPER2(), r * 0.26, r * 0.9, r * 0.26, -r * 0.9, 0, r * 0.8, 0, 0, AX); P(g, 'cyl', COPPER2(), r * 0.26, r * 0.9, r * 0.26, -r * 0.9, 0, -r * 0.8, 0, 0, AX);
-  },
-  leviathan(g, r, team) {
-    P(g, 'cyl', COPPER(), r * 0.34, r * 2.1, r * 0.34, 0, 0, 0, 0, 0, AX); P(g, 'cone', COPPER(), r * 0.34, r * 0.6, r * 0.34, r * 1.35, 0, 0, 0, 0, -AX);
-    for (const z of [-0.7, 0.7]) {                                                                     // two outrigger hulls
-      P(g, 'cyl', COPPER2(), r * 0.2, r * 1.5, r * 0.2, -r * 0.2, 0, r * z, 0, 0, AX); P(g, 'cone', COPPER2(), r * 0.2, r * 0.4, r * 0.2, r * 0.75, 0, r * z, 0, 0, -AX);
-      P(g, 'box', COPPER(), r * 0.5, r * 0.08, r * 0.6, -r * 0.2, 0, r * z * 0.5);
-      for (const x of [-0.6, -0.1, 0.4]) P(g, 'sph', glow('#ffd27a', 1.2), r * 0.07, r * 0.07, r * 0.07, r * x, r * 0.22, r * z);
+  // Used on file:// launches or if an individual Caravan model fails to load.
+  caravan(g, r, team, e) {
+    const key=e.def.deploysTo||e.type;
+    const pearl=mat('#daeee9',{metalness:.32,roughness:.28,flatShading:false});
+    const gold=mat('#e5b366'), plasma=glow('#49ffd8',1.1);
+    const anchored=e.kind==='building' || key==='driftmine';
+    P(g,'sph',team,r*(anchored ? .62 : 1.1),r*.3,r*.47);
+    P(g,'ring',gold,r*.42,r*.42,r*.58,0,r*.32,0,AX);
+    g.userData.core=P(g,'sph',plasma,r*.29,r*.24,r*.29,0,r*.36);
+    const fins=new THREE.Group();g.add(fins);
+    if(anchored) {
+      const n=({ark:5,sunsail:7,veil:4,foundry:2,corsair:2,market:4})[key]||3;
+      for(let i=0;i<n;i++){
+        const a=i*2*Math.PI/n;
+        P(fins,'sph',i%2?team:pearl,r*.79,r*.14,r*.24,r*.76*Math.cos(a),r*.11,r*.76*Math.sin(a),0,-a-.87,.16);
+      }
+      if(e.def.aims) {
+        const h=g.userData.head=new THREE.Group();g.add(h);
+        for(const s of [-1,1])P(h,'sph',pearl,r*.83,r*.11,r*.15,r*.6,r*.36,s*r*.29,0,s*.15);
+      } else if(key==='ark'||key==='chartroom'||key==='driftmine')g.userData.spin=fins;
+    } else {
+      const spread=e.def.deploysTo ? .47 : key==='leviathan'?1.18:.85;
+      for(const s of [-1,1]){
+        P(fins,'sph',pearl,r*1.1,r*.17,r*.26,0,r*.05,r*spread*.7*s,0,s*.62*spread);
+        P(fins,'sph',team,r*.87,r*.14,r*.18,-r*.43,r*.16,r*spread*.74*s,0,s*.34);
+        if(key==='leviathan'||key==='harpooner')P(fins,'sph',gold,r*.87,r*.1,r*.14,r*.75,r*.08,r*.4*s,0,s*.18);
+      }
+      if(key==='tug')g.userData.cargo=P(g,'oct',gold,r*.33,r*.33,r*.33,r*.63,r*.29);
     }
-    P(g, 'box', team, r * 1.5, r * 0.9, r * 0.06, -r * 0.2, r * 0.55); P(g, 'box', COPPER2(), r * 0.5, r * 0.3, r * 0.4, r * 0.3, r * 0.4);
-  },
-  ark(g, r, team) {
-    P(g, 'box', COPPER(), r * 1.7, r * 0.6, r * 1.1, 0, r * 0.3); P(g, 'wedge', COPPER(), r * 0.75, r * 0.6, r * 0.42, r * 1.1, r * 0.3, 0, 0, AX / 2, -AX);
-    P(g, 'box', COPPER2(), r * 0.7, r * 0.4, r * 0.7, -r * 0.2, r * 0.75); P(g, 'box', team, r * 1.6, r * 0.08, r * 1.15, 0, r * 0.12);
-    P(g, 'box', COPPER2(), r * 0.4, r * 0.4, r * 0.4, -r * 0.95, r * 0.3, r * 0.35); P(g, 'box', COPPER2(), r * 0.4, r * 0.4, r * 0.4, -r * 0.95, r * 0.3, -r * 0.35);
-    P(g, 'sph', team, r * 0.16, r * 0.16, r * 0.16, r * 0.1, r * 1.0);
-  },
-  hauler(g, r, team) {
-    P(g, 'box', COPPER(), r * 1.8, r * 0.25, r * 1.4, 0, r * 0.13); P(g, 'box', team, r * 0.3, r * 0.5, r * 1.3, r * 0.75, r * 0.4);
-    for (let i = 0; i < 3; i++) P(g, 'box', mat('#b59a7a'), r * 0.36, r * 0.42, r * 1.0, -r * 0.65 + i * r * 0.45, r * 0.45);
-  },
-  foundry(g, r, team) {
-    P(g, 'box', COPPER(), r * 1.9, r * 0.35, r * 0.36, 0, r * 0.18, r * 0.55); P(g, 'box', COPPER(), r * 1.9, r * 0.35, r * 0.36, 0, r * 0.18, -r * 0.55);
-    P(g, 'box', COPPER2(), r * 0.55, r * 0.6, r * 1.45, -r * 0.7, r * 0.3); P(g, 'box', team, r * 1.6, r * 0.07, r * 0.12, r * 0.1, r * 0.4, r * 0.55); P(g, 'box', team, r * 1.6, r * 0.07, r * 0.12, r * 0.1, r * 0.4, -r * 0.55);
-    P(g, 'box', COPPER2(), r * 0.1, r * 0.7, r * 0.1, r * 0.8, r * 0.5, r * 0.55); P(g, 'box', COPPER2(), r * 0.1, r * 0.7, r * 0.1, r * 0.8, r * 0.5, -r * 0.55);
-  },
-  chartroom(g, r, team) {
-    P(g, 'box', COPPER(), r * 1.5, r * 0.4, r * 1.2, 0, r * 0.2); P(g, 'box', team, r * 1.55, r * 0.07, r * 1.25, 0, r * 0.08);
-    g.userData.core = P(g, 'sph', glow('#c9a6ff', 1.3), r * 0.3, r * 0.3, r * 0.3, 0, r * 0.7);
-    g.userData.spin = P(g, 'ring', COPPER2(), r * 0.6, r * 0.6, r * 0.6, 0, r * 0.7, 0, AX * 0.6); g.userData.spinRate = 0.5;
-  },
-  gunraft(g, r, team) {
-    P(g, 'hex', COPPER(), r, r * 0.35, r, 0, r * 0.18); P(g, 'hex', team, r * 1.05, r * 0.07, r * 1.05, 0, r * 0.06);
-    const h = new THREE.Group(); h.position.y = r * 0.55; g.add(h); g.userData.head = h;
-    P(h, 'box', COPPER2(), r * 0.7, r * 0.4, r * 0.7);
-    P(h, 'cyl', DARKM(), r * 0.09, r * 1.1, r * 0.09, r * 0.7, 0, r * 0.2, 0, 0, AX); P(h, 'cyl', DARKM(), r * 0.09, r * 1.1, r * 0.09, r * 0.7, 0, -r * 0.2, 0, 0, AX);
-  },
-  veil(g, r, team) {
-    P(g, 'box', COPPER(), r * 1.6, r * 0.3, r * 1.2, 0, r * 0.15); P(g, 'taper', COPPER2(), r * 0.45, r * 1.2, r * 0.45, 0, r * 0.8);
-    g.userData.core = P(g, 'sph', glow('#bfe9ff', 1.8), r * 0.4, r * 0.4, r * 0.4, 0, r * 1.6);
-    P(g, 'box', team, r * 1.65, r * 0.07, r * 1.25, 0, r * 0.06);
-  },
-  // a station-ship under way
-  packed(g, r, team) {
-    P(g, 'cyl', COPPER(), r * 0.5, r * 2.0, r * 0.5, 0, 0, 0, 0, 0, AX); P(g, 'cone', COPPER(), r * 0.5, r * 0.6, r * 0.5, r * 1.3, 0, 0, 0, 0, -AX);
-    P(g, 'box', COPPER2(), r * 1.0, r * 0.5, r * 0.8, -r * 0.1, r * 0.4); P(g, 'box', team, r * 1.3, r * 0.1, r * 1.05);
-    P(g, 'box', COPPER2(), r * 0.5, r * 0.4, r * 0.35, -r * 1.0, 0, r * 0.5); P(g, 'box', COPPER2(), r * 0.5, r * 0.4, r * 0.35, -r * 1.0, 0, -r * 0.5);
+    if(e.def.deploysTo||e.def.packsTo)g.userData.sails=fins;
   },
 
   /* ---------- The Marrow ---------- */
@@ -278,24 +241,6 @@ const BUILD = {
     g.userData.spin = P(g, 'ring', STEEL2(), r * 0.9, r * 0.9, r * 0.9, 0, r * 0.55, 0, AX); g.userData.spinRate = 2.5; g.userData.spinFlat = true;
     P(g, 'sph', glow('#ffe27a', 1.6), r * 0.2, r * 0.2, r * 0.2, 0, r * 0.55);
   },
-  sower(g, r, team) {               // minelayer: flat barge with a rack of mines on the stern
-    P(g, 'box', COPPER(), r * 2.0, r * 0.4, r * 1.1); P(g, 'wedge', COPPER2(), r * 0.55, r * 0.8, r * 0.3, r * 1.3, 0, 0, 0, AX / 2, -AX);
-    for (const z of [-0.35, 0.35]) for (const x of [-0.7, -0.2]) P(g, 'sph', DARKM(), r * 0.22, r * 0.22, r * 0.22, r * x, r * 0.38, r * z);
-    P(g, 'box', team, r * 0.3, r * 0.45, r * 1.15, r * 0.5);
-  },
-  driftmine(g, r, team) {
-    P(g, 'lump', DARKM(), r, r, r); g.userData.core = P(g, 'sph', team, r * 0.45, r * 0.45, r * 0.45, 0, r * 0.75);
-    for (let i = 0; i < 4; i++) P(g, 'cone', COPPER2(), r * 0.2, r * 0.9, r * 0.2, Math.cos(i * AX) * r, 0, Math.sin(i * AX) * r, i % 2 ? (i === 1 ? AX : -AX) : 0, 0, i % 2 ? 0 : (i === 0 ? -AX : AX));
-  },
-  harpooner(g, r, team) {           // marksman: slim hull, one long harpoon rail, tall sail fin
-    P(g, 'box', COPPER(), r * 1.8, r * 0.4, r * 0.5); P(g, 'cyl', COPPER2(), r * 0.09, r * 3.0, r * 0.09, r * 0.6, r * 0.3, 0, 0, 0, AX);
-    P(g, 'cone', BONE(), r * 0.16, r * 0.5, r * 0.16, r * 2.2, r * 0.3, 0, 0, 0, -AX); P(g, 'box', team, r * 0.9, r * 1.1, r * 0.06, -r * 0.5, r * 0.7);
-  },
-  squall(g, r, team) {              // storm ship: ring of vanes spinning around a glowing storm core
-    P(g, 'cyl', COPPER(), r * 0.45, r * 1.8, r * 0.45, 0, 0, 0, 0, 0, AX);
-    g.userData.spin = P(g, 'thick', COPPER2(), r * 0.95, r * 0.95, r * 0.95, 0, r * 0.1, 0, AX); g.userData.spinRate = 1.8; g.userData.spinFlat = true;
-    g.userData.core = P(g, 'sph', glow('#9fd8ff', 1.8), r * 0.4, r * 0.4, r * 0.4, 0, r * 0.45); P(g, 'box', team, r * 0.4, r * 0.1, r * 1.2, -r * 0.8);
-  },
   leech(g, r, team) {               // long segmented body with a ring mouth
     for (let i = 0; i < 4; i++) P(g, 'sph', i % 2 ? FLESH2M() : FLESHM(), r * (0.6 - i * 0.08), r * (0.5 - i * 0.07), r * (0.6 - i * 0.08), r * (0.7 - i * 0.6));
     P(g, 'ring', BONE(), r * 0.42, r * 0.42, r * 0.42, r * 1.2, 0, 0, 0, AX); P(g, 'sph', team, r * 0.2, r * 0.2, r * 0.2, r * 0.6, r * 0.45);
@@ -317,11 +262,6 @@ const BUILD = {
     P(g, 'cyl', STEEL(), r * 0.4, r * 0.7, r * 0.4, 0, r * 0.35); g.userData.core = P(g, 'sph', glow('#ffd76a', 1.6), r * 0.3, r * 0.3, r * 0.3, 0, r * 0.9);
     for (let i = 0; i < 4; i++) P(g, 'box', mat('#c9952a', { metalness: 0.9, roughness: 0.25 }), r * 0.9, r * 0.05, r * 0.6, Math.cos(i * AX) * r * 0.85, r * 0.45, Math.sin(i * AX) * r * 0.85, 0, -i * AX);
     P(g, 'cyl', team, r * 0.45, r * 0.08, r * 0.45, 0, r * 0.08);
-  },
-  sunsail(g, r, team) {             // raft with one huge golden sail
-    P(g, 'box', COPPER(), r * 1.4, r * 0.25, r * 0.9, 0, r * 0.12); P(g, 'cyl', COPPER2(), r * 0.07, r * 2.0, r * 0.07, 0, r * 1.1);
-    P(g, 'box', mat('#e0b040', { metalness: 0.8, roughness: 0.3, emissive: '#6a4a00', emissiveIntensity: 0.5 }), r * 0.05, r * 1.6, r * 1.9, 0, r * 1.2);
-    P(g, 'box', team, r * 1.45, r * 0.07, r * 0.95, 0, r * 0.04);
   },
   sunroot(g, r, team) {             // golden fronds opening toward the light
     for (let i = 0; i < 5; i++) { const a = i * 1.257; P(g, 'cone', mat('#d8a63a', { metalness: 0.2, roughness: 0.6, emissive: '#5a3a00', emissiveIntensity: 0.6 }), r * 0.3, r * 1.4, r * 0.3, Math.cos(a) * r * 0.45, r * 1.2, Math.sin(a) * r * 0.45, Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5); }
@@ -351,12 +291,11 @@ function buildModel(e) {
   const g = new THREE.Group(), col = e.owner >= 0 ? G.players[e.owner].color : '#999999';
   const team = glow(col, 0.9);
   const fallback = {forge:'reactor',slipway:'shipyard',depot:'lab',bastion:'turret',
-    market:'hauler',corsair:'foundry',tender:'chartroom',tempest:'gunraft',
     gland:'bore',hatchery:'cradle',mender:'carapace',thorns:'spine',relic:'crystal'};
-  const fn = BUILD[e.type] || BUILD[fallback[e.type]] || (e.def.deploysTo ? BUILD.packed : BUILD.ore);
+  const fn = e.def.faction==='caravan' ? BUILD.caravan : BUILD[e.type] || BUILD[fallback[e.type]] || BUILD.ore;
   fn(g, e.def.radius, team, e);
   if (e.kind === 'unit') {                       // engine flame, shown while moving
-    const f = P(g, 'cone', glow('#8cd2ff', 2), e.r * 0.3, e.r * 1.1, e.r * 0.3, -e.r * (e.def.supreme ? 1.5 : 1.45), 0, 0, 0, 0, AX);
+    const f = P(g, 'cone', glow(e.def.faction==='caravan' ? '#52fadd' : '#8cd2ff', 2), e.r * 0.3, e.r * 1.1, e.r * 0.3, -e.r * (e.def.supreme ? 1.5 : 1.45), 0, 0, 0, 0, AX);
     f.visible = false; g.userData.flame = f;
   }
   return g;
