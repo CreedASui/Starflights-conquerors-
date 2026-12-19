@@ -22,7 +22,14 @@ jobs:
       - run: npm install
       - name: Set version from build number
         run: npm version "0.1.${{ github.run_number }}" --no-git-tag-version
-      - name: Build and publish
-        run: npm run release
+      - name: Build installer
+        run: npm run dist
+      # Upload the installer, its block map and latest.yml together: installed copies read latest.yml to find updates.
+      - name: Publish release
+        shell: bash
+        run: |
+          V="0.1.${{ github.run_number }}"
+          gh release create "v$V" --title "Starflight Conquerors $V" --notes "Automatic build of ${GITHUB_SHA::7}." --target "$GITHUB_SHA" \
+            "dist/Starflight-Conquerors-Setup-$V.exe" "dist/Starflight-Conquerors-Setup-$V.exe.blockmap" dist/latest.yml
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

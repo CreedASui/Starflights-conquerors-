@@ -12,7 +12,7 @@ background and offers to restart (or installs it when you close the game). F11 t
 
 A new release is built and published automatically on every push (`.github/workflows/release.yml`).
 
-For development: `npm install`, then `npm start` runs the app from this folder; `npm run dist` builds the installer
+For development: `npm install`, then `npm start` runs the app from this folder; `npm run dist` builds the Windows installer
 into `dist/`. The app shell is `desktop/main.js`.
 
 Opening `index.html` directly in a browser still works for a quick look, but browsers do not let a page opened from disk

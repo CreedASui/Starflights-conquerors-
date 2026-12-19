@@ -9,8 +9,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win --publish never",
-    "release": "electron-builder --win --publish always"
+    "dist": "electron-builder --win --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
@@ -22,10 +21,36 @@
   "build": {
     "appId": "com.starflightconquerors.game",
     "productName": "Starflight Conquerors",
-    "files": ["index.html", "style.css", "js/**", "lib/**", "assets/**", "desktop/**"],
-    "directories": { "output": "dist" },
-    "win": { "target": ["nsis"] },
-    "nsis": { "oneClick": true, "perMachine": false, "createDesktopShortcut": true, "shortcutName": "Starflight Conquerors" },
-    "publish": [{ "provider": "github", "owner": "CreedASui", "repo": "Starflights-conquerors-", "releaseType": "release" }]
+    "files": [
+      "index.html",
+      "style.css",
+      "js/**",
+      "lib/**",
+      "assets/**",
+      "desktop/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "Starflight Conquerors",
+      "artifactName": "Starflight-Conquerors-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "CreedASui",
+        "repo": "Starflights-conquerors-",
+        "releaseType": "release"
+      }
+    ]
   }
 }
