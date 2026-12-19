@@ -449,16 +449,16 @@ const EVENTS = {
 ------------------------------------------------------------------- */
 const LIGHTING = {
   background: '#03050b',
-  exposure: 0.83, shadows: true, bloomStrength: 0.37, bloomRadius: 0.32, bloomThreshold: 1.28,                       // overall brightness
+  exposure: 0.83, shadows: true, bloomStrength: 0.46, bloomRadius: 0.32, bloomThreshold: 1.28,                       // overall brightness
   skyColor: '#9fb6ff', groundColor: '#1a1026', ambient: .76,     // soft fill light from above / below
-  sunColor: '#fff1d6', sun: 1.52, sunDir: [-0.85, 1, 0.44],          // the main star: colour, strength, direction (x, up, z)
-  rimColor: '#5f8bff', rim: 1.06,                                   // cool back light that outlines hulls
+  sunColor: '#ffe4bd', sun: 2.07, sunDir: [-1, .83, .33],          // the main star: colour, strength, direction (x, up, z)
+  rimColor: '#8ccfff', rim: 1.34,                                   // cool back light that outlines hulls
   explosionColor: '#ffb060', explosionLight: 2.2,                   // flash cast on nearby ships by explosions
   shieldOpacity: 0.11,
   nebula: 0.11,                                                     // strength of the nebulae and colour washes in the backdrop
   sunGlow: 1.1,                                                     // light a map sun casts on ships near it
   borderColor: '#2b5a8a',
-  fov: 40, camDistance: 1500, camTilt: 1.0,                         // camera: field of view, distance at zoom 1, tilt in radians (1.57 = straight down)
+  fov: 40, camDistance: 1140, camTilt: 0.97,                         // camera: field of view, distance at zoom 1, tilt in radians (1.57 = straight down)
 };
 
 /* ------------------------------------------------------------------
