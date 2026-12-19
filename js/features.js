@@ -114,19 +114,25 @@ function spotted(e) {
 
 /* ---------------- per-step update ---------------- */
 
-function updateFeatures(dt) {
+const coronaRadius = s => SUN.corona+(EVENTS.flare.radius-SUN.corona)*(s.pulse||0);
+
+function updateCoronas(dt) {
   // sun coronas burn ships (shields do not help)
   for (const s of G.suns) {
-    for (const e of near(s.x, s.y, SUN.corona)) {
+    const radius=coronaRadius(s);
+    for (const e of near(s.x, s.y, radius)) {
       if (e.kind !== 'unit' || e.dead) continue;
       const dx = e.x - s.x, dy = e.y - s.y, dd = Math.hypot(dx, dy) || 1;
-      if (dd >= SUN.corona) continue;
+      if (dd >= radius) continue;
       damage(e, SUN.burn * dt / takenMult(e), null, true);
       if (e.dead || !e.def.speed) continue;
       // the corona shoves ships outward and sideways, so anything flying straight at a sun slides around it
       e.x += (dx / dd * 150 - dy / dd * 170) * dt; e.y += (dy / dd * 150 + dx / dd * 170) * dt;
     }
   }
+}
+
+function updateFeatures(dt) {
   for (const u of G.ents) {
     if (u.dead) continue;
     const d = u.def;

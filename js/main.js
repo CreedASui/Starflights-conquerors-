@@ -18,11 +18,11 @@ function startGame() {
   cam.zoom = 1;
   const p = G.players[G.human]; centerCam(p.start.x, p.start.y);
   $('menu').style.display = 'none'; $('end').style.display = 'none'; $('paused').style.display = 'none';
-  $('hud').style.display = 'block';
+  $('hud').style.display = 'block';syncMusic();
   say('You command ' + FACTIONS[p.faction].name + '. ' + MAP_SIZES[map].label + ' sector, ' + (G.players.length - 1) + ' rival fleet(s) · map seed ' + G.seed);
   $('seedLabel').textContent = 'Seed ' + G.seed;
 }
-function showMenu() { closeResearch(); G = null; $('menu').style.display = 'flex'; $('end').style.display = 'none'; $('hud').style.display = 'none'; }
+function showMenu() { closeResearch(); $('hud').inert=false; $('paused').style.display='none'; G = null; $('menu').style.display = 'flex'; menuPage('home'); $('end').style.display = 'none'; $('hud').style.display = 'none'; }
 
 function syncAiOptions() {
   const map = document.querySelector('input[name=map]:checked').value, max = MAP_SIZES[map].maxAI, sel = $('aiCount');
@@ -35,7 +35,7 @@ function syncAiOptions() {
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
-  if (!G || researchOpen()) return;
+  if (!G || menuOpen() || researchOpen()) return;
   updateCamera(dt);
   if (!UI.paused) { acc += dt; let n = 0; while (acc >= STEP && n++ < 4) { stepGame(STEP); acc -= STEP; } if (acc > STEP) acc = 0; }
   render();
@@ -75,7 +75,8 @@ window.addEventListener('load', () => {
   });
   $('start').addEventListener('click', startGame);
   $('toMenu').addEventListener('click', showMenu);
-  $('quit').addEventListener('click', showMenu);
+  $('quit').addEventListener('click', pauseMenu);
+  initFrontMenu();
   $('keepWatching').addEventListener('click', () => { $('end').style.display = 'none'; });
   requestAnimationFrame(loop);
 });

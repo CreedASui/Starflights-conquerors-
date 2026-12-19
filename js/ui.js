@@ -8,20 +8,35 @@ const UI = {
   mouse: { x: 0, y: 0, wx: 0, wy: 0, inWindow: false }, cardSig: '', paused: false, mmDrag: false,
 };
 const $ = id => document.getElementById(id);
-const costText = (c, sup) => [c.ore && c.ore + ' ore', c.crystal && c.crystal + ' crystal', sup && sup + ' supply'].filter(Boolean).join(' · ');
+const costText = (c, sup) => [c.ore && c.ore + ' ore', c.crystal && c.crystal + ' crystal', c.iridium && c.iridium + ' iridium', sup && sup + ' supply'].filter(Boolean).join(' · ');
 // compact cost for the command card: numbers with the same resource icons as the top bar
-const costHTML = (c, sup) => [c.ore && c.ore + '<i class="ico ore"></i>', c.crystal && c.crystal + '<i class="ico crystal"></i>', sup && sup + '<i class="ico sup"></i>'].filter(Boolean).map(t => '<span class="c">' + t + '</span>').join('');
+const costHTML = (c, sup) => [c.ore && c.ore + '<i class="ico ore"></i>', c.crystal && c.crystal + '<i class="ico crystal"></i>', c.iridium && c.iridium + '<i class="ico iridium"></i>', sup && sup + '<i class="ico sup"></i>'].filter(Boolean).map(t => '<span class="c">' + t + '</span>').join('');
 // command-card pictures: one PNG per key in assets/icons (keep this list in step with that folder)
 const ICONS = new Set(('aegis anchor ark ark_p attack barrage becalm bore brace broadside brood bulkheads burrow cancel carapace chartroom chartroom_p command cradle cruiser crystal cutter ' +
   'deepvein detonate devour driftmine fighter foundry foundry_p frigate fuse gorge grub gunraft gunraft_p harpooner hauler hauler_p heartrock hulk lab lancer larva leech leviathan lurk maw miner mite ' +
   'ore overcharge picket reactor refinery shard shipyard skiff slingstone slipstream solar sovereign sow sower spine squall stop sunroot sunsail sunsail_p tug turret veil veil_p warden windjammer worldeater wreck').split(' '));
 
-for (const k of ['relic', ...Object.values(BLUEPRINTS).flat(), ...BLUEPRINTS.caravan.map(id=>id+'_p')]) ICONS.add(k);
+for (const k of ['iridium', 'relic', ...Object.values(BLUEPRINTS).flat(), ...BLUEPRINTS.caravan.map(id=>id+'_p')]) ICONS.add(k);
 
 function initUI() {
   initResearchUI();
+  // Cycle explored seams without changing selection, so a worker can mine immediately.
+  let previousVein=null;
+  $('findIr').addEventListener('click',()=>{
+    if(!G)return;
+    const p=G.players[G.human];
+    const home=UI.sel.find(mine)||p.start;
+    const rocks=G.ents.filter(e=>e.type==='iridium' && !e.dead && isVisible(e) &&
+      (!e.host || !isVisible(getEnt(e.host)||e))).sort((a,b)=>dist(home,a)-dist(home,b));
+    if(!rocks.length){say('Explore for lime Ir markers · no known free veins');return;}
+    const rock=rocks[(rocks.indexOf(previousVein)+1)%rocks.length];
+    previousVein=rock;
+    centerCam(rock.x,rock.y);ping(rock.x,rock.y,rock.def.color);
+    say(p.faction==='marrow'?'Right-click with a Grub to grow a Bore':'Right-click with a '+UNITS[FACTIONS[p.faction].worker].name+' to extract iridium');
+  });
   const cvs = $('game');
   window.addEventListener('mousemove', ev => {
+    UI.mouse.control = !!ev.target.closest?.('button,#minimap,input,select,[role="button"]');
     UI.mouse.x = ev.clientX; UI.mouse.y = ev.clientY; UI.mouse.inWindow = true;
     if (G) { const w = screenToWorld(ev.clientX, ev.clientY); UI.mouse.wx = w.x; UI.mouse.wy = w.y; }
     if (UI.drag && Math.hypot(ev.clientX - UI.drag.sx, ev.clientY - UI.drag.sy) > 6) UI.drag.active = true;
@@ -37,7 +52,7 @@ function initUI() {
   cvs.addEventListener('wheel', ev => {
     ev.preventDefault(); if (!G) return;
     const before = screenToWorld(UI.mouse.x, UI.mouse.y);
-    cam.zoom = clamp(cam.zoom * (ev.deltaY < 0 ? 1.1 : 0.9), 0.2, 1.8); aimCamera();
+    cam.zoom = clamp(cam.zoom * (ev.deltaY < 0 ? 1.1 : 0.9), 0.2, 2.15); aimCamera();
     const after = screenToWorld(UI.mouse.x, UI.mouse.y);              // keep the point under the cursor in place
     cam.x += before.x - after.x; cam.y += before.y - after.y; clampCam();
   }, { passive: false });
@@ -228,6 +243,7 @@ function updateHUD() {
   const p = G.players[G.human], s = supply(G.human);
   updateResearchUI(p);
   $('ore').textContent = Math.floor(p.res.ore);
+  $('iridium').textContent = Math.floor(p.res.iridium||0);
   $('crystal').textContent = Math.floor(p.res.crystal);
   $('supply').textContent = s.used + ' / ' + s.cap;
   $('supply').style.color = s.used >= s.cap ? '#ff7a6a' : '';
@@ -247,7 +263,8 @@ function updateHUD() {
       html += '<div style="color:#dfbdff">' + text + '</div>';
     } else if (e.kind === 'asteroid') {
       html += `<div>${Math.ceil(e.amount)} ${e.def.gives || e.type} remaining</div>`;
-      if (e.host) html += `<div class="dim">Occupied by a station</div>`;
+      if(e.type==='iridium')html+='<div style="color:#c4ff93">Heavy · 8 Ir &nbsp; Supreme · 32 Ir</div>';
+      if (e.host && isVisible(getEnt(e.host)||e)) html += `<div class="dim">Occupied by a station</div>`;
       if (e.coolUntil > G.time) html += `<div class="dim">Too hot to mine for ${Math.ceil(e.coolUntil - G.time)} s</div>`;
       if (e.surgeUntil > G.time) html += `<div style="color:#78ffdc">Resonating: double yield</div>`;
     }
@@ -272,6 +289,10 @@ function updateHUD() {
     if (e.offUntil > G.time && e.def.dmg) notes.push('Weapons offline');
     if (e.def.shield && e.built) notes.push(shieldUp(e) ? `Shield ${Math.ceil(e.shieldHp)} / ${e.def.shield.hp}` : '<span style="color:#ff7a6a">Shield down' + (e.shieldDownUntil > G.time ? ' ' + Math.ceil(e.shieldDownUntil - G.time) + ' s' : '') + '</span>');
     if (e.kind === 'building' && e.host && e.def.yield) { const a = getEnt(e.host); if (a) notes.push(Math.ceil(a.amount) + ' ' + (a.def.gives || a.type) + ' left in rock'); }
+    if (e.order?.phase==='mine') {
+      const a=getEnt(e.order.target);
+      if(a)notes.push('Extracting '+(a.def.gives||a.type));
+    }
     if (notes.length) html += `<div>${notes.join(' · ')}</div>`;
     if (e.def.dmg) html += `<div class="dim">Damage ${e.def.dmg} · Range ${e.def.range}</div>`;
     if (e.kind === 'unit' && e.carry) html += `<div>Cargo: ${e.carry} ${e.carryType}</div>`;
@@ -328,6 +349,7 @@ function updateHUD() {
 /* ---------------- keyboard ---------------- */
 
 function onKey(ev) {
+  if(menuOpen())return;
   if (researchOpen()) return;
   if (G && ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
     ev.preventDefault(); if (!ev.repeat) openResearch(); return;
@@ -335,7 +357,7 @@ function onKey(ev) {
   UI.keys[ev.key] = true;
   if (!G || ev.repeat && !ev.key.startsWith('Arrow')) return;
   const k = ev.key.toLowerCase();
-  if (k === 'escape') { if (UI.mode) UI.mode = null; else UI.sel = []; return; }
+  if (k === 'escape') { if (UI.mode) UI.mode = null; else if(UI.sel.length) UI.sel = []; else pauseMenu(); return; }
   if (k === 'p') { UI.paused = !UI.paused; $('paused').style.display = UI.paused ? 'flex' : 'none'; return; }
   if (k === ' ') {
     ev.preventDefault();
@@ -360,13 +382,18 @@ function onKey(ev) {
 }
 
 function updateCamera(dt) {
-  const sp = 900 / cam.zoom * dt, m = UI.mouse, edge = 10;
+  const sp = 900 * settings.scroll / cam.zoom * dt, m = UI.mouse;
+  // Keep an active gutter outside the HUD and a wider approach in open space.
+  const edge = clamp(VH*.045,24,54);
+  const pan = (pos,extent) => clamp((pos-extent+edge)/(edge-7),0,1)-clamp((edge-pos)/(edge-7),0,1);
   let dx = 0, dy = 0;
   if (UI.keys.ArrowLeft) dx -= 1; if (UI.keys.ArrowRight) dx += 1;
   if (UI.keys.ArrowUp) dy -= 1; if (UI.keys.ArrowDown) dy += 1;
-  if (m.inWindow && !UI.drag && document.hasFocus()) {
-    if (m.x < edge) dx -= 1; else if (m.x > VW - edge) dx += 1;
-    if (m.y < edge) dy -= 1; else if (m.y > VH - edge) dy += 1;
+  if (settings.edge && m.inWindow && !m.control && !UI.drag && !UI.mmDrag && !UI.paused && !G.over && document.hasFocus()) {
+    dx ||= pan(m.x,VW);
+    dy ||= pan(m.y,VH);
+    const length=Math.max(1,Math.hypot(dx,dy));
+    dx/=length; dy/=length;
   }
   cam.x += dx * sp; cam.y += dy * sp; clampCam();
   const w = screenToWorld(m.x, m.y); m.wx = w.x; m.wy = w.y;

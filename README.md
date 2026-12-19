@@ -1,7 +1,15 @@
 # Starflight Conquerors
 
 A 3D real-time strategy game set in space. Mine asteroids, build a base, raise a fleet and wipe out the rival factions,
-while black holes, comets and solar flares rearrange the map around you.
+while black holes, comets and solar pulses rearrange the map around you.
+
+## Iridium and capital ships
+
+Click the lime Iridium counter to cycle through known free veins while keeping your selection. Right-click a vein with a Charter Miner Drone or Caravan Tug to haul 2 Ir per trip. Marrow Grubs grow into Bores and extract 0.25 Ir per second. A starting deposit holds 64 Ir. Scout for richer veins to sustain a large fleet.
+
+Battlecruisers, Windjammers and Maws cost 8 Ir each. Sovereigns, Leviathans and Worldeaters cost 32 Ir each. Cancel a queued ship to recover its resources.
+
+Move the cursor toward the top, bottom or sides of the game window to pan. The closer you get to the edge, the faster the camera travels.
 
 ## Running the game
 
@@ -23,7 +31,9 @@ The art work order, with what each file is and where it plugs in, is in [ASSET_R
 
 ## Playing
 
-Pick a faction, a map size, the number of rivals and their difficulty, then **Launch**.
+Choose **Play skirmish** to pick a faction, map size, rivals and difficulty. Open **Map settings** to change the layout or seed, then **Launch skirmish**.
+
+Open **Settings** on the home screen or from the in-game **Menu** to change render resolution, bloom, motion, edge scrolling, camera speed, menu music and effects volume. Zoom toward ships, mining operations, stars and rifts to hear their individual sounds. The original menu track *Outer Meridian* starts after interaction if the browser blocks autoplay. Preferences are stored locally when storage is available. Fullscreen is available on supported displays. Opening the in-game menu pauses the match until you resume.
 You win when every rival has no stations left. You lose when you have none.
 
 | Input | Action |
@@ -37,7 +47,7 @@ You win when every rival has no stations left. You lose when you have none.
 | Space | Jump to your main base |
 | Ctrl+1-9 / 1-9 | Save / recall a control group |
 | Tab | Open the tech tree. Esc returns to play |
-| P, Esc | Pause, cancel |
+| P, Esc | P pauses. Esc cancels the current command, clears selection or opens the pause menu. |
 
 ## Research and connected bases
 
@@ -95,7 +105,7 @@ Grubs burrow into asteroids and grow into stations; the Grub is consumed. Bores 
 - A shield generator projects a bubble that absorbs all damage to your ships and stations inside it.
   When it is drained it collapses, stays down for 20 to 24 seconds, then reboots at half strength and recharges.
   A shield that is not being hit recharges after 5 seconds.
-- Each faction has one supreme unit. It costs 1300 to 1500 ore and 800 to 900 crystal, takes 10 supply and two minutes to build,
+- Each faction has one supreme unit. It costs 1300 to 1500 ore, 800 to 900 crystal and 32 iridium, takes 10 supply and two minutes to build,
   and can break a defended base on its own.
 
 ## Suns, dust and debris
@@ -109,7 +119,7 @@ Grubs burrow into asteroids and grow into stations; the Grub is consumed. Bores 
 - **Debris fields**: neutral wreckage that harvesters can salvage for ore.
 - Hidden units (Drift Mines, burrowed Lurks) are only seen from very close, or by a Picket.
 
-The backdrop of nebulae, planets, a galaxy and bright stars is decoration and changes with the map seed.
+The map seed determines the distant scenery, including spiral galaxies, supernova filaments, planetary nebulae, star clusters, pulsar winds and passing comets. These background objects have no collision or damage. Interactive events have forecast chips and minimap markings. Reduced motion freezes the drifting sky.
 
 ## Space events
 
@@ -120,7 +130,7 @@ Dangerous events never start close to a starting base.
 | --- | --- |
 | Black hole | Crosses the map along a marked path. Pulls ships in, destroys what reaches the core, burns stations, and carries asteroids away to drop them as a new field where it evaporates |
 | Comet | Leaves a permanent trail of crystal across neutral space |
-| Solar flare | Damages ships that are not sheltering behind an asteroid or station |
+| Solar pulse | One random sun swells three times after an 18-second warning. The dashed ring marks maximum reach. The solid orange ring marks the current burning corona. |
 | Wormhole | Opens a temporary shortcut between two points |
 | Meteor shower | Bombards a marked band of the map |
 | Derelict hulk | Drifts in with 900 ore for whoever claims it |
@@ -187,6 +197,8 @@ All of these numbers are in `DIFFICULTY` in `js/config.js`.
 | `js/research-ui.js` | Research HUD and tech tree |
 | `tests/research.test.cjs` | Run with `node tests/research.test.cjs` from the project root |
 | `js/models.js` | Built-in 3D models, one builder per unit and station type (used from disk, or when a model file is missing) |
+| `js/menu.js` | Main menu, pause screen, local preferences and sound cues |
+| `js/sky.js` | Seeded deep sky, star clusters and distant comets |
 | `js/space.js` | Backdrop (nebulae, planets, galaxy, stars), suns and dust clouds |
 | `js/render.js` | three.js scene, asset loading, camera, lighting, bloom, effects, fog, HUD overlay, minimap |
 | `js/ui.js` | Mouse / keyboard input, selection, command card |
