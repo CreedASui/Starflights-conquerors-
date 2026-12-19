@@ -78,6 +78,9 @@ function aiThink(p) {
     else if (count(role.turret) < 3 && p.res.ore > 350) want = role.turret;
     else if (count(role.yard) < D.yards && p.res.ore > 800) want = role.yard;
   }
+  // Charter spends every ore it gets, so it holds back the fleet, spare workers and optional stations briefly to afford a sun collector
+  const sunSave = F.rule === 'grid' && G.time > 300 && G.time < 600 && G.suns.length && army.length >= 6 && count(role.sun) < 2 && !!aiSun(p, home, 5200);
+  if (sunSave && !essential) want = null;
   const wantDef = want && BUILDINGS[want];
   const wantOk = want && canAfford(p, wantDef.cost) && (!wantDef.requires || hasBuilding(p.id, wantDef.requires));
 
@@ -86,14 +89,14 @@ function aiThink(p) {
   else essential = aiBuildMarrow(p, { workers, blds, hqs, home, sup, count, safe, D });
 
   // --- workers
-  if (F.rule !== 'burrow' && !(want && essential && !wantOk && !oreNearby)) {      // no income left: every ore goes to the expansion
+  if (F.rule !== 'burrow' && !(want && essential && !wantOk && !oreNearby) && !(sunSave && harvesters.length >= 8)) {      // no income left: every ore goes to the expansion
     const goal = Math.min(D.workers, 12 * (dropoffs.length > 1 ? 2 : 1));
     for (const c of hqs) if (harvesters.length + c.queue.filter(q => q === F.worker).length < goal && c.queue.length < 1) cmdTrain(c, F.worker);
   }
 
   // --- fleet production (hold back while saving for something essential)
   const saving = F.rule === 'burrow' ? essential : (want && essential && !wantOk);
-  if (!saving) {
+  if (!saving && !sunSave) {
     let supremes = units.filter(u => u.def.supreme).length + blds.reduce((n, b) => n + b.queue.filter(q => q === role.supreme).length, 0);
     // the fleet is only allowed to grow at a set pace, so the AI cannot snowball far past a human player
     let fleetSup = army.reduce((n, u) => n + (u.def.supreme ? 0 : u.def.supply), 0) + blds.reduce((n, b) => n + b.queue.reduce((m, q) => m + (UNITS[q].dmg && !UNITS[q].supreme ? UNITS[q].supply * (UNITS[q].count || 1) : 0), 0), 0);
@@ -126,10 +129,10 @@ function aiThink(p) {
   if (D.abilities) aiSpecials(p, { army });
 
   // --- sun collectors: tap the nearest sun once the base is running
-  if (G.time > 240 && G.suns.length && F.rule !== 'burrow' && count(role.sun) < 2 && p.res.crystal < 500 && p.res.ore >= BUILDINGS[role.sun].cost.ore + 50) {
-    const sun = aiSun(p, home, 3600);
+  if (G.time > 240 && G.suns.length && F.rule !== 'burrow' && count(role.sun) < 2 && (F.rule === 'grid' ? G.time > 300 && army.length >= 6 && p.res.ore >= BUILDINGS[role.sun].cost.ore : p.res.crystal < 500 && p.res.ore >= BUILDINGS[role.sun].cost.ore + 50)) {
+    const sun = aiSun(p, home, 5200);
     if (sun && F.rule === 'grid') {
-      const builder = workers.find(m => !m.order) || workers.find(m => m.order.type === 'harvest' && !m.carry);
+      const builder = workers.find(m => !m.order) || workers.find(m => m.order.type === 'harvest' && !m.carry) || workers.find(m => m.order.type !== 'build');
       const a0 = Math.atan2(home.y - sun.y, home.x - sun.x);
       for (let i = 0; builder && i < 12; i++) {
         const a = a0 + (G.rand() - 0.5) * 2.4, d = SUN.corona + 50 + G.rand() * (SUN.ring - SUN.corona - 80);
@@ -259,7 +262,7 @@ function aiBuildCaravan(p, c) {
     } else if (t === 'ark') { anchor = u; minD = 0; maxD = 300; }
     else if (def.needsSun) {
       const sun = aiSun(p, home, 6000);
-      if (!sun) continue;
+      if (!sun) { pay(p, def.cost, -1); kill(u, 'quiet'); continue; }      // every sun is full: scrap it and take the ore back
       anchor = sun; minD = SUN.corona + 45; maxD = SUN.ring - 35;
     }
     if (anchor === u && roomFor(t, u.x, u.y)) { if (!cmdAbility([u], 'anchor')) continue; }
@@ -312,7 +315,8 @@ function aiBuildMarrow(p, c) {
     if (count('deepvein') < 1 && bores >= 7 && can('deepvein')) return ['deepvein', spot()];
     if (count('carapace') < 1 && G.time > 300 && can('carapace')) return ['carapace', spot()];
     if (G.time > 240 && G.suns.length && count('sunroot') < 2 && p.res.crystal < 500 && can('sunroot')) {      // tap a sun through one of its ember rocks
-      const sun = aiSun(p, home, 3600), er = sun && free(sun, null, SUN.ring);
+      const sun = aiSun(p, home, 5200);                 // the ember rock on the near side, so the Grub does not cross the corona
+      const er = sun && G.ents.filter(a => a.ember && !a.dead && canHost(a) && Math.hypot(a.x - sun.x, a.y - sun.y) <= SUN.ring).sort((a, b) => dist(a, home) - dist(b, home))[0];
       if (er && !sunError('sunroot', er.x, er.y)) return ['sunroot', er];
     }
     if (rock && liveBores < D.workers) return ['bore', rock];

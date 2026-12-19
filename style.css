@@ -70,7 +70,7 @@ h3 { margin-top: 16px; }
 .cmd.ab { border-color: #b08a3a; }
 .cmd.ab .key { background: #ffd27a; }
 .cmd.big { border-color: #ff8ad0; }
-#card { grid-auto-rows: 46px; }
+#card { grid-auto-rows: 40px; }
 #bottom { height: 200px; }
 
 /* Launch and in-match instruments */
@@ -217,3 +217,7 @@ select,input[type=text],.maps span,button { border-color:var(--line); background
 .cmd[title^="Toggle. Burrowed: invisible until an enemy is "] { --pic:url(assets/icons/burrow.png); }
 
 body:not(.flight-ready) #menu { visibility:hidden; }
+@media (min-width:821px) {
+  #card:has(> .cmd:nth-child(10)) { grid-auto-rows:40px; gap:5px; }
+  #card:has(> .cmd:nth-child(10)) .cmd:before { width:30px; height:30px; top:2px; }
+}

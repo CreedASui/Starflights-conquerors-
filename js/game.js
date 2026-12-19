@@ -264,13 +264,13 @@ function placeError(btype, x, y, pid, self) {   // self: the builder being order
     const a = hostAt(x, y);
     if (!a || (pid === G.human && !G.revealAll && !G.fog.explored[fogIndex(a.x, a.y)])) return 'Must be grown inside a free asteroid';
     if (G.ents.some(e => e.kind === 'unit' && e !== self && !e.dead && e.order && e.order.type === 'build' && e.order.host === a.id)) return 'That asteroid is already claimed';
-    if (d.needsSun) return sunError(btype, a.x, a.y);
+    if (d.needsSun) return sunError(btype, a.x, a.y, self);
     return null;
   }
   const m = d.radius + 20;
   if (x < m || y < m || x > G.size - m || y > G.size - m) return 'Cannot build there';
   if (pid === G.human && !G.revealAll && !G.fog.explored[fogIndex(x, y)]) return 'Cannot build in unexplored space';
-  const sunErr = sunError(btype, x, y); if (sunErr) return sunErr;
+  const sunErr = sunError(btype, x, y, self); if (sunErr) return sunErr;
   if (d.needsField && !fieldAt(pid, x, y)) return 'Must be placed inside your power field';
   if (!roomFor(btype, x, y)) return 'Cannot build there';
   if (claimed(x, y, d.radius + 10)) return 'Cannot build there';
@@ -305,7 +305,7 @@ function cmdMove(units, x, y, attackMove) {
   const slots = formation(units, x, y);
   units.forEach((u, i) => {
     const s = slots[i], px = clamp(s.x, 10, G.size - 10), py = clamp(s.y, 10, G.size - 10);
-    setOrder(u, { type: attackMove && u.def.dmg ? 'amove' : 'move', x: px, y: py });
+    setOrder(u, { type: attackMove && (u.def.dmg || u.def.support) ? 'amove' : 'move', x: px, y: py });
   });
 }
 function cmdAttack(units, target) {
@@ -387,13 +387,14 @@ function cmdAbility(ents, key, target) {
     if (A.cost && !canAfford(p, A.cost)) { err = 'Not enough crystal'; continue; }
     switch (key) {
       case 'brace': case 'burrow':
+        if (!e.braced && e.order && (e.order.type === 'move' || (key === 'burrow' && e.order.type === 'amove'))) e.order = null;   // digging in ends the trip
         e.switchT = A.switchTime; e.switchKind = 'brace'; e.moving = false;
         break;
       case 'anchor':
         if (e.kind === 'unit') {
           const m = e.def.radius + 20;
           if (!roomFor(e.def.deploysTo, e.x, e.y) || e.x < m || e.y < m || e.x > G.size - m || e.y > G.size - m) { err = 'No room to anchor here'; continue; }
-          const sunErr = sunError(e.def.deploysTo, e.x, e.y); if (sunErr) { err = sunErr; continue; }
+          const sunErr = sunError(e.def.deploysTo, e.x, e.y, e); if (sunErr) { err = sunErr; continue; }
           setOrder(e, null); e.switchT = A.anchorTime;
         } else {
           while (e.queue.length) cmdCancelLast(e);
@@ -462,6 +463,7 @@ function finishSwitch(e) {
   else if (kind === 'anchor') {
     if (e.kind === 'unit') {
       if (!roomFor(e.def.deploysTo, e.x, e.y)) { if (e.owner === G.human) say('No room to anchor here'); return; }
+      const sunErr = sunError(e.def.deploysTo, e.x, e.y, e); if (sunErr) { if (e.owner === G.human) say(sunErr); return; }
       morph(e, 'building', e.def.deploysTo);
       if (e.owner === G.human) say(e.def.name + ' anchored');
     } else morph(e, 'unit', e.def.packsTo);
@@ -512,7 +514,7 @@ function acquire(e, range) {
   let best = null, bs = Infinity;
   for (const o of near(e.x, e.y, range + 60)) {
     if (o.owner < 0 || o.owner === e.owner || o.dead || hiddenFrom(o, e)) continue;
-    const d = dist(e, o) - o.r; if (d > range) continue;
+    const d = dist(e, o) - o.r; if (d > range || d < (e.def.minRange || 0)) continue;
     const s = d + (o.def.dmg && !o.def.lowThreat ? 0 : 250);       // shoot back at real threats first
     if (s < bs) { bs = s; best = o; }
   }
@@ -586,14 +588,14 @@ function fire(src, t, rate) {
   if (d.weapon === 'laser') {
     const targets = [t];
     if (d.salvo) {                                 // several beams, each at a different target in range
-      const others = near(src.x, src.y, d.range + 60).filter(o => o !== t && o.owner >= 0 && o.owner !== src.owner && dist(src, o) - o.r <= d.range);
+      const others = near(src.x, src.y, d.range + 60).filter(o => o !== t && o.owner >= 0 && o.owner !== src.owner && !hiddenFrom(o, src) && dist(src, o) - o.r <= d.range);
       others.sort((a, b) => dist(src, a) - dist(src, b));
       for (const o of others) { if (targets.length >= d.salvo) break; targets.push(o); }
     }
     for (const o of targets) {
       addFx('laser', src.x, src.y, { x2: o.x, y2: o.y, color: G.players[src.owner].color, life: 0.12, wide: d.supreme });
-      damage(o, hitDmg(o), src);
-      if (d.lifesteal) src.hp = Math.min(src.maxHp, src.hp + hitDmg(o) * d.lifesteal);
+      const dealt = damage(o, hitDmg(o), src) || 0;                      // hull damage actually done
+      if (d.lifesteal) src.hp = Math.min(src.maxHp, src.hp + dealt * d.lifesteal);
     }
   } else {
     G.shots.push({ x: src.x, y: src.y, tid: t.id, speed: d.shotSpeed, dmg, owner: src.owner, srcId: src.id, kind: d.weapon, tx: t.x, ty: t.y, splash: d.splash || 0 });
@@ -637,6 +639,7 @@ function damage(t, amt, src, pierce) {
       return;
     }
   }
+  const dealt = Math.min(t.hp, amt * takenMult(t));
   t.hp -= amt * takenMult(t); t.lastHit = G.time;
   addFx('hit', t.x + (G.rand() - 0.5) * t.r, t.y + (G.rand() - 0.5) * t.r, { life: 0.25 });
   const p = G.players[t.owner];
@@ -644,8 +647,9 @@ function damage(t, amt, src, pierce) {
     if (p.id === G.human && (!p.alert || G.time - p.alert.time > 12)) say('Your forces are under attack!');
     p.alert = { x: t.x, y: t.y, time: G.time };
   }
-  if (t.hp <= 0) { kill(t); return; }
+  if (t.hp <= 0) { kill(t); return dealt; }
   if (src && !src.dead && t.kind === 'unit' && t.def.dmg && t.def.weapon !== 'fuse' && !t.order && !t.braced) t.order = { type: 'attack', target: src.id, auto: true };
+  return dealt;
 }
 // mode: undefined = explode and leave a wreck, 'nowreck' = explode only, 'quiet' = just vanish
 function kill(e, mode) {
@@ -672,7 +676,11 @@ function engage(u, t, dt) {
     const dd = dist(u, t) - t.r, R = u.def.range * ABILITIES.brace.rangeMult;
     if (!u.braced) { if (dd > R * 0.92) moveTo(u, t.x, t.y, dt, 0, t.id); else { u.moving = false; cmdAbility([u], 'brace'); } return; }
     if (dd > R + 20) { cmdAbility([u], 'brace'); return; }
-    if (dd < u.def.minRange) { u.moving = false; return; }
+    if (dd < u.def.minRange) {                     // too close to shell: look for something farther away
+      u.moving = false;
+      if (u.order && u.order.auto) u.order = null; else if (u.order && u.order.type === 'amove') u.order.tid = 0;
+      return;
+    }
   }
   const d = dist(u, t) - t.r;
   if (d > rangeOf(u)) { if (!u.braced) moveTo(u, t.x, t.y, dt, 0, t.id); }
@@ -742,12 +750,13 @@ function updateUnit(u, dt) {
       const t = o.tid && getEnt(o.tid);
       if (t) engage(u, t, dt);
       else if (u.braced && d.braceOnly) cmdAbility([u], 'brace');            // artillery packs up by itself
+      else if (u.braced && d.ambush) cmdAbility([u], 'burrow');
       else if (!u.braced && moveTo(u, o.x, o.y, dt)) u.order = null;
       break;
     }
     case 'attack': {
       const t = getEnt(o.target);
-      if (!t || !d.dmg) { u.order = null; break; }
+      if (!t || !d.dmg || hiddenFrom(t, u)) { u.order = null; break; }       // a target that hides is lost
       if (o.auto && dist(u, t) - t.r > (u.braced ? rangeOf(u) : d.sight * 1.4)) { u.order = null; break; }
       engage(u, t, dt);
       break;
@@ -808,7 +817,7 @@ function updateUnit(u, dt) {
       const bd = BUILDINGS[o.btype], p = G.players[u.owner];
       if (o.host) {                                // Marrow: burrow into the asteroid
         const a = getEnt(o.host);
-        if (!a || !canHost(a)) { u.order = null; pay(p, bd.cost, -1); if (u.owner === G.human) say('That asteroid is no longer free'); break; }
+        if (!a || !canHost(a) || (bd.needsSun && sunError(o.btype, a.x, a.y, u))) { u.order = null; pay(p, bd.cost, -1); if (u.owner === G.human) say('That asteroid is no longer free'); break; }
         if (moveTo(u, a.x, a.y, dt, a.r + u.r + 8, a.id)) {
           const b = spawn('building', o.btype, u.owner, a.x, a.y);
           b.hp = b.maxHp * 0.1; b.host = a.id; a.host = b.id;
@@ -819,7 +828,7 @@ function updateUnit(u, dt) {
       }
       if (moveTo(u, o.x, o.y, dt, bd.radius + u.r + 12)) {
         u.order = null;                            // (cost already paid when the order was given)
-        if (roomFor(o.btype, o.x, o.y) && (!bd.needsField || fieldAt(u.owner, o.x, o.y))) {
+        if (roomFor(o.btype, o.x, o.y) && (!bd.needsField || fieldAt(u.owner, o.x, o.y)) && !sunError(o.btype, o.x, o.y, u)) {
           const b = spawn('building', o.btype, u.owner, o.x, o.y);
           b.hp = b.maxHp * 0.1;
           addFx('ring', o.x, o.y, { size: bd.radius, life: 0.6, color: p.color });
@@ -886,6 +895,7 @@ function updateBuilding(b, dt) {
   if (d.dmg) {
     b.cd = Math.max(0, b.cd - dt);
     let t = b.aim && getEnt(b.aim);
+    if (t && hiddenFrom(t, b)) t = null;
     if (t && dist(b, t) - t.r > d.range) t = null;
     if (!t && (b.acqT -= dt) <= 0) { b.acqT = 0.3; t = acquire(b, d.range); }
     b.aim = t ? t.id : null;

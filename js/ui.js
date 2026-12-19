@@ -245,7 +245,7 @@ function updateHUD() {
     if (e.markedUntil > G.time) notes.push('<span style="color:#ff7a6a">Marked (+25% damage taken)</span>');
     if (e.slowUntil > G.time) notes.push('<span style="color:#ff7a6a">Becalmed</span>');
     if (e.kind === 'unit' && G.clouds.length && inCloud(e)) notes.push('In dust cloud (-30% damage taken)');
-    if (e.def.sunYield && e.kind === 'building') notes.push(sunAt(e.x, e.y) ? '+' + e.def.sunYield + ' crystal per second' : '<span style="color:#ff7a6a">Not close enough to a sun</span>');
+    if (e.def.sunYield && e.kind === 'building') notes.push(!sunAt(e.x, e.y) ? '<span style="color:#ff7a6a">Not close enough to a sun</span>' : e.built && e.powered && !(e.switchT > 0) ? '+' + e.def.sunYield + ' crystal per second' : 'Not collecting yet');
     if (e.switchT > 0) notes.push('Switching ' + Math.ceil(e.switchT) + ' s');
     if (e.husk) notes.push('Husk (rock is empty)');
     if (e.offUntil > G.time && e.def.dmg) notes.push('Weapons offline');

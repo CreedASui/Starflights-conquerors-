@@ -17,6 +17,7 @@ function initEvents(mode, seed) {
 const farFromStarts = (x, y, d) => G.starts.every(s => Math.hypot(s.x - x, s.y - y) >= d);
 const inMap = (x, y, m) => x >= m && y >= m && x <= G.size - m && y <= G.size - m;
 function clearOfObstacles(x, y, r) {
+  if (G.suns.some(s => Math.hypot(s.x - x, s.y - y) < SUN.ring + r)) return false;
   for (const e of near(x, y, r + 80)) if (e.kind !== 'unit' && Math.hypot(e.x - x, e.y - y) < e.r + r) return false;
   return true;
 }
@@ -64,7 +65,7 @@ const EVENT_IMPL = {
           if (d < C.pull) { const s = C.pullSpeed * (1 - d / C.pull) * dt; e.x += dx / d * s; e.y += dy / d * s; }
         } else if (e.kind === 'building') {
           if (d < C.burnR + e.r) damage(e, C.burn * dt / takenMult(e), null, true);   // gravity ignores shields
-        } else if (d < C.capture && !e.host && !e.held) {
+        } else if (d < C.capture && !e.host && !e.held && !e.ember) {      // a sun keeps its ember rocks
           if (e.amount < C.swallowBelow || e.type === 'wreck') { kill(e); addFx('ring', e.x, e.y, { size: 20, life: 0.4, color: '#c06bff', shrink: true }); }
           else { e.held = true; e.orbA = Math.atan2(e.y - ev.y, e.x - ev.x); ev.rocks.push(e.id); }
         }
