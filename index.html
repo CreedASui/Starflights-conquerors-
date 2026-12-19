@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starflight Conquerors</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div id="topbar">
+    <span class="res"><i class="ico ore"></i><b id="ore">0</b> Ore</span>
+    <span class="res"><i class="ico crystal"></i><b id="crystal">0</b> Crystal</span>
+    <span class="res"><i class="ico sup"></i><b id="supply">0 / 0</b> Supply</span>
+    <span class="res"><b id="clock">0:00</b></span>
+    <button id="quit">Menu</button>
+  </div>
+  <div id="msgs"></div>
+  <div id="bottom">
+    <canvas id="minimap" width="170" height="170"></canvas>
+    <div id="info"></div>
+    <div id="card"></div>
+  </div>
+</div>
+
+<div id="paused" class="overlay clear"><h2>Paused</h2></div>
+
+<div id="menu" class="overlay">
+  <div class="panel">
+    <h1>Starflight Conquerors</h1>
+    <p class="tag">Mine the asteroids. Build your stations. Conquer the sector.</p>
+    <h3>Map size</h3>
+    <div class="row maps">
+      <label><input type="radio" name="map" value="small"><span>Small</span></label>
+      <label><input type="radio" name="map" value="medium" checked><span>Medium</span></label>
+      <label><input type="radio" name="map" value="large"><span>Large</span></label>
+      <label><input type="radio" name="map" value="huge"><span>Huge</span></label>
+    </div>
+    <div class="row">
+      <label class="field">Opponents <select id="aiCount"></select></label>
+      <label class="field">Difficulty
+        <select id="difficulty"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select>
+      </label>
+    </div>
+    <button id="start">Launch</button>
+    <h3>Controls</h3>
+    <ul class="help">
+      <li><b>Left click / drag</b> select · <b>double-click</b> all of a type · <b>Shift</b> add</li>
+      <li><b>Right click</b> move, attack, harvest an asteroid, or set a rally point</li>
+      <li><b>A</b> attack-move · <b>S</b> stop · letter on each button is its hotkey</li>
+      <li><b>Arrows / screen edge</b> scroll · <b>wheel</b> zoom · <b>Space</b> jump to base</li>
+      <li><b>Ctrl+1-9</b> save group · <b>1-9</b> recall · <b>P</b> pause · <b>Esc</b> cancel</li>
+    </ul>
+  </div>
+</div>
+
+<div id="end" class="overlay clear">
+  <div class="panel small">
+    <h1 id="endTitle">Victory</h1>
+    <p id="endText"></p>
+    <div class="row"><button id="toMenu">Main menu</button><button id="keepWatching" class="ghost">Keep watching</button></div>
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

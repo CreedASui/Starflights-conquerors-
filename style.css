@@ -1,0 +1,59 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #05070d; color: #dbe6f5;
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; user-select: none; }
+#game { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+#hud { display: none; }
+
+#topbar { position: fixed; top: 0; left: 0; right: 0; height: 36px; display: flex; align-items: center; justify-content: center; gap: 28px;
+  background: linear-gradient(#0d1524ee, #0d152499); border-bottom: 1px solid #24405f; }
+.res { display: inline-flex; align-items: center; gap: 7px; color: #8fa6c2; }
+.res b { color: #fff; font-variant-numeric: tabular-nums; min-width: 2ch; }
+.ico { width: 12px; height: 12px; display: inline-block; }
+.ico.ore { background: #b59a7a; border-radius: 3px; }
+.ico.crystal { background: #52d9ff; transform: rotate(45deg); }
+.ico.sup { background: #78ffdc; border-radius: 50%; }
+#quit { position: absolute; right: 10px; top: 5px; }
+
+#msgs { position: fixed; top: 48px; left: 0; right: 0; text-align: center; pointer-events: none; color: #ffe9a8; text-shadow: 0 1px 3px #000; font-size: 15px; }
+
+#bottom { position: fixed; left: 0; right: 0; bottom: 0; height: 190px; display: flex; gap: 12px; padding: 10px;
+  background: linear-gradient(#0d1524cc, #0a101cf5); border-top: 1px solid #24405f; }
+#minimap { width: 170px; height: 170px; border: 1px solid #2b5a8a; background: #070b14; flex: none; cursor: pointer; }
+#info { flex: 1; min-width: 0; padding: 4px 8px; overflow: hidden; }
+#info .name { font-size: 18px; font-weight: 600; margin-bottom: 2px; }
+.dim { color: #7f93ad; }
+#card { width: 396px; flex: none; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 52px; gap: 6px; align-content: start; }
+
+button { font: inherit; color: #dbe6f5; background: #16263c; border: 1px solid #2b5a8a; border-radius: 4px; padding: 4px 12px; cursor: pointer; }
+button:hover { background: #1f3757; border-color: #4aa8ff; }
+button.ghost { background: transparent; }
+.cmd { position: relative; padding: 4px 6px 4px 30px; text-align: left; display: flex; flex-direction: column; justify-content: center; line-height: 1.2; }
+.cmd .key { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; line-height: 18px; text-align: center;
+  font-size: 11px; font-weight: 700; color: #0a101c; background: #7fd4ff; border-radius: 3px; }
+.cmd .lbl { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmd .sub { font-size: 11px; color: #8fa6c2; white-space: nowrap; }
+.cmd.off { opacity: 0.45; }
+.cmd.on { border-color: #5dff8a; background: #17402a; }
+
+.overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 10;
+  background: radial-gradient(circle at 50% 30%, #14243d, #05070d 70%); }
+.overlay.clear { display: none; background: #05070daa; }
+#paused { pointer-events: none; }
+.panel { width: min(560px, 92vw); padding: 28px 32px; background: #0d1524; border: 1px solid #24405f; border-radius: 8px; text-align: center; }
+.panel.small { width: min(420px, 92vw); }
+h1 { margin: 0 0 4px; font-size: 34px; letter-spacing: 1px; color: #fff; }
+h1.win { color: #5dff8a; } h1.lose { color: #ff5a4a; }
+h2 { font-size: 40px; letter-spacing: 6px; }
+h3 { margin: 22px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 2px; color: #7f93ad; }
+.tag { margin: 0; color: #8fa6c2; }
+.row { display: flex; gap: 10px; justify-content: center; margin-top: 12px; }
+.maps label { flex: 1; cursor: pointer; }
+.maps input { position: absolute; opacity: 0; }
+.maps span { display: block; padding: 10px 0; border: 1px solid #2b5a8a; border-radius: 4px; background: #16263c; }
+.maps input:checked + span { background: #1d4a7a; border-color: #7fd4ff; color: #fff; }
+.field { display: flex; flex-direction: column; gap: 4px; flex: 1; text-align: left; color: #8fa6c2; font-size: 12px; }
+select { font: inherit; color: #dbe6f5; background: #16263c; border: 1px solid #2b5a8a; border-radius: 4px; padding: 7px; }
+#start { margin-top: 20px; width: 100%; padding: 12px; font-size: 17px; font-weight: 600; background: #1d6a3c; border-color: #5dff8a; }
+#start:hover { background: #258a4d; }
+.help { margin: 0; padding: 0; list-style: none; text-align: left; color: #8fa6c2; font-size: 12.5px; }
+.help li { padding: 2px 0; } .help b { color: #dbe6f5; }
