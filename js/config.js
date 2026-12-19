@@ -449,13 +449,13 @@ const EVENTS = {
 ------------------------------------------------------------------- */
 const LIGHTING = {
   background: '#03050b',
-  exposure: 1.0,                       // overall brightness
-  skyColor: '#9fb6ff', groundColor: '#1a1026', ambient: 0.42,     // soft fill light from above / below
-  sunColor: '#fff1d6', sun: 1.25, sunDir: [-0.5, 1, 0.35],          // the main star: colour, strength, direction (x, up, z)
-  rimColor: '#5f8bff', rim: 0.55,                                   // cool back light that outlines hulls
+  exposure: 0.83, shadows: true, bloomStrength: 0.37, bloomRadius: 0.32, bloomThreshold: 1.28,                       // overall brightness
+  skyColor: '#9fb6ff', groundColor: '#1a1026', ambient: .76,     // soft fill light from above / below
+  sunColor: '#fff1d6', sun: 1.52, sunDir: [-0.85, 1, 0.44],          // the main star: colour, strength, direction (x, up, z)
+  rimColor: '#5f8bff', rim: 1.06,                                   // cool back light that outlines hulls
   explosionColor: '#ffb060', explosionLight: 2.2,                   // flash cast on nearby ships by explosions
   shieldOpacity: 0.11,
-  nebula: 0.55,                                                     // strength of the nebulae and colour washes in the backdrop
+  nebula: 0.11,                                                     // strength of the nebulae and colour washes in the backdrop
   sunGlow: 1.1,                                                     // light a map sun casts on ships near it
   borderColor: '#2b5a8a',
   fov: 40, camDistance: 1500, camTilt: 1.0,                         // camera: field of view, distance at zoom 1, tilt in radians (1.57 = straight down)
@@ -471,4 +471,76 @@ const LIGHTING = {
    "python3 -m http.server"; opening index.html directly shows placeholders.)
 ------------------------------------------------------------------- */
 const MODEL_FILES = {
+  aegis: 'assets/models/aegis.glb',
+  ark: 'assets/models/ark.glb',
+  ark_p: 'assets/models/ark_p.glb',
+  bore: 'assets/models/bore.glb',
+  brood: 'assets/models/brood.glb',
+  carapace: 'assets/models/carapace.glb',
+  chartroom: 'assets/models/chartroom.glb',
+  chartroom_p: 'assets/models/chartroom_p.glb',
+  command: 'assets/models/command.glb',
+  cradle: 'assets/models/cradle.glb',
+  cruiser: 'assets/models/cruiser.glb',
+  crystal: 'assets/models/crystal.glb',
+  crystal_1: 'assets/models/crystal_1.glb',
+  crystal_2: 'assets/models/crystal_2.glb',
+  crystal_3: 'assets/models/crystal_3.glb',
+  crystal_4: 'assets/models/crystal_4.glb',
+  crystal_5: 'assets/models/crystal_5.glb',
+  crystal_6: 'assets/models/crystal_6.glb',
+  cutter: 'assets/models/cutter.glb',
+  deepvein: 'assets/models/deepvein.glb',
+  driftmine: 'assets/models/driftmine.glb',
+  fighter: 'assets/models/fighter.glb',
+  foundry: 'assets/models/foundry.glb',
+  foundry_p: 'assets/models/foundry_p.glb',
+  frigate: 'assets/models/frigate.glb',
+  fuse: 'assets/models/fuse.glb',
+  grub: 'assets/models/grub.glb',
+  gunraft: 'assets/models/gunraft.glb',
+  gunraft_p: 'assets/models/gunraft_p.glb',
+  harpooner: 'assets/models/harpooner.glb',
+  hauler: 'assets/models/hauler.glb',
+  hauler_p: 'assets/models/hauler_p.glb',
+  heartrock: 'assets/models/heartrock.glb',
+  hulk: 'assets/models/hulk.glb',
+  lab: 'assets/models/lab.glb',
+  lancer: 'assets/models/lancer.glb',
+  larva: 'assets/models/larva.glb',
+  leech: 'assets/models/leech.glb',
+  leviathan: 'assets/models/leviathan.glb',
+  lurk: 'assets/models/lurk.glb',
+  maw: 'assets/models/maw.glb',
+  miner: 'assets/models/miner.glb',
+  mite: 'assets/models/mite.glb',
+  ore: 'assets/models/ore.glb',
+  ore_1: 'assets/models/ore_1.glb',
+  ore_2: 'assets/models/ore_2.glb',
+  ore_3: 'assets/models/ore_3.glb',
+  ore_4: 'assets/models/ore_4.glb',
+  ore_5: 'assets/models/ore_5.glb',
+  ore_6: 'assets/models/ore_6.glb',
+  picket: 'assets/models/picket.glb',
+  reactor: 'assets/models/reactor.glb',
+  refinery: 'assets/models/refinery.glb',
+  shard: 'assets/models/shard.glb',
+  shipyard: 'assets/models/shipyard.glb',
+  skiff: 'assets/models/skiff.glb',
+  solar: 'assets/models/solar.glb',
+  sovereign: 'assets/models/sovereign.glb',
+  sower: 'assets/models/sower.glb',
+  spine: 'assets/models/spine.glb',
+  squall: 'assets/models/squall.glb',
+  sunroot: 'assets/models/sunroot.glb',
+  sunsail: 'assets/models/sunsail.glb',
+  sunsail_p: 'assets/models/sunsail_p.glb',
+  tug: 'assets/models/tug.glb',
+  turret: 'assets/models/turret.glb',
+  veil: 'assets/models/veil.glb',
+  veil_p: 'assets/models/veil_p.glb',
+  warden: 'assets/models/warden.glb',
+  windjammer: 'assets/models/windjammer.glb',
+  worldeater: 'assets/models/worldeater.glb',
+  wreck: 'assets/models/wreck.glb',
 };
