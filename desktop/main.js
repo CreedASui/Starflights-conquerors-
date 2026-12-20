@@ -6,6 +6,14 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 
 const ROOT = path.join(__dirname, '..');
+
+// Graphics: on laptops with two graphics chips, ask for the fast one (Chromium otherwise starts on the power-saving
+// chip). Vertical sync stays on; the frame-rate limit and the quality presets are in the game's own Settings.
+// The game also asks WebGL for 'high-performance' itself and stops drawing while the window is hidden, which is
+// why backgroundThrottling can stay off below (a match keeps running when the window is minimised).
+// If Chromium ends up drawing without a graphics card (blocklisted or crashed driver), the menu says so (see __shell below).
+// (No other Chromium switches: the remaining candidates are either already the default or can crash old drivers.)
+app.commandLine.appendSwitch('force_high_performance_gpu');
 protocol.registerSchemesAsPrivileged([{ scheme: 'game', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
 let win = null;
@@ -81,9 +89,26 @@ function checkForUpdates() {
   setInterval(check, 2 * 60 * 60 * 1000);
 }
 
+// The page talks to the shell through its own address, so no preload script is needed and the window keeps its sandbox:
+//   game://app/__shell/status      -> { software, fullscreen }  (software = no usable graphics card, Chromium draws on the CPU)
+//   game://app/__shell/fullscreen  -> toggles the window's own fullscreen (the same as F11), so Esc stays a game key
+// Only the "software" states count: a real card without WebGL 2 reports webgl2 'unavailable_off', and a switched-off
+// feature is 'disabled_off'; neither means the game is drawn on the CPU.
+function softwareRendering() {
+  const s = app.getGPUFeatureStatus() || {};
+  return ['webgl', 'webgl2', 'gpu_compositing'].some(k => /software/.test(String(s[k] || '')));
+}
+function shellReply(name) {
+  if (name === 'fullscreen' && win && !win.isDestroyed()) win.setFullScreen(!win.isFullScreen());
+  const body = { software: softwareRendering(), fullscreen: !!(win && !win.isDestroyed() && win.isFullScreen()) };
+  return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+}
+
 app.whenReady().then(() => {
   protocol.handle('game', req => {
     const rel = decodeURIComponent(new URL(req.url).pathname);
+    const shell = /^\/__shell\/(status|fullscreen)$/.exec(rel);
+    if (shell) return shellReply(shell[1]);
     const file = path.normalize(path.join(ROOT, rel));
     if (file !== ROOT && !file.startsWith(ROOT + path.sep)) return new Response('Not found', { status: 404 });   // never serve files outside the game folder
     return net.fetch(pathToFileURL(file).toString());

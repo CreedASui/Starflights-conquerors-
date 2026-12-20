@@ -180,26 +180,32 @@ function resetSpace() {
 }
 
 // called every frame
+const sunOrder = { list: [], x: 0, y: 0, g: null }, sunTint = new WeakMap();
 function syncSpace() {
-  if (!sunLights.length) {                         // a fixed set of lights, so shaders never need rebuilding
-    for (let i = 0; i < 3; i++) { const l = new THREE.PointLight('#ffd9a0', 0, SUN.ring * 4.5, 1.6); scene.add(l); sunLights.push(l); }
-  }
-  if (spaceFor !== G) { resetSpace(); spaceGroup = buildSpace(); scene.add(spaceGroup); spaceFor = G; }
-  const t = performance.now() / 1000;
+  if (!sunLights.length) ensureSunLights();         // a fixed set of lights (how many are lit is the quality preset's), so shaders never need rebuilding
+  if (spaceFor !== G) { resetSpace(); spaceGroup = buildSpace(); scene.add(spaceGroup); spaceFor = G; sunOrder.g = null; }
+  // The scenery runs on the game clock: it stops with the match (pause, menus) and with Motion: Reduced,
+  // and turns at the same speed on every display.
+  const t = reducedMotion.matches ? 0 : G.time;
   for (const a of spaceAnim) {
     if (a.kind === 'star') a.o.scale.setScalar(1+EVENTS.flare.growth*(a.star.pulse||0));
-    else if (a.kind === 'turn') a.o.rotation.z += a.rate * 0.016;
+    else if (a.kind === 'turn') a.o.rotation.z = (a.z0 ??= a.o.rotation.z) + a.rate * 0.96 * t;
     else if (a.kind === 'spin') a.o.rotation.y = t * a.rate;
     else if (a.kind === 'twinkle') a.o.material.opacity = a.base * (0.75 + 0.25 * Math.sin(t * a.rate + a.ph));
     else if (a.kind === 'pulse') { const k = 1 + 0.05 * Math.sin(t * a.rate + a.ph); a.o.scale.set(k, k, 1); }
   }
-  // the three suns nearest the camera light the ships around them
-  const near3 = G.suns.slice().sort((a, b) => Math.hypot(a.x - cam.x, a.y - cam.y) - Math.hypot(b.x - cam.x, b.y - cam.y));
-  sunLights.forEach((l, i) => {
-    const s = near3[i];
-    if (!s) { l.intensity = 0; return; }
-    l.color.set(`hsl(${s.hue},100%,75%)`); l.position.set(s.x, 120, s.y); l.intensity = LIGHTING.sunGlow*(1+2*(s.pulse||0));
-  });
+  // the suns nearest the camera light the ships around them (re-sorted only after the camera has moved a fair way)
+  const o = sunOrder;
+  if (o.g !== G || o.list.length !== G.suns.length || Math.abs(cam.x - o.x) + Math.abs(cam.y - o.y) > 100) {
+    o.g = G; o.x = cam.x; o.y = cam.y;
+    o.list = G.suns.slice().sort((a, b) => Math.hypot(a.x - cam.x, a.y - cam.y) - Math.hypot(b.x - cam.x, b.y - cam.y));
+  }
+  for (let i = 0; i < sunLights.length; i++) {
+    const l = sunLights[i], s = o.list[i];
+    if (!s || !l.parent) { l.intensity = 0; continue; }
+    let tint = sunTint.get(s); if (!tint) sunTint.set(s, tint = new THREE.Color(`hsl(${s.hue},100%,75%)`));
+    l.color.copy(tint); l.position.set(s.x, 120, s.y); l.intensity = LIGHTING.sunGlow*(1+2*(s.pulse||0));
+  }
 }
 
 /* ---------------- 2D helpers used by render.js ---------------- */

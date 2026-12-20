@@ -5,8 +5,8 @@ let optics;
 function invalidateHistory(){if(optics)optics.valid=false;}
 function resizeOptics(w,h){
   if(!optics)return;
-  const o=optics,taa=settings.temporal&&!reducedMotion.matches;
-  const samples=taa||qualityLevel()===0||w*h>4000000?0:o.samples;
+  const o=optics,taa=Q.temporal&&!reducedMotion.matches;
+  const samples=taa||w*h>4000000?0:o.samples;
   if(samples!==o.color.samples){
     o.color.dispose();o.color.samples=samples;
   }
@@ -113,7 +113,7 @@ function installOptics(scenePass,msaa){
   const vp=new THREE.Matrix4(),original=new THREE.Matrix4();
   scenePass.render=(r,write,read)=>{
     const u=resolve.uniforms;
-    const temporal=!!G&&settings.temporal&&!reducedMotion.matches;
+    const temporal=!!G&&Q.temporal&&!reducedMotion.matches;
     const proj=camera3.projectionMatrix;
     original.copy(proj);
     if(temporal){
@@ -127,7 +127,7 @@ function installOptics(scenePass,msaa){
       u.eye.value.set(1/proj.elements[0],1/proj.elements[5]);
       u.reuse.value=temporal&&o.valid;
       u.previous.value=u.reuse.value?history.texture:null;
-      u.occlusion.value=settings.occlusion;
+      u.occlusion.value=Q.occlusion;
       u.depthMap.value=color.depthTexture;
       collectOptics(u);
       draw(r,write,color);
@@ -146,7 +146,7 @@ function collectOptics(u){
   if(!G)return;
   const motion=!reducedMotion.matches;
   u.clock.value=motion?G.time:0;
-  if(settings.shafts){
+  if(Q.shafts){
     let best=Infinity;
     for(const s of G.suns){
       const d=Math.hypot(s.x-cam.x,s.y-cam.y);
@@ -157,7 +157,7 @@ function collectOptics(u){
       u.sunColor.value.setHSL(s.hue/360,.88,.62);
     }
   }
-  if(!motion||!settings.heat)return;
+  if(!motion||!Q.heat)return;
   const add=(p,r,power)=>{
     if(!p.s||r<4||p.x< -r||p.y< -r||p.x>VW+r||p.y>VH+r)return;
     u.jets.value[u.count.value++].set(p.x/VW,1-p.y/VH,r/(VW*u.pixel.value.x),power);

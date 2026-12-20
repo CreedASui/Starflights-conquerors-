@@ -123,7 +123,7 @@ function updateHullDetail(o,e,r){
     for(const [mesh,,mat] of state.parts)mesh.material=damageCoat(mat,step);
     state.damage=step;
   }
-  const cutoff=[25,16,11,7][qualityLevel()];
+  const cutoff=[25,16,11,7][Q.detail];
   const low=r<(state.low?cutoff+2:cutoff);
   if(low===state.low)return;
   state.low=low;
@@ -219,7 +219,7 @@ function updateRegion(){
 // Close-view details use the craft's projected axes. Draw after tonemapping
 // so lightweight particles, stencils and weld flashes do not need mesh draws.
 function closeDetails(e,r,t,along){
-  if(r<32||qualityLevel()<2||e.husk||e.switchT||e.built===false)return;
+  if(r<32||Q.detail<2||e.husk||e.switchT||e.built===false)return;
   const faction=e.def.faction,phase=e.id*1.755;
   if(faction==='charter'&&e.kind==='unit'&&r>82&&['cruiser','sovereign','frigate'].includes(e.type)){
     const p=along(.06*e.r,-.13*e.r),q=along(.32*e.r,-.13*e.r);

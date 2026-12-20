@@ -11,9 +11,11 @@ function setup(){
   const gun=pad.clone();gun.name='head';gun.position.x=.6;hull.add(gun);
   const ctx=vm.createContext({scene,THREE,G,reducedMotion:{matches:false},modelScale:()=>1,
     loadedModels:{command:hull},stationOnline:e=>e.online,isVisible:e=>!e.hidden});
+  const config=fs.readFileSync(path.join(__dirname,'../js/config.js'),'utf8');
+  vm.runInContext(config.match(/const LINKS = \{[\s\S]*?\n\};/)[0],ctx);
   vm.runInContext(source,ctx);
   const net=ctx.initConduits();
-  const batch=scene.children.find(m=>m.material.defines.CHARTER);
+  const batch=scene.children.find(m=>m.material.defines.STYLE===0);
   const station=(id,x)=>({id,x,y:0,r:20,type:'command',def:{radius:20},online:true,owner:0});
   const a=station(1,0),b=station(2,160);
   G.links=[{a,b}];net.sync();
@@ -21,28 +23,31 @@ function setup(){
 }
 test('ports seat inside offset hulls and ignore rotating weapons',()=>{
   const {batch,b,G,net}=setup();
-  const {portA,portB}=batch.geometry.attributes;
-  // The shoe sits .85 inside the pad and projects .86 socket radii.
-  for(const port of [portA,portB])assert.ok(Math.abs(port.getX(0)-(10-.85+.86*3.65))<.001);
-  for(const port of [portA,portB])assert.ok(Math.abs(port.getZ(0)-2)<.001);
-  assert.equal(batch.instanceColor.getZ(0),2);
+  const {ends,edge}=batch.geometry.attributes;
+  const reach=10-.85+.86*3.65;
+  assert.ok(Math.abs(ends.getX(0)-reach)<.001);
+  assert.ok(Math.abs(ends.getZ(0)-(160-reach))<.001);
+  assert.ok(Math.abs(ends.getY(0)-2)<.001);
+  assert.ok(Math.abs(ends.getW(0)-2)<.001);
+  assert.ok(Number.isFinite(edge.getX(0)));
   b.y=95;G.time=4;net.sync();
-  assert.equal(batch.instanceColor.getZ(0),4);
-  assert.equal(batch.instanceMatrix.getY(0),0);
-  const m=new THREE.Matrix4();batch.getMatrixAt(0,m);
-  assert.equal(m.elements[2],95);
+  assert.ok(ends.getW(0)>75);
 });
 test('new links start once, preserve existing joins and reconnect after shutdown',()=>{
   const {G,net,batch,a,b,station,ctx}=setup();
-  const ver=batch.instanceMatrix.version;
-  G.time=6;net.sync();assert.equal(batch.instanceMatrix.version,ver);
+  const {ends,life}=batch.geometry.attributes;
+  const ver=ends.version,born=life.getX(0);
+  G.time=6;net.sync();assert.equal(ends.version,ver);
+  net.advance(1);
   G.links=[{a:b,b:a},{a:b,b:station(3,290)}];net.sync();
-  assert.deepEqual([batch.instanceColor.getZ(0),batch.instanceColor.getZ(1)].sort(),[2,6]);
-  b.online=false;net.sync();assert.equal(batch.count,0);assert.ok(!batch.visible);
-  b.online=true;G.time=9;net.sync();assert.equal(batch.instanceColor.getZ(0),9);
-  a.hidden=true;net.sync();assert.equal(batch.count,1);
+  assert.equal(life.getX(0),born);assert.equal(life.getX(1),1);
+  b.online=false;G.links=[];net.sync();net.advance(3);net.sync();
+  assert.equal(net.stats().links,0);assert.ok(!batch.visible);
+  b.online=true;G.links=[{a,b},{a:b,b:station(3,290)}];net.sync();
+  assert.equal(life.getX(0),4);
+  a.hidden=true;net.sync();assert.equal(net.stats().links,1);
   ctx.reducedMotion.matches=true;net.sync();assert.equal(batch.material.uniforms.motion.value,0);
-  net.reset();assert.equal(batch.count,0);
+  net.reset();net.sync();assert.equal(net.stats().links,1);
 });
 
 test('permanent anchors survive shutdown and diagonal links use the actual socket centres',()=>{
@@ -54,24 +59,19 @@ test('permanent anchors survive shutdown and diagonal links use the actual socke
   const layout=ctx.stationAnchors(a,pad);
   assert.equal(rack.geometry,layout.geometry);
   const c=station(3,45);c.y=133;
-  G.links.unshift({a,b:c});net.sync();
-  const {portA,portB}=batch.geometry.attributes;
+  G.links=[...G.links,{a,b:c}];net.sync();
+  const {ends,edge}=batch.geometry.attributes;
   const endpoints=[];
   for(let i=0;i<2;i++){
-    const m=new THREE.Matrix4();batch.getMatrixAt(i,m);
-    const d=Math.hypot(m.elements[0],m.elements[2]);
-    for(const [attr,finish] of [[portA,false],[portB,true]]){
-      const v=new THREE.Vector3().fromBufferAttribute(attr,i);
-      v.x=finish?1-v.x/d:v.x/d;
-      v.applyMatrix4(m);
-      if(finish)v.sub(new THREE.Vector3(m.elements[0],0,m.elements[2]));
-      else endpoints.push(v);
-      assert.ok(layout.ports.some(p=>p.distanceTo(v)<.001));
-    }
+    const other=i===0?b:c;
+    const first=new THREE.Vector3(ends.getX(i),edge.getX(i),ends.getY(i));
+    const last=new THREE.Vector3(ends.getZ(i)-other.x,edge.getY(i),ends.getW(i)-other.y);
+    endpoints.push(first);
+    for(const v of [first,last])assert.ok(layout.ports.some(p=>p.distanceTo(v)<.001));
   }
   assert.ok(endpoints[0].distanceTo(endpoints[1])>1);
-  a.online=false;net.sync();
-  assert.equal(batch.count,0);
+  a.online=false;net.sync();net.advance(3);net.sync();
+  assert.equal(net.stats().links,0);
   assert.ok(rack.visible&&rack.parent===building);
   assert.equal(ctx.stationAnchors(a,pad),layout);
 });

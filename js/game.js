@@ -196,7 +196,7 @@ function spawn(kind, type, owner, x, y) {
     abReady: {}, offUntil: 0, hasteUntil: 0, guardUntil: 0, switchT: 0, powered: true,
   };
   if (kind === 'unit') setUnitFields(e);
-  else if (kind === 'building') setBuildingFields(e, false);
+  else if (kind === 'building') { setBuildingFields(e, false); G.drops = null; }
   else {
     e.amount = e.maxAmount = Math.round(def.amount * (G.rich || 1));
     e.shape = []; for (let i = 0; i < 10; i++) e.shape.push(0.75 + G.rand() * 0.35);
@@ -219,7 +219,7 @@ const getEnt = id => { const e = G.byId.get(id); return e && !e.dead ? e : null;
 const GRID = 160;
 const gkey = (cx, cy) => (cx + 4) * 4096 + (cy + 4);
 function rebuildGrid() {
-  G.grid.clear();
+  for (const a of G.grid.values()) a.length = 0;      // keep the cell arrays: no garbage every step
   for (const e of G.ents) {
     if (e.dead) continue;
     const k = gkey(Math.floor(e.x / GRID), Math.floor(e.y / GRID));
@@ -227,8 +227,10 @@ function rebuildGrid() {
     a.push(e);
   }
 }
-function near(x, y, r) {
-  const out = [];
+// `out`: an optional scratch array to fill instead of a new one (only for callers that never call near() with the same
+// array again while they are still walking it)
+function near(x, y, r, out) {
+  if (out) out.length = 0; else out = [];
   const x0 = Math.floor((x - r) / GRID), x1 = Math.floor((x + r) / GRID);
   const y0 = Math.floor((y - r) / GRID), y1 = Math.floor((y + r) / GRID);
   for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
@@ -304,6 +306,7 @@ function updatePower() {
 function placeError(btype, x, y, pid, self) {   // self: the builder being ordered, whose own pending site does not count
   const d = BUILDINGS[btype];
   if (d.tech && !G.players[pid].tech.has(d.tech)) return 'Research ' + d.name + ' first';
+  const capErr = incomeError(pid, btype, self); if (capErr) return capErr;
   const claimed = (px, py, rr) => G.ents.some(e => e.kind === 'unit' && e !== self && !e.dead && e.order && e.order.type === 'build' &&
     Math.hypot(e.order.x - px, e.order.y - py) < rr + BUILDINGS[e.order.btype].radius);
   if (d.needsHost) {
@@ -387,10 +390,21 @@ function cmdBuild(u, btype, x, y) {
   u.order = host ? { type: 'build', btype, x: host.x, y: host.y, host: host.id } : { type: 'build', btype, x, y };
   return null;
 }
+// supreme units cannot be ordered in the opening minutes (SUPREME_UNLOCK in config.js). Returns the reason, or null.
+function trainLock(utype) {
+  if (!UNITS[utype].supreme || G.time >= SUPREME_UNLOCK) return null;
+  return 'Supreme units unlock at ' + Math.floor(SUPREME_UNLOCK / 60) + ':' + String(SUPREME_UNLOCK % 60).padStart(2, '0');
+}
+// does the player have this unit type, alive or on order?
+function hasUnit(pid, utype) {
+  return G.ents.some(e => e.owner === pid && !e.dead && (e.kind === 'unit' ? e.type === utype : e.kind === 'building' && e.queue.includes(utype)));
+}
 function trainBlocker(b, utype, available) {
   const d = UNITS[utype], p = G.players[b.owner], n = d.count || 1;
   if (!b.def.produces?.includes(utype)) return 'Cannot train that here';
+  const lock = trainLock(utype); if (lock) return lock;
   if (d.deploysTo && BUILDINGS[d.deploysTo].tech && !p.tech.has(d.deploysTo)) return 'Research ' + BUILDINGS[d.deploysTo].name + ' first';
+  if (d.deploysTo) { const capErr = incomeError(b.owner, d.deploysTo); if (capErr) return capErr; }
   if (!b.built) return 'Still under construction';
   if (b.switchT > 0) return 'Busy';
   if (!b.powered) return 'No power: build a Reactor nearby';
@@ -398,8 +412,9 @@ function trainBlocker(b, utype, available) {
   if (d.requires && !hasBuilding(b.owner, d.requires)) return 'Requires ' + BUILDINGS[d.requires].name;
   if (d.cost.iridium > (p.res.iridium||0)) return 'Need ' + Math.ceil(d.cost.iridium-(p.res.iridium||0)) + ' more iridium · find a lime Ir vein';
   if (!canAfford(p, d.cost)) return 'Not enough resources';
-  const s = available || supply(b.owner);
-  if (s.used + d.supply * n > s.cap) return s.cap >= MAX_SUPPLY ? 'Supply limit reached' : 'Not enough supply - ' + FACTIONS[p.faction].supplyHint;
+  // station-ships cost no supply, and a player with no worker at all may always order one, so being over the cap is never a dead end
+  const s = available || supply(b.owner), lifeline = utype === FACTIONS[p.faction].worker && !hasUnit(b.owner, utype);
+  if (d.supply * n > 0 && !lifeline && s.used + d.supply * n > s.cap) return s.cap >= MAX_SUPPLY ? 'Supply limit reached' : 'Not enough supply - ' + FACTIONS[p.faction].supplyHint;
   return null;
 }
 function cmdTrain(b, utype) {
@@ -461,6 +476,7 @@ function cmdAbility(ents, key, target) {
     switch (key) {
       case 'brace': case 'burrow':
         if (!e.braced && e.order && (e.order.type === 'move' || (key === 'burrow' && e.order.type === 'amove'))) e.order = null;   // digging in ends the trip
+        if (!e.braced && e.order) e.order.dug = true;      // braced on purpose under this order: hold until told otherwise
         e.switchT = A.switchTime; e.switchKind = 'brace'; e.moving = false;
         break;
       case 'anchor':
@@ -468,6 +484,7 @@ function cmdAbility(ents, key, target) {
           const m = e.def.radius + 20;
           if (!roomFor(e.def.deploysTo, e.x, e.y) || e.x < m || e.y < m || e.x > G.size - m || e.y > G.size - m) { err = 'No room to anchor here'; continue; }
           const sunErr = sunError(e.def.deploysTo, e.x, e.y, e); if (sunErr) { err = sunErr; continue; }
+          const capErr = incomeError(e.owner, e.def.deploysTo, e); if (capErr) { err = capErr; continue; }
           setOrder(e, null); e.switchT = A.anchorTime;
         } else {
           if(e.job||e.mega){err='A megastructure requires a permanent anchor';continue;}
@@ -504,7 +521,7 @@ function cmdAbility(ents, key, target) {
         break;
       case 'devour': {
         let best = null, bd = A.range + e.r;
-        for (const a of near(e.x, e.y, A.range + e.r + 60)) { if (a.kind !== 'asteroid' || a.type === 'relic' || a.host || a.held) continue; const dd = dist(a, e); if (dd < bd) { bd = dd; best = a; } }
+        for (const a of near(e.x, e.y, A.range + e.r + 60)) { if (a.kind !== 'asteroid' || a.type === 'relic' || a.type === 'iridium' || a.host || a.held) continue; const dd = dist(a, e); if (dd < bd) { bd = dd; best = a; } }
         if (!best) { err = 'No free asteroid in reach'; continue; }
         addFx('laser', e.x, e.y, { x2: best.x, y2: best.y, color: '#78ffdc', life: 0.4, wide: true });
         kill(best); e.hp = Math.min(e.maxHp, e.hp + A.heal);
@@ -537,7 +554,7 @@ function finishSwitch(e) {
   else if (kind === 'anchor') {
     if (e.kind === 'unit') {
       if (!roomFor(e.def.deploysTo, e.x, e.y)) { if (e.owner === G.human) say('No room to anchor here'); return; }
-      const sunErr = sunError(e.def.deploysTo, e.x, e.y, e); if (sunErr) { if (e.owner === G.human) say(sunErr); return; }
+      const sunErr = sunError(e.def.deploysTo, e.x, e.y, e) || incomeError(e.owner, e.def.deploysTo, e); if (sunErr) { if (e.owner === G.human) say(sunErr); return; }
       morph(e, 'building', e.def.deploysTo);
       if (e.owner === G.human) say(e.def.name + ' anchored');
     } else morph(e, 'unit', e.def.packsTo);
@@ -548,7 +565,7 @@ function morph(e, kind, type) {
   const frac = e.hp / e.maxHp;
   e.kind = kind; e.type = type; e.def = kind === 'unit' ? UNITS[type] : BUILDINGS[type];
   e.r = e.def.radius; e.maxHp = e.def.hp; e.hp = e.maxHp * frac; e.aim = null; e.cd = 0;
-  if (kind === 'unit') setUnitFields(e); else setBuildingFields(e, true);
+  if (kind === 'unit') setUnitFields(e); else { setBuildingFields(e, true); G.drops = null; }
   e.linked = false; e.researchRate = 0;
   e.powered = true;          // shield strength and its collapse timer carry over a re-anchor
 }
@@ -578,18 +595,23 @@ function nearestAsteroid(pos, type, maxDist) {
 }
 const isDropoff = e => e.kind === 'building' && e.built && !e.dead && e.def.dropoff && e.powered && !(e.switchT > 0);
 function nearestDropoff(u) {
+  if (!G.drops) G.drops = G.ents.filter(e => e.kind === 'building' && e.def.dropoff);     // remade when a station appears or a ship anchors
   let best = null, bd = Infinity;
-  for (const e of G.ents) {
+  for (const e of G.drops) {
     if (e.owner !== u.owner || !isDropoff(e)) continue;
     const d = dist(u, e); if (d < bd) { bd = d; best = e; }
   }
   return best;
 }
+const ACQ = [], SEP = [], STEER = [];          // scratch arrays for near(): acquire, separate and moveTo
 function acquire(e, range) {
   if(e.jammed)range*=.55;
   let best = null, bs = Infinity;
-  for (const o of near(e.x, e.y, range + 60)) {
-    if (o.owner < 0 || o.owner === e.owner || o.dead || hiddenFrom(o, e)) continue;
+  for (const o of near(e.x, e.y, range + 60, ACQ)) {
+    if (o.owner < 0 || o.owner === e.owner || o.dead) continue;
+    const dx = e.x - o.x, dy = e.y - o.y, lim = range + o.r;
+    if (dx * dx + dy * dy > lim * lim * 1.000001) continue;          // clearly out of range: skip the square root
+    if (hiddenFrom(o, e)) continue;
     const d = dist(e, o) - o.r; if (d > range || d < (e.def.minRange || 0)) continue;
     const s = d + (o.def.dmg && !o.def.lowThreat ? 0 : 250);       // shoot back at real threats first
     if (s < bs) { bs = s; best = o; }
@@ -603,16 +625,47 @@ function turnTo(u, a, dt) {
   const d = ((a - u.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI, rate = (u.braced ? 4.5 : 9) * dt;
   u.angle += clamp(d, -rate, rate);
 }
+// Unstick rule. A ship that makes no headway for a second and a half picks one side and follows the edge of whatever is
+// in its way (two touching rocks, a station beside a rock, a whole arc of them) until it has a clear run at its goal
+// again and is closer to it than where it got stuck (m.hit); if that side is a dead end it tries the other. u.mv.jam counts the times it got stuck since it last got closer.
+function detourSide(u, x, y, d) {
+  let m = u.mv;
+  if (!m) m = u.mv = { tx: x, ty: y, best: d, since: G.time, cx: u.x, cy: u.y, ct: G.time, last: G.time, slow: 0, jam: 0, side: 0, hit: 0, pref: u.id & 1 ? 1 : -1 };
+  else if (G.time - m.last > 0.25) { m.tx = x; m.ty = y; m.best = d; m.since = m.ct = G.time; m.cx = u.x; m.cy = u.y; m.slow = 0; m.jam = 0; m.side = 0; }
+  else if (Math.abs(x - m.tx) + Math.abs(y - m.ty) > 80) { m.tx = x; m.ty = y; m.best = m.hit = d; m.since = G.time; m.jam = 0; }       // new goal, or the target moved on
+  m.last = G.time;
+  if (d < m.best - 30) { m.best = d; m.since = G.time; m.jam = 0; }
+  if (G.time - m.ct >= 0.75) {
+    m.slow = Math.hypot(u.x - m.cx, u.y - m.cy) < speedOf(u) * 0.22 ? m.slow + 1 : 0;
+    m.cx = u.x; m.cy = u.y; m.ct = G.time;
+    if (m.slow >= 2) { m.slow = 0; m.jam++; if (m.side) m.pref = -m.pref; else m.hit = d; m.side = m.pref; }
+  }
+  return m.side;
+}
+// a move order ends where the ship cannot get any closer: blocked right beside its spot, boxed in, or after a long way round that led nowhere
+function jammed(u, o) {
+  const m = u.mv;
+  if (!m || m.last !== G.time || !m.jam) return false;
+  return m.jam >= 6 || (m.jam >= 2 && Math.hypot(o.x - u.x, o.y - u.y) < u.r + 100) || (G.time - m.since) * u.def.speed > 3200;
+}
+const WALL = { x: [], y: [], c: [] };          // scratch: the obstacles a detouring ship is touching
 // returns true once the unit is within `stop` of the point
 function moveTo(u, x, y, dt, stop, ignoreId) {
   let dx = x - u.x, dy = y - u.y;
   const d = Math.hypot(dx, dy);
   if (d <= (stop || 3)) { u.moving = false; return true; }
   dx /= d; dy /= d;
+  const side = detourSide(u, x, y, d), gx = dx, gy = dy;
+  let nw = 0, blocked = false;
   // steer around stations and asteroids
-  for (const ob of near(u.x, u.y, 140)) {
+  for (const ob of near(u.x, u.y, side ? 240 : 140, STEER)) {
     if (ob.kind === 'unit' || ob.id === ignoreId) continue;
     const ox = ob.x - u.x, oy = ob.y - u.y, od = Math.hypot(ox, oy) || 1, clear = od - ob.r - u.r;
+    if (side) {
+      if (clear < 34) { WALL.x[nw] = ox / od; WALL.y[nw] = oy / od; WALL.c[nw++] = clear; }
+      const al = ox * gx + oy * gy;              // is it on the straight run toward the goal?
+      if (al > 0 && al < Math.min(d, 200) + ob.r && Math.abs(ox * gy - oy * gx) < ob.r + u.r + 2 && Math.hypot(x - ob.x, y - ob.y) >= ob.r + u.r + 8) blocked = true;
+    }
     if (clear > 26 || ox * dx + oy * dy <= 0) continue;
     if (Math.hypot(x - ob.x, y - ob.y) < ob.r + u.r + 8) {      // destination is inside the obstacle
       if (clear < 6) { u.moving = false; return true; }
@@ -624,6 +677,22 @@ function moveTo(u, x, y, dt, stop, ignoreId) {
     dx = dx * (1 - w) + tx * w; dy = dy * (1 - w) + ty * w;
     const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
   }
+  if (side && !blocked && d < u.mv.hit - 10) u.mv.side = 0;             // a clear run at the goal from closer than before: the detour is over
+  else if (side && nw) {
+    // follow the edge of the nearest obstacle on the chosen side; where that leads into another one it touches, follow that one
+    let k = 0;
+    for (let i = 1; i < nw; i++) if (WALL.c[i] < WALL.c[k]) k = i;
+    for (let n = 0; n < 3; n++) {
+      const tx = -WALL.y[k] * side, ty = WALL.x[k] * side;
+      let into = -1, most = 0.15;
+      for (let i = 0; i < nw; i++) { if (i === k || WALL.c[i] > 6) continue; const a = tx * WALL.x[i] + ty * WALL.y[i]; if (a > most) { most = a; into = i; } }
+      if (into < 0) break;
+      k = into;
+    }
+    const out = clamp((8 - WALL.c[k]) / 8, -1, 1) * 0.6;       // keep a few px off it
+    dx = -WALL.y[k] * side - WALL.x[k] * out; dy = WALL.x[k] * side - WALL.y[k] * out;
+    const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+  }
   const step = Math.min(speedOf(u) * dt, d);
   u.x += dx * step; u.y += dy * step; u.moving = true;
   turnTo(u, Math.atan2(dy, dx), dt);
@@ -632,10 +701,13 @@ function moveTo(u, x, y, dt, stop, ignoreId) {
 
 function separate(u) {
   const busyMiner = u.order && (u.order.type === 'harvest' || u.order.type === 'return');
-  for (const o of near(u.x, u.y, u.r + 70)) {
+  for (const o of near(u.x, u.y, u.r + 70, SEP)) {
     if (o === u) continue;
-    let dx = u.x - o.x, dy = u.y - o.y, d = Math.hypot(dx, dy);
-    const over = u.r + o.r - d;
+    let dx = u.x - o.x, dy = u.y - o.y;
+    const rr = u.r + o.r;
+    if (dx * dx + dy * dy > rr * rr * 1.000001) continue;           // clearly apart: skip the square root
+    let d = Math.hypot(dx, dy);
+    const over = rr - d;
     if (over <= 0) continue;
     if (d < 0.01) { dx = G.rand() - 0.5; dy = G.rand() - 0.5; d = Math.hypot(dx, dy) || 1; }
     if (o.kind === 'unit') {
@@ -683,7 +755,8 @@ function fire(src, t, rate) {
 /* ---- shield generators: a bubble soaks up damage for everything of its owner inside, then collapses and reboots ---- */
 const shieldUp = s => s.built && !s.dead && s.powered && !(s.switchT > 0) && !s.ion && s.shieldHp > 0;
 function updateShields(dt) {
-  G.shields = G.ents.filter(e => e.kind === 'building' && e.def.shield && !e.dead);
+  const sh = G.shields || (G.shields = []); sh.length = 0;
+  for (const e of G.ents) if (e.kind === 'building' && e.def.shield && !e.dead) sh.push(e);
   for (const s of G.shields) {
     const S = s.def.shield;
     if (s.shieldHp === undefined) { s.shieldHp = 0; s.shieldDownUntil = 0; s.shieldHit = -99; s.wasBuilt = false; }
@@ -838,26 +911,26 @@ function updateUnit(u, dt) {
         const t = o.tid && getEnt(o.tid);
         if (t && u.cd <= 0 && dist(u, t) - t.r <= d.range) fire(u, t);
       }
-      if (moveTo(u, o.x, o.y, dt)) u.order = null;
+      if (moveTo(u, o.x, o.y, dt) || jammed(u, o)) u.order = null;
       break;
     case 'amove': {
       if (!d.dmg) {                                 // unarmed support ships stay just behind the fighting
         if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; o.hold = !!acquire(u, 320); }
-        if (!o.hold && moveTo(u, o.x, o.y, dt)) u.order = null;
+        if (!o.hold && (moveTo(u, o.x, o.y, dt) || jammed(u, o))) u.order = null;
         break;
       }
       if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; const t = acquire(u, u.braced ? rangeOf(u) : (u.engageRange||d.sight * 0.85)); o.tid = t ? t.id : 0; }
       const t = o.tid && getEnt(o.tid);
       if(t&&!hiddenFrom(t,u)&&(!u.route||segDist(t.x,t.y,u.route.from.x,u.route.from.y,u.route.to.x,u.route.to.y)<(u.engageRange||d.sight)))engage(u,t,dt);
-      else if (u.braced && d.braceOnly) cmdAbility([u], 'brace');            // artillery packs up by itself
-      else if (u.braced && d.ambush) cmdAbility([u], 'burrow');
-      else if (!u.braced && moveTo(u, o.x, o.y, dt)) u.order = null;
+      else if (u.braced && (d.braceOnly || d.ambush || !o.dug)) cmdAbility([u], d.ambush ? 'burrow' : 'brace');      // artillery and Lurks pack up by themselves; others when the order came after they braced
+      else if (!u.braced && (moveTo(u, o.x, o.y, dt) || jammed(u, o))) u.order = null;
       break;
     }
     case 'attack': {
       const t = getEnt(o.target);
       if (!t || !d.dmg || hiddenFrom(t, u)) { u.order = null; break; }       // a target that hides is lost
       if (o.auto && dist(u, t) - t.r > (u.braced ? rangeOf(u) : d.sight * 1.4)) { u.order = null; break; }
+      if (u.braced && !o.auto && !o.dug && !d.braceOnly && dist(u, t) - t.r > rangeOf(u)) { cmdAbility([u], d.ambush ? 'burrow' : 'brace'); break; }   // ordered onto something out of reach: un-brace and go
       engage(u, t, dt);
       break;
     }
@@ -894,7 +967,7 @@ function updateUnit(u, dt) {
         const salvage = a.def.gives && d.salvage ? d.salvage : 1;
         if (o.t >= (a.def.mineTime || d.mineTime) / salvage) {
           const amt = Math.min(a.def.load || d.carry, a.amount);
-          a.amount -= amt; u.carry = amt; u.carryType = a.def.gives || a.type; u.carryMult = a.surgeUntil > G.time ? 2 : 1;
+          a.amount -= amt; u.carry = amt; u.carryType = a.def.gives || a.type; u.carryMult = a.surgeUntil > G.time && a.type !== 'iridium' ? 2 : 1;
           if (a.amount <= 0) kill(a);
           u.order = { type: 'return', back: a.id, rtype: a.type, x: a.x, y: a.y };
         }
@@ -917,7 +990,8 @@ function updateUnit(u, dt) {
       const bd = BUILDINGS[o.btype], p = G.players[u.owner];
       if (o.host) {                                // Marrow: burrow into the asteroid
         const a = getEnt(o.host);
-        if (!a || !canHost(a) || (bd.needsSun && sunError(o.btype, a.x, a.y, u))) { u.order = null; pay(p, bd.cost, -1); if (u.owner === G.human) say('That asteroid is no longer free'); break; }
+        const capErr = incomeError(u.owner, o.btype, u);
+        if (capErr || !a || !canHost(a) || (bd.needsSun && sunError(o.btype, a.x, a.y, u))) { u.order = null; pay(p, bd.cost, -1); if (u.owner === G.human) say(capErr || 'That asteroid is no longer free'); break; }
         if (moveTo(u, a.x, a.y, dt, a.r + u.r + 8, a.id)) {
           const b = spawn('building', o.btype, u.owner, a.x, a.y);
           b.hp = b.maxHp * 0.1; b.host = a.id; a.host = b.id;
@@ -928,13 +1002,14 @@ function updateUnit(u, dt) {
       }
       if (moveTo(u, o.x, o.y, dt, bd.radius + u.r + 12)) {
         u.order = null;                            // (cost already paid when the order was given)
-        if (roomFor(o.btype, o.x, o.y) && (!bd.needsField || fieldAt(u.owner, o.x, o.y)) && !sunError(o.btype, o.x, o.y, u)) {
+        const capErr = incomeError(u.owner, o.btype, u);
+        if (!capErr && roomFor(o.btype, o.x, o.y) && (!bd.needsField || fieldAt(u.owner, o.x, o.y)) && !sunError(o.btype, o.x, o.y, u)) {
           const b = spawn('building', o.btype, u.owner, o.x, o.y);
           b.hp = b.maxHp * 0.1;
           addFx('ring', o.x, o.y, { size: bd.radius, life: 0.6, color: p.color });
         } else {
           pay(p, bd.cost, -1);
-          if (u.owner === G.human) say('Construction site is blocked');
+          if (u.owner === G.human) say(capErr || 'Construction site is blocked');
         }
       }
       break;
@@ -968,7 +1043,7 @@ function updateBuilding(b, dt) {
     const a = getEnt(b.host);
     if (a) {
       const amt = Math.min(a.amount, (a.def.boreRate || d.yield) * (b.gorgeUntil > G.time ? ABILITIES.gorge.mult : 1) * dt);
-      a.amount -= amt; p.res[a.def.gives || a.type] += amt * p.gather * (a.surgeUntil > G.time ? 2 : 1);
+      a.amount -= amt; p.res[a.def.gives || a.type] += amt * p.gather * (a.surgeUntil > G.time && a.type !== 'iridium' ? 2 : 1);
       if(a.type==='iridium' && Math.abs(p.res.iridium-Math.round(p.res.iridium))<1e-8) p.res.iridium=Math.round(p.res.iridium);
       if (a.amount <= 0.001) kill(a);
     }
@@ -1022,7 +1097,7 @@ function updateShots(dt) {
       addFx('explosion', s.tx, s.ty, { size: s.kind === 'plasma' ? 14 + s.splash * 0.4 : 15, life: 0.3, impact:s.faction });
     } else { s.x += dx / d * step; s.y += dy / d * step; }
   }
-  G.shots = G.shots.filter(s => !s.done);
+  keep(G.shots, s => !s.done);
 }
 
 /* ---------------- effects (purely visual; drawn in render.js) ---------------- */
@@ -1063,6 +1138,13 @@ function isVisible(e) {
 
 /* ---------------- main step ---------------- */
 
+// drop the items that fail the test, in place and in order (no new array every step)
+function keep(a, ok) {
+  let n = 0;
+  for (let i = 0; i < a.length; i++) if (ok(a[i])) a[n++] = a[i];
+  a.length = n;
+}
+
 function stepGame(dt) {
   G.time += dt;
   rebuildGrid();
@@ -1083,19 +1165,37 @@ function stepGame(dt) {
   updateShots(dt);
   updateBlasts(dt);
   for (const f of G.fx) f.t += dt;
-  G.fx = G.fx.filter(f => f.t < f.life);
-  if (G.ents.some(e => e.dead)) G.ents = G.ents.filter(e => !e.dead);
+  keep(G.fx, f => f.t < f.life);
+  keep(G.ents, e => !e.dead);
   if ((G.fog.t -= dt) <= 0) { G.fog.t = 0.15; updateFog(); }
   for (const p of G.players) if (p.isAI && p.alive && (p.ai.t -= dt) <= 0) { p.ai.t = p.ai.think; aiThink(p); }
   if ((G.checkT -= dt) <= 0) { G.checkT = 1; checkVictory(); }
 }
 
-// a player lives while they own any station, or any station-ship that could still anchor
-const isBase = e => e.kind === 'building' || (e.kind === 'unit' && e.def.deploysTo);
+// A player lives while they own a station (or a station-ship that could still anchor) AND something that can still make
+// things or fight: a station or station-ship that trains units, a worker that can build, or an armed ship. So a spent Bore
+// whose rock is gone (a husk), or a lone Solar Array, Gun Raft or Hauler with no fleet left, does not keep a beaten player
+// in the match, while a player who lost production but still has stations and warships fights on.
+const isBase = e => (e.kind === 'building' && !e.husk) || (e.kind === 'unit' && !!e.def.deploysTo);
+const canRebuild = e => e.kind === 'building' ? !e.husk && !!e.def.produces : !!(e.def.builder || e.def.dmg || (e.def.deploysTo && BUILDINGS[e.def.deploysTo].produces));
+// A headquarters whose owner has lost every harvester, has none on order and cannot pay for one gets one for free,
+// so losing the workers while broke is a setback and not a dead end. (The Marrow need none: the Heartrock trickles ore.)
+function freeWorker(p) {
+  const F = FACTIONS[p.faction], d = UNITS[F.worker];
+  if (!d.carry || p.res.ore >= (d.cost.ore || 0) || hasUnit(p.id, F.worker)) return;
+  const hq = G.ents.find(e => e.owner === p.id && e.type === F.hq && e.kind === 'building' && e.built && !e.dead && !(e.switchT > 0));
+  if (!hq) return;
+  const a = G.rand() * 6.28, u = spawn('unit', F.worker, p.id, hq.x + Math.cos(a) * (hq.r + d.radius + 4), hq.y + Math.sin(a) * (hq.r + d.radius + 4));
+  u.angle = a;
+  const ast = nearestAsteroid(hq, 'ore', 800); if (ast) cmdHarvest([u], ast);
+  if (p.id === G.human) say('Your ' + hq.def.name + ' scraped together a free ' + d.name);
+}
 function checkVictory() {
   for (const p of G.players) {
     if (!p.alive) continue;
-    if (G.ents.some(e => e.owner === p.id && !e.dead && isBase(e))) continue;
+    let base = false, maker = false;
+    for (const e of G.ents) if (e.owner === p.id && !e.dead) { base = base || isBase(e); maker = maker || canRebuild(e); if (base && maker) break; }
+    if (base && maker) { freeWorker(p); continue; }
     p.alive = false;
     for (const e of G.ents) if (e.owner === p.id) kill(e, 'nowreck');
     if (p.id !== G.human) say(p.name + ' has been eliminated');

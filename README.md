@@ -7,7 +7,7 @@ while black holes, comets and solar pulses rearrange the map around you.
 
 Click the lime Iridium counter to cycle through known free veins while keeping your selection. Right-click a vein with a Charter Miner Drone or Caravan Tug to haul 2 Ir per trip. Marrow Grubs grow into Bores and extract 0.25 Ir per second. A starting deposit holds 64 Ir. Scout for richer veins to sustain a large fleet.
 
-Battlecruisers, Windjammers and Maws cost 8 Ir each. Sovereigns, Leviathans and Worldeaters cost 32 Ir each. Cancel a queued ship to recover its resources.
+Battlecruisers, Windjammers and Maws cost 8 Ir each. Sovereigns, Leviathans and Worldeaters cost 32 Ir each and cannot be ordered before 10:00 of play. Cancel a queued ship to recover its resources.
 
 Move the cursor toward the top, bottom or sides of the game window to pan. The closer you get to the edge, the faster the camera travels.
 
@@ -16,11 +16,11 @@ Move the cursor toward the top, bottom or sides of the game window to pan. The c
 **Desktop app (the real game).** Download the latest `Starflight Conquerors Setup` installer from this repository's
 Releases page and run it once. The app opens in its own window with all models, textures and effects, needs no browser
 and no web server, and **updates itself**: on launch it checks GitHub for a newer release, downloads it in the
-background and offers to restart (or installs it when you close the game). F11 toggles full screen.
+background and offers to restart (or installs it when you close the game). F11 (or Settings > Enter fullscreen) toggles full screen; Esc stays a game key there.
 
 A new release is built and published automatically on every push (`.github/workflows/release.yml`).
 
-For development: `npm install`, then `npm start` runs the app from this folder; `npm run dist` builds the installer
+For development: `npm install`, then `npm start` runs the app from this folder; `npm run dist` builds the Windows installer
 into `dist/`. The app shell is `desktop/main.js`.
 
 Opening `index.html` directly in a browser still works for a quick look, but browsers do not let a page opened from disk
@@ -33,8 +33,9 @@ The art work order, with what each file is and where it plugs in, is in [ASSET_R
 
 Choose **Play skirmish** to pick a faction, map size, rivals and difficulty. Open **Map settings** to change the layout or seed, then **Launch skirmish**.
 
-Open **Settings** on the home screen or from the in-game **Menu** to change render resolution, bloom, motion, edge scrolling, camera speed, menu music and effects volume. Zoom toward ships, mining operations, stars and rifts to hear their individual sounds. The original menu track *Outer Meridian* starts after interaction if the browser blocks autoplay. Preferences are stored locally when storage is available. Fullscreen is available on supported displays. Opening the in-game menu pauses the match until you resume.
-You win when every rival has no stations left. You lose when you have none.
+Open **Settings** on the home screen or from the in-game **Menu** to change graphics quality, render resolution, bloom, the frame rate limit, motion, edge scrolling, camera speed, menu music and effects volume. Graphics quality **Auto** (the default) picks a preset for your graphics card and lowers the render resolution by itself when the frame rate drops; **Low**, **Medium**, **High** and **Ultra** are fixed. Changes apply at once, even mid-match. **F3** (or *Show frame rate*) shows frames per second, the time one frame takes and the height the 3D scene is drawn at, next to the clock. If the game is running without a graphics card (an old or broken driver), the menu says so. A short loading screen covers the start of every skirmish while the map is built. Zoom toward ships, mining operations, stars and rifts to hear their individual sounds. The original menu track *Outer Meridian* starts after interaction if the browser blocks autoplay. Preferences are stored locally when storage is available. Fullscreen is available on supported displays. Opening the in-game menu pauses the match until you resume.
+You win when every rival is out, and lose when you are. A player is out with no stations left, or once nothing they own can build, train or fight any more: a spent Bore husk, a lone Solar Array, Gun Raft or Hauler with no warships does not keep anyone in the match, but a packed Ark or Foundry under way, or stations with a fleet still flying, does.
+A Command Station or Ark whose owner has lost every harvester, has none on order and cannot afford one hands out one free harvester. Over the supply cap you can still order station-ships (they cost no supply) and, if you have none left, one worker.
 
 | Input | Action |
 | --- | --- |
@@ -48,15 +49,17 @@ You win when every rival has no stations left. You lose when you have none.
 | Ctrl+1-9 / 1-9 | Save / recall a control group |
 | Tab | Open the tech tree. Esc returns to play |
 | P, Esc | P pauses. Esc cancels the current command, clears selection or opens the pause menu. |
+| F3 | Show or hide the frame rate |
 
 ## Research and connected bases
 
 Open **Research** or press **Tab**. The simulation pauses while you inspect the tree. Choose a station and unlock its blueprint with research points (RP). You still need ore and sometimes crystal to construct it. Research lasts for this match, even if you lose a lab.
 
-* An active headquarters earns 0.2 RP per second. A Research Lab, Chartroom or Deepvein earns 1 RP per second, rising to 1.5 with a link.
-* Each violet research asteroid gives 0.8 RP per second to the only player with an active station within 225. Additional stations at the same site do not multiply this income. Rival stations contest the site until one side loses control. The Marrow can grow a station in a neighboring ordinary rock.
+* An active headquarters earns 0.2 RP per second. Your best Research Lab, Chartroom or Deepvein earns 1 RP per second, rising to 1.5 with a link; the next two add only 0.25 each, and more add nothing.
+* Each violet research asteroid gives 0.8 RP per second to the only player with an active station within 225. Additional stations at the same site do not multiply this income. Rival stations contest the site until one side loses control. The Marrow claim a site by growing a station in a neighboring ordinary rock; Bores only eat their rock and never claim or contest one, so every faction has to place a station on purpose.
 * Friendly stations within 360 automatically connect and produce units 10% faster. Power failures, packing up and destruction can sever links. The Charter still needs power fields.
-* Unlock either first station for 40 RP, then its successor for 95 RP. Completing both paths opens a 160 RP network upgrade that raises the linked production bonus to 25%.
+* Unlock either first station for 150 RP, then its successor for 350 RP. Completing both paths opens a 700 RP network upgrade that raises the linked production bonus to 25%. The whole tree costs 1700 RP, about a quarter of an hour of play with one lab and the home research asteroid; once it is complete, research income stops.
+* The income stations (Ore Forge, Drift Market, Sap Gland) are limited to one per headquarters you own (Command Station, Ark, Heartrock), counting ones on order. If you lose a headquarters the extra stations stay, but only the oldest linked ones, one per remaining headquarters, pay out.
 
 | Faction | Industry | Defense | How to build |
 | --- | --- | --- | --- |
@@ -74,7 +77,7 @@ Stations only work inside the power field of a Command Station or Power Reactor,
 Stations covered by two fields are reinforced. Kill a Reactor and everything it powered goes dark.
 
 - Ships: Miner Drone, Interceptor, Frigate, Battlecruiser.
-- **Brace** (Frigate, Battlecruiser): lock in place for more range and less damage taken.
+- **Brace** (Frigate, Battlecruiser): lock in place for more range and less damage taken. A move, attack-move or attack order given after bracing packs it up again; a ship that braced while under its order holds there.
 - **Overcharge** (Reactor): stations in the field work 50% faster for 20 s, then the Reactor goes dark for 15 s.
 - **Bulkheads** (Command Station): nearby stations take half damage for 8 s.
 - Specialists: **Lancer** (artillery that braces by itself and shells from very far away, but cannot hit anything close), **Warden** (unarmed repair ship), **Picket** (unarmed scout: enemies near it take 25% more damage, and it reveals hidden units).
@@ -98,7 +101,7 @@ Grubs burrow into asteroids and grow into stations; the Grub is consumed. Bores 
 - **Gorge** (Bore): triple yield for 15 s, but it takes double damage.
 - **Slingstone** (Bore): hurl the Bore and its rock across the map as an area bomb.
 - Specialists: **Leech** (heals itself for the damage it deals), **Lurk** (**Burrow** to turn invisible; its first volley from hiding deals 2.5 times the damage), **Broodmother** (births free, short-lived Larvae while it fights).
-- Shield: **Carapace**. Supreme unit: **Worldeater**, a living moon that chews through stations, **Devours** asteroids to heal and erupts when it dies.
+- Shield: **Carapace**. Supreme unit: **Worldeater**, a living moon that chews through stations, **Devours** asteroids (not iridium veins) to heal and erupts when it dies.
 
 ## Shields and supreme units
 
@@ -106,7 +109,7 @@ Grubs burrow into asteroids and grow into stations; the Grub is consumed. Bores 
   When it is drained it collapses, stays down for 20 to 24 seconds, then reboots at half strength and recharges.
   A shield that is not being hit recharges after 5 seconds.
 - Each faction has one supreme unit. It costs 1300 to 1500 ore, 800 to 900 crystal and 32 iridium, takes 10 supply and two minutes to build,
-  and can break a defended base on its own.
+  cannot be ordered before 10:00 of play, and can break a defended base on its own.
 
 ## Suns, dust and debris
 
@@ -128,13 +131,13 @@ Dangerous events never start close to a starting base.
 
 | Event | What it does |
 | --- | --- |
-| Black hole | Crosses the map along a marked path. Pulls ships in, destroys what reaches the core, burns stations, and carries asteroids away to drop them as a new field where it evaporates |
+| Black hole | Crosses the map along a marked path. Pulls ships in, destroys what reaches the core, burns stations, and carries asteroids away to drop them as a new field where it evaporates (iridium veins and research asteroids stay put) |
 | Comet | Leaves a permanent trail of crystal across neutral space |
 | Solar pulse | One random sun swells three times after an 18-second warning. The dashed ring marks maximum reach. The solid orange ring marks the current burning corona. |
 | Wormhole | Opens a temporary shortcut between two points |
 | Meteor shower | Bombards a marked band of the map |
 | Derelict hulk | Drifts in with 900 ore for whoever claims it |
-| Resonance surge | An asteroid field gives double yield for a while |
+| Resonance surge | An asteroid field gives double yield for a while (iridium veins never double) |
 
 The **Space events** menu option sets how often they happen: Off, Calm, Normal or Chaotic.
 
@@ -195,7 +198,7 @@ All of these numbers are in `DIFFICULTY` in `js/config.js`.
 | `js/research.js` | Blueprint purchases, connected bases, research income and station effects |
 | `js/conduits.js` | Instanced station links, placement preview and research asteroid markers |
 | `js/research-ui.js` | Research HUD and tech tree |
-| `tests/research.test.cjs` | Run with `node tests/research.test.cjs` from the project root |
+| `tests/research.test.cjs`, `tests/marrow.test.cjs` | Rules and station-link tests: `npm test`, or `node tests/research.test.cjs` from the project root |
 | `js/models.js` | Built-in 3D models, one builder per unit and station type (used from disk, or when a model file is missing) |
 | `js/menu.js` | Main menu, pause screen, local preferences and sound cues |
 | `js/sky.js` | Seeded deep sky, star clusters and distant comets |

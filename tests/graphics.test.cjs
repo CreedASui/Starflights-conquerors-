@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const THREE=require('../lib/three.min.js');
 const read=p=>fs.readFileSync(path.join(__dirname,'..',p));
-const ctx=vm.createContext({THREE,qualityLevel:()=>2});
+const ctx=vm.createContext({THREE,Q:{detail:2}});   // Q = the graphics preset in use (High)
 vm.runInContext(read('js/surfaces.js').toString(),ctx);
 
 test('all nine KTX2 surfaces include small mips and can use the RGBA fallback',()=>{
@@ -41,16 +41,17 @@ test('zoom and damage restore original geometry and paint without touching other
   ctx.updateHullDetail(a,{hp:100,maxHp:100},100);
   assert.equal(a.material,mat);assert.equal(a.geometry,geo);
 });
-test('quality presets preserve audio preferences and have matching controls',()=>{
-  const ui=read('js/menu.js').toString(),ctx=vm.createContext({window:{matchMedia:()=>({matches:false})}});
-  vm.runInContext(ui,ctx);
+test('settings have one control each and every quality preset sets every effect switch',()=>{
+  const ui=read('js/menu.js').toString();
   const ids=[...ui.matchAll(/id="([a-zA-Z]+)"/g)].map(m=>m[1]);
-  const defaults=vm.runInContext('defaults',ctx);
+  const defaults=vm.runInContext(ui.match(/const defaults=\{.*?\};/)[0]+'defaults',vm.createContext({}));
   for(const key in defaults)assert.equal(ids.filter(k=>k===key).length,1,key);
-  const presets=vm.runInContext('presets',ctx);
-  assert.equal(Object.keys(presets).length,4);
-  for(const preset of Object.values(presets)){
-    assert.ok(!('volume' in preset||'music' in preset));
-    assert.ok(preset.resolution>0&&preset.resolution<=1);
-  }
+  const config=read('js/config.js').toString();
+  const QUALITY=vm.runInContext(config.match(/const QUALITY = \{[\s\S]*?\n\};/)[0]+'QUALITY',vm.createContext({}));
+  assert.deepEqual(Object.keys(QUALITY),['low','medium','high','ultra']);
+  Object.values(QUALITY).forEach((q,i)=>{
+    for(const key of ['occlusion','heat','shafts','temporal'])assert.equal(typeof q[key],'boolean',key);
+    assert.equal(q.detail,i);
+    assert.ok(q.scale>0&&q.scale<=1);
+  });
 });

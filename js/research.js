@@ -1,14 +1,14 @@
 'use strict';
 
-const LINK_RANGE = 360, RESEARCH_RANGE = 225;
+const LINK_RANGE = 360, RESEARCH_RANGE = 225, LAB_EXTRA = .25, LAB_EXTRA_MAX = 2;
 const TECH_TREES = {};
 for (const [f, keys] of Object.entries(BLUEPRINTS)) {
   const tree = keys.map((id, i) => ({
     id, name: BUILDINGS[id].name, building: id, desc: BUILDINGS[id].desc,
-    cost: i % 2 ? 95 : 40, requires: i % 2 ? [keys[i - 1]] : []
+    cost: i % 2 ? 350 : 150, requires: i % 2 ? [keys[i - 1]] : []
   }));
   const names = {charter:'Grid Synchrony', caravan:'Fleet Resonance', marrow:'Hive Mind'};
-  tree.push({id:'network', name:names[f], building:null, cost:160, requires:[keys[1],keys[3]],
+  tree.push({id:'network', name:names[f], building:null, cost:700, requires:[keys[1],keys[3]],
     desc:'Increases the production bonus at all linked stations from 10% to 25%. Includes future connections.'});
   TECH_TREES[f] = tree;
 }
@@ -24,10 +24,38 @@ function researchBuy(p, id) {
   if (p.id === G.human) say(t.name + ' unlocked');
   return null;
 }
+const researchDone = p => researchTree(p).every(t => p.tech.has(t.id));
 function productionBonus(p) { return p.tech.has('network') ? .25 : .1; }
 function stationOnline(e) {
   return e.kind === 'building' && e.built && e.powered && !e.dead && !e.husk &&
     !e.sling && !(e.switchT > 0) && !isDark(e);
+}
+
+// Income stations (Ore Forge, Drift Market, Sap Gland): one per headquarters.
+// Counts standing stations, builders on their way, and packed or queued ships.
+function incomeLimit(pid) {
+  const hq = FACTIONS[G.players[pid].faction].hq;
+  let n = 0;
+  for (const e of G.ents) {
+    if (e.owner !== pid || e.dead) continue;
+    if (e.kind === 'building' ? e.type === hq && e.built : e.def.deploysTo === hq) n++;
+  }
+  return n;
+}
+function incomeCount(pid, btype, self) {
+  let n = 0;
+  for (const e of G.ents) {
+    if (e.owner !== pid || e.dead || e === self) continue;
+    if (e.kind === 'building') n += (e.type === btype) + e.queue.filter(q => q === btype + '_p').length;
+    else if (e.def.deploysTo === btype || (e.order && e.order.type === 'build' && e.order.btype === btype)) n++;
+  }
+  return n;
+}
+// the reason one more of this station is not allowed, or null. self: the builder or ship that is about to become it
+function incomeError(pid, btype, self) {
+  const d = BUILDINGS[btype];
+  if (!d.income || incomeCount(pid, btype, self) < incomeLimit(pid)) return null;
+  return 'Only one ' + d.name + ' per ' + BUILDINGS[FACTIONS[d.faction].hq].name;
 }
 
 // Seed independently, preserving the original layout and event streams. Put
@@ -75,7 +103,7 @@ function refreshNetwork() {
   const buildings = G.ents.filter(e=>e.kind==='building');
   const active = buildings.filter(stationOnline);
   const links = [], edges = [], parents = new Map();
-  for (const b of buildings) { b.linked=false; b.researchRate=0; }
+  for (const b of buildings) { b.linked=false; b.researchRate=0; b.paying=false; }
   for (const b of active) {
     parents.set(b,b);
     for (const a of near(b.x,b.y,LINK_RANGE)) {
@@ -96,17 +124,32 @@ function refreshNetwork() {
     links.push(edge); edge.a.linked=edge.b.linked=true;
   }
   G.links=links;
+  // only one income station per headquarters pays: the oldest linked ones first
+  const paying={};
+  for (const b of active.filter(b=>b.def.income&&b.linked).sort((l,r)=>l.id-r.id)) {
+    const n=paying[b.owner]||0;
+    if (n<incomeLimit(b.owner)) { b.paying=true; paying[b.owner]=n+1; }
+  }
   for (const p of G.players) p.rpSources={hq:0,labs:0,rocks:0};
+  // Labs do not stack: the best one pays in full (a linked lab counts first), the next LAB_EXTRA_MAX add LAB_EXTRA each, the rest nothing.
+  const firstLab={}, extras={};
   for (const b of active) {
     const p=G.players[b.owner], F=FACTIONS[p.faction];
     if (b.type===F.hq) p.rpSources.hq+=(b.researchRate=.2);
-    if (b.type===F.roles.lab) p.rpSources.labs+=(b.researchRate=b.linked ? 1.5 : 1);
+    if (b.type===F.roles.lab && (!firstLab[b.owner] || (b.linked && !firstLab[b.owner].linked))) firstLab[b.owner]=b;
+  }
+  for (const b of active) {
+    const p=G.players[b.owner];
+    if (b.type!==FACTIONS[p.faction].roles.lab) continue;
+    if (b===firstLab[b.owner]) b.researchRate=b.linked ? 1.5 : 1;
+    else b.researchRate=(extras[b.owner]=(extras[b.owner]||0)+1)<=LAB_EXTRA_MAX ? LAB_EXTRA : 0;
+    p.rpSources.labs+=b.researchRate;
   }
   for (const r of G.relics) {
     let nearest=null, distance=Infinity;
     r.contested=false;
     for (const b of near(r.x,r.y,RESEARCH_RANGE)) {
-      if (!parents.has(b)) continue;
+      if (!parents.has(b) || b.def.yield) continue;      // Bores only eat: claiming takes another station
       const d=dist(r,b);
       if (d>RESEARCH_RANGE) continue;
       if (nearest && b.owner!==nearest.owner) { r.contested=true; break; }
@@ -117,11 +160,12 @@ function refreshNetwork() {
   }
   for (const p of G.players) {
     const {hq,labs,rocks}=p.rpSources;
-    p.rpRate=hq+labs+rocks;
+    p.rpRate=researchDone(p) ? 0 : hq+labs+rocks;       // nothing left to buy: stop collecting
   }
 }
 function updateResearch(dt) {
   for (const p of G.players) if (p.alive) {
+    if (researchDone(p)) { p.rpRate=0; continue; }
     const before=p.rp;
     p.rp += dt*p.rpRate;
     if (Math.abs(p.rp-Math.round(p.rp))<1e-9) p.rp=Math.round(p.rp);
@@ -131,7 +175,7 @@ function updateResearch(dt) {
 }
 function updateResearchStation(b,p,dt) {
   const d=b.def;
-  if (b.linked && d.income) {
+  if (b.paying && d.income) {
     p.res.ore += dt*(d.income.ore||0);
     p.res.crystal += dt*(d.income.crystal||0);
   }

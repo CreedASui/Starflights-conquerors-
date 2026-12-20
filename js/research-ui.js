@@ -5,7 +5,11 @@
 function researchOpen() { return $('researchTree')?.open === true; }
 function closeResearch() {
   if (researchOpen()) $('researchTree').close();
+  $('researchButton')?.blur();
 }
+// Nothing more to buy: the bank stops showing an income rate.
+const researchFinished = p => researchTree(p).every(t => p.tech.has(t.id));
+const researchSpeed = p => researchFinished(p) ? 'Research complete' : '+' + p.rpRate.toFixed(1) + '/s';
 
 const researchMarks = {
   tree: '<circle cx="12" cy="5" r="3"/><rect x="2" y="15" width="6" height="6" rx="1"/><rect x="16" y="15" width="6" height="6" rx="1"/><path d="M5 15v-4h14v4M12 8v3"/>',
@@ -37,6 +41,7 @@ function initResearchUI() {
   dialog.innerHTML = `
     <header>
       <div><span class="rt-eyebrow" id="rtFaction"></span><h2 id="rtTitle">Tech tree</h2></div>
+      <span class="rt-paused">Game paused</span>
       <div id="rtBank"><b></b><span></span></div>
       <button aria-label="Close tech tree" title="Return to game (Esc)">${researchMark('close')}</button>
     </header>
@@ -54,6 +59,8 @@ function initResearchUI() {
     </footer>`;
   document.body.append(dialog);
   dialog.querySelector('header button').addEventListener('click', closeResearch);
+  // Closing hands focus back to the Research button; drop it so Enter and Space go to the game again.
+  dialog.addEventListener('close', () => button.blur());
   dialog.addEventListener('click', ev => {
     if (ev.target === dialog) {
       const box = dialog.getBoundingClientRect();
@@ -79,7 +86,7 @@ function initResearchUI() {
 
 // The HUD is refreshed every frame. Touch the DOM only when a displayed value changes.
 function updateResearchUI(p) {
-  const b = $('researchButton'), points = Math.floor(p.rp), speed = '+' + p.rpRate.toFixed(1) + '/s';
+  const b = $('researchButton'), points = Math.floor(p.rp), speed = researchSpeed(p);
   const stamp = [p.faction, points, speed, p.tech.size].join('/');
   if (b.dataset.stamp === stamp) return;
   b.dataset.stamp = stamp;
@@ -112,7 +119,7 @@ function drawResearchTree(p, selected) {
   const lab = BUILDINGS[F.roles.lab].name;
   dialog.dataset.faction = p.faction;
   $('rtFaction').textContent = F.name;
-  $('rtBank').innerHTML = `<b>${Math.floor(p.rp)} RP</b><span>+${p.rpRate.toFixed(1)} /s</span>`;
+  $('rtBank').innerHTML = `<b>${Math.floor(p.rp)} RP</b><span>${researchSpeed(p)}</span>`;
   $('rtFeedback').textContent = '';
   const first = tree.find(t => !p.tech.has(t.id) && t.requires.every(id => p.tech.has(id)) && t.cost <= p.rp)
     || tree.find(t => !p.tech.has(t.id) && t.requires.every(id => p.tech.has(id))) || tree[4];
@@ -156,7 +163,8 @@ function inspectResearch(p, id) {
     ${def ? `<div class="rt-build">Build cost <span>${costHTML(def.cost)}</span></div>` : ''}
     <p class="rt-hint">${hint}</p>`;
   const buy = $('rtBuy');
-  buy.disabled = owned || missing.length > 0 || t.cost > p.rp;
-  buy.textContent = owned ? 'Unlocked' : missing.length ? 'Locked · ' + t.cost + ' RP'
+  const over = !!G.over || !p.alive;                    // "Keep watching": the tree can be read, not bought from
+  buy.disabled = owned || over || missing.length > 0 || t.cost > p.rp;
+  buy.textContent = owned ? 'Unlocked' : over ? 'Match over' : missing.length ? 'Locked · ' + t.cost + ' RP'
     : t.cost > p.rp ? Math.ceil(t.cost - p.rp) + ' more RP needed' : 'Unlock · ' + t.cost + ' RP';
 }

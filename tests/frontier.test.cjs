@@ -20,7 +20,8 @@ scenario('projects require network, pause without power and reserve supply until
   b.powered=false;frontierTick(.1);assert.equal(b.job.left,145);
   b.powered=true;b.job.left=.01;G.front.tick=0;frontierTick(.1);assert.equal(b.mega,'forge');
   p.res={ore:3000,crystal:2000,iridium:100};const used=supply(0).used;
-  assert.ok(beginProject(b,'titan'));
+  assert.match(beginProject(b,'titan'),/unlock/);
+  G.time=SUPREME_UNLOCK;assert.match(beginProject(b,'titan'),/supply/);
   setBuildingFields(spawn('building','reactor',0,300,150),true);
   assert.equal(beginProject(b,'titan'),undefined);assert.equal(supply(0).used,used+14);
   finishProject(b);assert.equal(supply(0).used,used+14);
@@ -74,7 +75,7 @@ scenario('all doctrines commission their own hulls and resolve a telegraphed str
     const yard=spawn('building',r.yard,0,900,900);setBuildingFields(yard,true);
     for(let i=0;i<5;i++)setBuildingFields(spawn('building',r.supply,0,1000+i*50,980),true);
     assert.equal(beginProject(yard,'forge'),undefined);finishProject(yard);
-    assert.equal(beginProject(yard,'titan'),undefined);finishProject(yard);
+    G.time=SUPREME_UNLOCK;assert.equal(beginProject(yard,'titan'),undefined);finishProject(yard);
     const u=G.ents.find(e=>e.titan),target=spawn('unit','fighter',1,1150,900);
     assert.equal(u.def.name,doctrines[faction][0]);rebuildGrid();
     assert.equal(superweapon(u,1150,900),undefined);assert.ok(!target.dead);

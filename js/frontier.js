@@ -59,6 +59,7 @@ function projectError(b,key){
   if(!p.tech.has('network'))return 'Complete the research tree first';
   if(key==='titan'){
     if(b.mega!=='forge')return 'Requires Stellar Forge';
+    const lock=trainLock(r.supreme);if(lock)return lock;
     const s=supply(p.id);if(s.used+14>s.cap)return 'Needs 14 free supply';
   }else if(b.mega)return 'Station already expanded';
   if(key==='swarm'&&b.type!==r.sun)return 'Select a sun collector';

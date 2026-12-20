@@ -18,7 +18,7 @@ function boot(response = 1) {
     calls.messages.push(value);
   };
   const electron = {
-    app: { isPackaged: true, whenReady: () => ({ then: fn => fn() }), on() {} },
+    app: { commandLine: { appendSwitch() {} }, isPackaged: true, whenReady: () => ({ then: fn => fn() }), on() {} },
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
     Menu: { setApplicationMenu() {} },
     dialog: { showMessageBox: async () => { calls.dialogs++; return { response }; } },

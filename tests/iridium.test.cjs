@@ -31,6 +31,15 @@ function checks() {
     const yard=station(role.yard);
     station(role.lab);
     for(let i=0;i<6;i++)station(role.supply);
+    // supreme units cannot be ordered in the opening minutes, whatever the bank
+    p.res={ore:9000,crystal:9000,iridium:99};
+    assert.ok(G.time<SUPREME_UNLOCK);
+    assert.equal(trainLock(role.supreme),'Supreme units unlock at 10:00');
+    assert.equal(cmdTrain(yard,role.supreme),'Supreme units unlock at 10:00');
+    assert.equal(trainLock(role.heavy),null);
+    assert.equal(p.res.iridium,99);
+    G.time=SUPREME_UNLOCK;
+    assert.equal(trainLock(role.supreme),null);
     for(const [type,cost] of [[role.heavy,8],[role.supreme,32]]){
       p.res={ore:9000,crystal:9000,iridium:cost-1};
       assert.match(cmdTrain(yard,type),/iridium/);
@@ -39,6 +48,32 @@ function checks() {
       assert.equal(p.res.iridium,0);
       cmdCancelLast(yard);
       assert.equal(p.res.iridium,cost);
+    }
+    // veins are fixed sites: a black hole neither swallows nor carries them, Devour skips them, a surge never doubles them
+    const vein=G.ents.filter(e=>e.type==='iridium').sort((l,r)=>dist(r,G.starts[0])-dist(l,G.starts[0]))[0];
+    const hole={type:'blackhole',state:'active',x:vein.x-40,y:vein.y,x0:vein.x-40,y0:vein.y,x1:vein.x+40,y1:vein.y,rocks:[],spin:0,t:5,total:5};
+    const left=vein.amount;
+    rebuildGrid();EVENT_IMPL.blackhole.tick(hole,1/30);
+    assert.ok(!vein.dead&&!vein.held);assert.equal(hole.rocks.length,0);
+    const eater=spawn('unit','worldeater',0,vein.x+70,vein.y);eater.hp=100;
+    for(const a of G.ents)if(a.kind==='asteroid'&&a!==vein&&dist(a,eater)<400)kill(a);
+    rebuildGrid();
+    assert.equal(cmdAbility([eater],'devour'),'No free asteroid in reach');
+    assert.ok(!vein.dead);assert.equal(eater.hp,100);
+    kill(eater,'quiet');
+    const surge={type:'surge',state:'warn',x:vein.x,y:vein.y};
+    EVENT_IMPL.surge.start(surge);
+    assert.ok(!(vein.surgeUntil>G.time));
+    vein.surgeUntil=G.time+999;                       // even if a vein were ever marked, deliveries stay 1:1
+    if(f==='marrow'){
+      const bore=spawn('building','bore',0,vein.x,vein.y);setBuildingFields(bore,true);bore.host=vein.id;vein.host=bore.id;
+      const had=p.res.iridium;updateBuilding(bore,4);
+      assert.ok(Math.abs((p.res.iridium-had)-(left-vein.amount))<1e-9);assert.ok(left-vein.amount>0);
+    }else{
+      const hauler=spawn('unit',F.worker,0,vein.x+vein.r+20,vein.y);
+      hauler.order={type:'harvest',target:vein.id,phase:'mine',t:99,rtype:'iridium',x:vein.x,y:vein.y};
+      updateUnit(hauler,1/30);
+      assert.equal(hauler.carry,2);assert.equal(hauler.carryMult,1);assert.equal(vein.amount,left-2);
     }
   }
 }

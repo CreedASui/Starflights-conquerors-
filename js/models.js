@@ -163,6 +163,40 @@ const BUILD = {
       if(key==='tug')g.userData.cargo=P(g,'oct',gold,r*.33,r*.33,r*.33,r*.63,r*.29);
     }
     if(e.def.deploysTo||e.def.packsTo)g.userData.sails=fins;
+    // One plain feature per type, so the specialists can be told apart without the delivered models.
+    // A packed ship carries its station's feature at reduced size, stowed on the stern behind the furled fins.
+    const packed=!!e.def.deploysTo, dark=DARKM(), ore=mat('#b5803a'), panel=mat('#e8b84a',{metalness:.3,roughness:.35,emissive:'#5a3a00',emissiveIntensity:.6});
+    const top=new THREE.Group();g.add(top);
+    if(packed){top.scale.setScalar(.6);top.position.set(-r*.42,r*.2,0);P(g,'box',gold,r*.16,r*.2,r*1.02,r*.5,r*.14);}
+    const head=g.userData.head||top;
+    const barrel=(a,len)=>P(head,'cyl',dark,r*.08,r*len,r*.08,Math.cos(a)*r*(.35+len/2),r*.44,Math.sin(a)*r*(.35+len/2),0,-a,AX);
+    const cue={
+      // stations
+      ark(){P(top,'taper',pearl,r*.17,r*.8,r*.17,0,r*.76);P(top,'thick',gold,r*.5,r*.5,r*.34,0,r*.72,0,AX);P(top,'sph',plasma,r*.13,r*.13,r*.13,0,r*1.24);},
+      hauler(){for(let i=0;i<3;i++)P(top,'box',ore,r*.36,r*.3,r*.36,Math.cos(i*2.09)*r*.34,r*.52,Math.sin(i*2.09)*r*.34,0,i);},
+      foundry(){for(const s of [-1,1])P(top,'box',pearl,r*1.7,r*.12,r*.14,0,r*.5,s*r*.52);for(const x of [-.6,.6])P(top,'box',gold,r*.12,r*.1,r*1.18,x*r,r*.63);},
+      corsair(){for(const s of [-1,1]){P(top,'box',team,r*1.5,r*.12,r*.14,-r*.1,r*.5,s*r*.5);P(top,'wedge',dark,r*.16,r*.7,r*.1,r*.95,r*.5,s*r*.5,0,AX/2,-AX);}
+        P(top,'cyl',dark,r*.05,r*.9,r*.05,-r*.6,r*.9);P(top,'box',team,r*.42,r*.24,r*.04,-r*.37,r*1.2);},
+      chartroom(){P(fins,'cyl',pearl,r*.06,r*.6,r*.06,0,r*.7);P(fins,'cone',pearl,r*.56,r*.3,r*.56,0,r*1.08,0,Math.PI-.55);P(fins,'sph',plasma,r*.12,r*.12,r*.12,r*.02,r*1.2,-r*.1);},
+      gunraft(){barrel(0,1.25);},
+      tempest(){for(const a of [-.42,0,.42])barrel(a,1);},
+      veil(){P(top,'taper',pearl,r*.3,r*.9,r*.3,0,r*.78);g.userData.core=P(top,'sph',glow('#bfe9ff',1.8),r*.32,r*.32,r*.32,0,r*1.4);},
+      sunsail(){P(top,'cyl',pearl,r*.06,r*1.5,r*.06,0,r*1.05);P(top,'box',panel,r*1.25,r*1.2,r*.05,0,r*1.2,0,0,.5);},
+      market(){P(top,'box',gold,r*.9,r*.08,r*.9,0,r*.6,0,0,.78);for(let i=0;i<3;i++)P(top,'gem',glow('#52d9ff',.9),r*.16,r*.3,r*.16,Math.cos(i*2.09)*r*.28,r*.86,Math.sin(i*2.09)*r*.28);},
+      tender(){for(const s of [-1,1])P(top,'box',pearl,r*.95,r*.09,r*.09,r*.42,r*.55,s*r*.3,0,s*.32);P(top,'sph',glow('#6dffa0',1.8),r*.2,r*.2,r*.2,r*.92,r*.55);},
+      // ships
+      tug(){for(const s of [-1,1])P(g,'box',gold,r*.7,r*.1,r*.1,r*.95,r*.1,s*r*.32,0,s*.4);},
+      skiff(){P(g,'box',gold,r*1.1,r*.7,r*.08,-r*.45,r*.55,0,0,0,.6);},
+      cutter(){for(const s of [-1,1])P(g,'wedge',gold,r*.2,r*1.1,r*.1,r*1.1,r*.12,s*r*.36,0,AX/2,-AX);},
+      windjammer(){P(g,'cyl',gold,r*.04,r*1.2,r*.04,0,r*.8);P(g,'box',pearl,r*.85,r*.8,r*.04,-r*.02,r*.95);for(const s of [-1,1])P(g,'cyl',dark,r*.05,r*.7,r*.05,r*.75,r*.14,s*r*.2,0,0,AX);},
+      leviathan(){for(const s of [-1,1])for(const x of [-.55,0,.55])P(g,'sph',plasma,r*.09,r*.09,r*.09,x*r,r*.2,s*r*.52);for(let i=0;i<4;i++)P(g,'cone',pearl,r*.09,r*.34,r*.09,r*(.45-i*.3),r*.42);},
+      sower(){for(const z of [-.42,0,.42]){P(g,'sph',dark,r*.25,r*.25,r*.25,-r*1.05,r*.12,z*r);P(g,'sph',glow('#ff8a3c',1.4),r*.09,r*.09,r*.09,-r*1.27,r*.12,z*r);}},
+      harpooner(){P(g,'cyl',dark,r*.07,r*2.4,r*.07,r*.95,r*.22,0,0,0,AX);P(g,'cone',gold,r*.14,r*.4,r*.14,r*2.3,r*.22,0,0,0,-AX);},
+      squall(){const ring=g.userData.spin=new THREE.Group();ring.position.y=r*.3;g.add(ring);g.userData.spinRate=1.6;
+        P(ring,'thick',pearl,r*1.05,r*1.05,r*.5,0,0,0,AX);for(let i=0;i<3;i++)P(ring,'sph',plasma,r*.16,r*.16,r*.16,Math.cos(i*2.09)*r*1.05,0,Math.sin(i*2.09)*r*1.05);},
+      driftmine(){for(let i=0;i<6;i++)P(fins,'cone',dark,r*.16,r*.9,r*.16,Math.cos(i*1.047)*r*.75,r*.2,Math.sin(i*1.047)*r*.75,0,-i*1.047,-AX);P(g,'cone',dark,r*.16,r*.7,r*.16,0,r*.8);}
+    }[key];
+    if(cue)cue();
   },
 
   /* ---------- The Marrow ---------- */

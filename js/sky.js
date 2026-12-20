@@ -169,7 +169,7 @@ function createDeepSky(shared){
       }`
   }));
   mesh.frustumCulled=false;mesh.renderOrder=-85;scene.add(mesh);
-  return (seed,planetOnLeft,signature)=>{
+  const reseed=(seed,planetOnLeft,signature)=>{
     const R=makeRng((seed^0x395e391)>>>0);
 
     for(let i=0;i<count;i++){
@@ -189,6 +189,8 @@ function createDeepSky(shared){
     }
     geo.attributes.objectData.needsUpdate=geo.attributes.travel.needsUpdate=true;
   };
+  reseed.mesh=mesh;                               // hidden by the Low graphics preset
+  return reseed;
 }
 
 // A shuffled sky deck independent of the simulation seed. The last draw is
