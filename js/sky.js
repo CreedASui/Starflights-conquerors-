@@ -169,7 +169,7 @@ function createDeepSky(shared){
       }`
   }));
   mesh.frustumCulled=false;mesh.renderOrder=-85;scene.add(mesh);
-  return (seed,planetOnLeft)=>{
+  const reseed=(seed,planetOnLeft)=>{
     const R=makeRng((seed^0x395e391)>>>0);
     const signature=[0,1,3,4,5,7][Math.floor(R()*6)];
     for(let i=0;i<count;i++){
@@ -189,4 +189,6 @@ function createDeepSky(shared){
     }
     geo.attributes.objectData.needsUpdate=geo.attributes.travel.needsUpdate=true;
   };
+  reseed.mesh=mesh;                               // hidden by the Low graphics preset
+  return reseed;
 }

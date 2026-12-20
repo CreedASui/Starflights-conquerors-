@@ -9,7 +9,10 @@
 ------------------------------------------------------------------- */
 
 const cam = { x: 0, y: 0, zoom: 1 };           // x, y = the point on the map the camera looks at
-let cv, ctx, glCv, mmCv, mmCtx, fogCv, fogCtx, fogImg, VW = 0, VH = 0, DPR = 1;
+let cv, ctx, glCv, mmCv, mmCtx, fogCv, fogCtx, fogImg, VW = 0, VH = 0, DPR = 1;   // DPR = device pixels per CSS pixel of the 2D overlay
+// Graphics quality: Q is the preset in use (QUALITY in config.js). pipeW x pipeH is the size the 3D scene is drawn at.
+let Q = QUALITY.high, qualityName = '', softwareGL = false, gpuName = '', pipeW = 0, pipeH = 0, bloomPass = null, contextLost = false;
+let renderDirty = true;                          // set whenever the picture must be redrawn although neither the clock nor the camera moved
 let renderer, scene, camera3, sun, fogTex, fogPlane, starField, border, flashLights = [], evLights = [];
 const objs = new Map();                          // entity id -> THREE.Group
 const evObjs = new Map();                        // event -> THREE.Group
@@ -40,7 +43,24 @@ function startRender() {
   fogCv = document.createElement('canvas'); fogCtx = fogCv.getContext('2d');
   const L = LIGHTING;
   THREE.ColorManagement.legacyMode = false;
-  renderer = new THREE.WebGLRenderer({ canvas: glCv, antialias: true });
+  // With WebGL 2 the scene is drawn into its own targets and only one finished quad reaches the canvas,
+  // so the canvas itself needs no anti-aliasing, depth or stencil memory. WebGL 1 draws straight to it.
+  let gl2 = false;
+  try { const probe = document.createElement('canvas').getContext('webgl2'); gl2 = !!probe; probe?.getExtension('WEBGL_lose_context')?.loseContext(); } catch (err) {}
+  renderer = new THREE.WebGLRenderer(gl2 ? { canvas: glCv, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }
+    : { canvas: glCv, antialias: true, powerPreference: 'high-performance' });
+  try {
+    const gl = renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    gpuName = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+    softwareGL = /swiftshader|llvmpipe|softpipe|basic render|software/i.test(gpuName);
+  } catch (err) {}
+  // The desktop app also asks Chromium itself: a blocklisted or crashed driver can hide behind an ordinary renderer name.
+  if (desktopShell) shellCall('status').then(s => {
+    if (!s || !s.software || softwareGL) return;
+    softwareGL = true; autoState.level = null; applySettings();
+  });
+  qualityName = activeQuality(); Q = QUALITY[qualityName];
+  watchContext();
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = L.exposure;
   scene = new THREE.Scene(); scene.background = new THREE.Color(L.background);
@@ -48,16 +68,16 @@ function startRender() {
   scene.add(new THREE.HemisphereLight(L.skyColor, L.groundColor, L.ambient));
   sun = new THREE.DirectionalLight(L.sunColor, L.sun); sun.position.set(...L.sunDir).multiplyScalar(2100); scene.add(sun);
   const rim = new THREE.DirectionalLight(L.rimColor, L.rim); rim.position.set(-L.sunDir[0], L.sunDir[1] * 0.5, -L.sunDir[2]); scene.add(rim);
-  for (let i = 0; i < 8; i++) { const p = new THREE.PointLight(L.explosionColor, 0, 700, 2); scene.add(p); flashLights.push(p); }
-  // a fixed pool for black holes / wormholes / comets: the light count never changes, so shaders are not recompiled
-  for (let i = 0; i < 6; i++) { const p = new THREE.PointLight('#ffffff', 0, 800, 2); scene.add(p); evLights.push(p); }
-  renderer.shadowMap.enabled = L.shadows;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  sun.castShadow = L.shadows;
+  // Fixed pools: explosion flashes, and black holes / wormholes / comets. How many of each are in the scene is set
+  // by the quality preset and stays the same for a whole match, so shaders are not recompiled while playing.
+  for (let i = 0; i < 8; i++) flashLights.push(new THREE.PointLight(L.explosionColor, 0, 700, 2));
+  for (let i = 0; i < 6; i++) evLights.push(new THREE.PointLight('#ffffff', 0, 800, 2));
   scene.add(sun.target);
-  sun.shadow.mapSize.set(2048,2048); sun.shadow.normalBias = .55;
+  sun.shadow.normalBias = .55;
   Object.assign(sun.shadow.camera,{near:10,far:6800,left:-1350,right:1350,top:1350,bottom:-1350});
   sun.shadow.camera.updateProjectionMatrix();
+  renderer.shadowMap.autoUpdate = false;           // redrawn only when the game clock or the camera moved (render())
+  setLightPools(); setShadows();
   initModelLib();
   // distant stars: a shell of points that follows the camera
   const R = makeRng(7), pos = [], colr = [];
@@ -74,11 +94,163 @@ function startRender() {
   resize(); window.addEventListener('resize', resize);
 }
 function resize() {
-  DPR = Math.min(window.devicePixelRatio || 1, 2); VW = window.innerWidth; VH = window.innerHeight;
-  cv.width = VW * DPR; cv.height = VH * DPR;
-  renderer.setPixelRatio(DPR); renderer.setSize(VW, VH, false);
+  DPR = Math.min(window.devicePixelRatio || 1, Q.overlayDpr); VW = Math.max(1, window.innerWidth); VH = Math.max(1, window.innerHeight);
+  cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR);
+  if (!composer && !plain) { renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.setSize(VW, VH, false); }
   camera3.aspect = VW / VH; camera3.updateProjectionMatrix();
-  aimCamera(); scalePipeline();
+  aimCamera(); scalePipeline(true); renderDirty = true;
+}
+
+/* ---------------- graphics quality ---------------- */
+
+const AUTO_KEY = 'starflight.auto.v1', QUALITY_ORDER = ['low', 'medium', 'high', 'ultra'];
+// Auto: `level` is the preset it settled on (remembered between sessions), `scale` the extra render-scale factor it applies.
+const autoState = { level: null, scale: 1, minScale: 1, slow: 0, calm: 0, atFloor: 0, wait: QUALITY_AUTO.calmFor, raisedAt: -99, hold: 0, ema: 0, played: 0 };
+function activeQuality() {
+  if (settings.quality !== 'auto') return QUALITY[settings.quality] ? settings.quality : 'high';
+  if (!autoState.level) {
+    let saved = null; try { saved = localStorage.getItem(AUTO_KEY); } catch (err) {}
+    autoState.level = softwareGL ? QUALITY_AUTO.software : QUALITY[saved] ? saved : autoStart();
+  }
+  return autoState.level;
+}
+// Auto's first guess from the graphics card's name: High for a gaming card, Low for an old integrated chip, else Medium.
+function autoStart() {
+  if (softwareGL) return QUALITY_AUTO.software;
+  if (/rtx|gtx 1[06-9]\d|gtx [2-9]\d{2,3}|radeon rx [5-9]\d{3}|rx [67]\d{3}|arc a[57]|apple m\d (pro|max|ultra)/i.test(gpuName)) return 'high';
+  if (/intel.*\bhd graphics\b|mali|adreno|powervr|vivante/i.test(gpuName)) return 'low';
+  return QUALITY_AUTO.start;
+}
+function setAutoLevel(name) {
+  autoState.level = name; try { localStorage.setItem(AUTO_KEY, name); } catch (err) {}
+}
+// For tests and the console: setQuality('low' | 'medium' | 'high' | 'ultra' | 'auto').
+function setQuality(name) { settings.quality = name; applySettings(); }
+function graphicsSummary() {
+  const share = Math.round(100 * pipeW / Math.max(1, VW * (window.devicePixelRatio || 1)));
+  let text = settings.quality === 'auto' ? 'Auto is using ' + Q.label + (pipeW ? ' at ' + pipeW + ' × ' + pipeH : '') + ' and lowers the resolution by itself when the frame rate drops.'
+    : Q.label + (pipeW ? ' · drawn at ' + pipeW + ' × ' + pipeH + ' (' + share + '% of the screen)' : '');
+  if (softwareGL) text = 'Running without hardware acceleration: update your graphics driver. ' + text;
+  return text;
+}
+function setLightPools() {
+  const sync = (pool, n) => pool.forEach((l, i) => {
+    if (i < n) { if (!l.parent) scene.add(l); } else { l.intensity = 0; if (l.parent) scene.remove(l); }
+  });
+  sync(flashLights, Q.lights[0]); sync(evLights, Q.lights[1]); sync(sunLights, Q.lights[2]);
+}
+function setShadows() {
+  const on = !!LIGHTING.shadows && Q.shadows > 0, size = Math.min(Q.shadows || 1024, renderer.capabilities.maxTextureSize);
+  const type = Q.shadowSoft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  const changed = renderer.shadowMap.enabled !== on || renderer.shadowMap.type !== type;
+  renderer.shadowMap.enabled = on; renderer.shadowMap.type = type; sun.castShadow = on;
+  if (sun.shadow.map && (!on || sun.shadow.mapSize.x !== size)) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  sun.shadow.mapSize.set(size, size);
+  renderer.shadowMap.needsUpdate = true; shadowStamp.time = -1;
+  return changed;
+}
+// Every material that can be drawn in a match: the scene, the warm-up samples, loaded models and their team liveries.
+function touchMaterials() {
+  const mark = o => o.traverse(n => { const m = n.material; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
+  mark(scene); if (warmGroup) mark(warmGroup);
+  for (const m of Object.values(loadedModels)) mark(m);
+  for (const [, o] of objs) mark(o);
+  for (const m of livery.values()) m.needsUpdate = true;
+}
+// Applies the chosen preset to the running game. Cheap when nothing changed; a preset change rebuilds the render targets
+// and compiles the shaders for the new light count once, behind the menu or the loading screen.
+function applyQuality() {
+  if (!renderer || !scene) return;
+  const name = activeQuality(), fresh = name !== qualityName;
+  Q = QUALITY[name]; qualityName = name;
+  if (fresh) {
+    autoState.scale = autoState.minScale = 1; autoState.atFloor = autoState.slow = autoState.calm = 0;
+    setLightPools();
+    if (setShadows()) touchMaterials();
+    setSmooth(); setSky(); setHaze();
+    if (library.titanium) { library.titanium.anisotropy = Math.min(Q.aniso, renderer.capabilities.getMaxAnisotropy()); library.titanium.needsUpdate = true; }
+    if (conduits && typeof G !== 'undefined' && G) conduits.reset();
+    resize();                                      // overlay pixel ratio and render targets
+    compileWarm();
+  }
+  setBloom(); scalePipeline();
+  renderDirty = true;
+}
+// The fog haze and the deep-sky objects are left out of the Low preset.
+function setHaze() {
+  if (!fogPlane) return;
+  const m = fogPlane.material, want = Q.sky > 0 ? 'haze' : 'flat';
+  if (m.userData.fog === want) return;
+  m.userData.fog = want; m.onBeforeCompile = Q.sky > 0 ? fogShader : () => {}; m.customProgramCacheKey = () => want; m.needsUpdate = true;
+}
+function setSky() {
+  if (seedSky && seedSky.mesh) seedSky.mesh.visible = Q.sky > 0;
+  if (pinlights) pinlights.geometry.setDrawRange(0, Q.stars >= 1 ? Infinity : Math.round(2040 * Q.stars));
+}
+function setBloom() {
+  if (!bloomPass) return;
+  const on = settings.bloom && Q.bloom;
+  if (bloomPass.enabled !== on) { bloomPass.enabled = on; pipeW = 0; }
+  if (bloomPass.nMips !== Q.bloomMips) pipeW = 0;                // sized (and the unused blur steps emptied) by scalePipeline
+}
+// Auto only: called once per drawn frame with the time since the previous one (seconds). Lowers the render scale when
+// frames keep arriving late, and tries a little more again after a calm stretch. Each failed try doubles the wait
+// before the next one, so the picture never pumps between two sizes.
+function tuneQuality(dt, target) {
+  const a = autoState, A = QUALITY_AUTO;
+  if (settings.quality !== 'auto' || !G || UI.paused || G.over || dt > 0.25 || pipeW === 0) return;
+  if (a.hold > 0) { a.hold -= dt; a.ema = 0; return; }
+  a.ema = a.ema ? a.ema + (dt - a.ema) * 0.08 : dt; a.played += dt;
+  const floor = Math.min(1, A.floor / (Q.scale * settings.resolution));
+  if (a.ema > target * 1.15) { a.slow += dt; a.calm = 0; } else { a.slow = 0; a.atFloor = 0; if (a.ema < target * 1.06) a.calm += dt; else a.calm = 0; }
+  if (a.slow >= A.slowFor) {
+    a.slow = 0;
+    if (a.scale > floor + 0.001) {
+      if (a.played - a.raisedAt < 12) a.wait = Math.min(a.wait * 2, 90);          // the last increase did not hold
+      a.scale = Math.max(floor, Math.round((a.scale - A.step) * 100) / 100); a.minScale = Math.min(a.minScale, a.scale);
+      a.hold = 0.6; scalePipeline();
+    } else if ((a.atFloor += A.slowFor) >= A.dropAfter) {
+      const i = QUALITY_ORDER.indexOf(qualityName);
+      a.atFloor = 0;
+      if (i > 0) {
+        // one preset down, at the same resolution as now (so the picture never jumps back up first)
+        const shown = Q.scale * a.scale;
+        setAutoLevel(QUALITY_ORDER[i - 1]); a.hold = 1.5; applyQuality();
+        a.scale = clamp(shown / Q.scale, Math.min(1, A.floor / (Q.scale * settings.resolution)), 1); a.minScale = 0; scalePipeline();
+      }
+    }
+  } else if (a.calm >= a.wait && a.scale < 1) {
+    a.calm = 0; a.raisedAt = a.played; a.scale = Math.min(1, Math.round((a.scale + A.rise) * 100) / 100); a.hold = 0.6; scalePipeline();
+  }
+}
+// Called when a match starts. A preset is never raised while playing; it may go up one step here, and only after
+// a whole match in which the render scale never had to drop.
+function tuneQualityForMatch() {
+  const a = autoState;
+  if (settings.quality === 'auto' && !softwareGL && a.played > 90 && a.minScale >= 1) {
+    const i = QUALITY_ORDER.indexOf(qualityName), top = QUALITY_ORDER.indexOf(autoStart());
+    if (i >= 0 && i < top) setAutoLevel(QUALITY_ORDER[i + 1]);
+  }
+  a.scale = a.minScale = 1; a.slow = a.calm = a.atFloor = a.played = a.ema = 0; a.raisedAt = -99; a.wait = QUALITY_AUTO.calmFor; a.hold = 1;
+  applyQuality(); scalePipeline(true);
+}
+// A lost graphics context (driver reset, sleep, GPU process restart) freezes the match instead of leaving the
+// player with a black field and a running fight. three.js rebuilds its resources when the context comes back.
+function watchContext() {
+  let timer = 0;
+  const note = document.createElement('div');
+  note.id = 'gfxNotice'; note.setAttribute('role', 'alert'); note.hidden = true; document.body.append(note);
+  glCv.addEventListener('webglcontextlost', ev => {
+    ev.preventDefault(); contextLost = true;
+    note.textContent = 'Graphics were reset. Restoring the picture…'; note.hidden = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => { note.textContent = 'The graphics driver did not recover. Please restart the game.'; }, 10000);
+  });
+  glCv.addEventListener('webglcontextrestored', () => {
+    clearTimeout(timer); contextLost = false; note.hidden = true;
+    shadowStamp.time = -1; if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+    scalePipeline(true); renderDirty = true;
+  });
 }
 
 // Resource loading stays outside the simulation. The menu is inert until the first GPU frame.
@@ -140,26 +312,34 @@ async function initBloom() {
   const L = LIGHTING;
   const target = new THREE.WebGLRenderTarget(128, 96, {type: THREE.HalfFloatType, samples: 0});
   const pipeline = new THREE.EffectComposer(renderer, target);
+  pipeline.setPixelRatio(1);                                   // sizes are given in real pixels by scalePipeline
   const scenePass = new THREE.RenderPass(scene, camera3);
-  // Anti-aliasing: draw the scene into its own 4-sample target and copy the resolved image into the bloom chain.
-  // (The composer's own buffers stay single-sample: bloom blends into them after they were resolved.)
-  const msaa = makeSmoothTarget();
-  if (msaa) {
-    const draw = scenePass.render.bind(scenePass), copy = new THREE.ShaderPass(THREE.CopyShader);
-    scenePass.render = (r, write, read) => { draw(r, write, msaa); copy.render(r, read, msaa); };
-  }
+  // Anti-aliasing: draw the scene into its own multi-sample target and copy the resolved image into the bloom chain.
+  // (The composer's own buffer stays single-sample: bloom blends into it after it was resolved.)
+  // With anti-aliasing off (Low) the scene is drawn straight into the composer's buffer.
+  const draw = scenePass.render.bind(scenePass), copy = new THREE.ShaderPass(THREE.CopyShader);
+  scenePass.render = (r, write, read) => { if (smooth) { draw(r, write, smooth); copy.render(r, read, smooth); } else draw(r, write, read); };
   pipeline.addPass(scenePass);
-  pipeline.addPass(new THREE.UnrealBloomPass(new THREE.Vector2(128,96), L.bloomStrength, L.bloomRadius, L.bloomThreshold));
+  bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(128,96), L.bloomStrength, L.bloomRadius, L.bloomThreshold);
+  pipeline.addPass(bloomPass);
   finishPass = new THREE.ShaderPass(finishShader());
+  finishPass.needsSwap = false;                                // the second composer buffer is never needed: it stays 1 x 1
   pipeline.addPass(finishPass);
-  pipeline.passes[1].enabled=settings.bloom;
-  smooth = msaa; composer = pipeline;
+  composer = pipeline;
+  setSmooth(); setBloom();
+}
+// (Re)creates the anti-aliased scene target for the preset in use.
+function setSmooth() {
+  const n = Math.min(Q.msaa, renderer.capabilities.maxSamples || 0);
+  if (composer) {
+    if ((smooth ? smooth.samples : 0) !== n) { if (smooth) smooth.dispose(); smooth = n >= 2 ? makeSmoothTarget(n) : null; pipeW = 0; }
+  } else if (plain && plain.target.samples !== n) { plain.target.dispose(); plain.target.samples = n; pipeW = 0; }
 }
 // No bloom (no float render targets, or the bloom files did not load): the scene is still drawn into a linear
 // target and finished by the same shader, so fog, nebulae and glows blend and tone exactly as they do with bloom.
 function initPlain() {
   if (composer || plain || !renderer.capabilities.isWebGL2) return;
-  const target = new THREE.WebGLRenderTarget(128, 96, {samples: Math.min(4, renderer.capabilities.maxSamples || 0)});
+  const target = new THREE.WebGLRenderTarget(128, 96, {samples: Math.min(Q.msaa, renderer.capabilities.maxSamples || 0)});
   target.texture.encoding = THREE.sRGBEncoding;                 // 8 bits, but stored with the sRGB curve so dark space does not band
   const material = new THREE.ShaderMaterial(finishShader());
   material.depthTest = material.depthWrite = false; material.uniforms.tDiffuse.value = target.texture;
@@ -167,9 +347,8 @@ function initPlain() {
   finishPass = {uniforms: material.uniforms};
   plain = {target, quad, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)};
 }
-// A 4-sample half-float target, or null where the GPU cannot make one (the scene is then drawn without anti-aliasing).
-function makeSmoothTarget() {
-  const n = Math.min(4, renderer.capabilities.maxSamples || 0);
+// A multi-sample half-float target, or null where the GPU cannot make one (the scene is then drawn without anti-aliasing).
+function makeSmoothTarget(n) {
   if (n < 2) return null;
   const t = new THREE.WebGLRenderTarget(128, 96, {type: THREE.HalfFloatType, samples: n}), gl = renderer.getContext();
   let ok = false;
@@ -182,21 +361,46 @@ function makeSmoothTarget() {
   if (ok) return t;
   console.warn('Anti-aliased bloom target not supported: drawing without it'); t.dispose(); return null;
 }
-function scalePipeline() {
-  if (!composer && !plain) return;
-  const scale = Math.min(DPR,1.5,1920/VW,1200/VH)*settings.resolution;
-  const w = Math.max(32,Math.round(VW*scale)), h = Math.max(32,Math.round(VH*scale));
-  if (composer) { composer.setSize(w, h); if (smooth) smooth.setSize(w, h); } else plain.target.setSize(w, h);
+// Sizes every render target for the window, the preset and (in Auto) the current dynamic scale. The canvas keeps
+// exactly the size the scene is drawn at and is stretched to the window by CSS, so a 4K screen does not pay for a
+// second full-resolution pass. All 2D maths (picking, rings, bars) stay in CSS pixels and do not depend on this.
+function scalePipeline(force) {
+  if (!renderer || (!composer && !plain) || !VW) return;
+  const auto = settings.quality === 'auto' ? autoState.scale : 1;
+  const scale = Math.min(window.devicePixelRatio || 1, 1.5, Q.maxW / VW, Q.maxH / VH) * Q.scale * settings.resolution * auto;
+  const w = Math.max(32, Math.round(VW * scale)), h = Math.max(32, Math.round(VH * scale));
+  if (!force && w === pipeW && h === pipeH) return;
+  pipeW = w; pipeH = h;
+  renderer.setPixelRatio(1); renderer.setSize(w, h, false);
+  if (composer) {
+    const glow = bloomPass.enabled;
+    if (smooth) smooth.setSize(w, h);
+    // the composer buffer holds the picture only when bloom blends into it, or when there is no anti-aliased target
+    if (glow || !smooth) composer.renderTarget2.setSize(w, h); else composer.renderTarget2.setSize(1, 1);
+    composer.renderTarget1.setSize(1, 1);
+    // bloom: all five blur steps are sized, then the ones this preset skips shrink to one black pixel
+    bloomPass.nMips = 5;
+    if (glow) bloomPass.setSize(Math.max(64, Math.round(w * Q.bloomScale)), Math.max(64, Math.round(h * Q.bloomScale))); else bloomPass.setSize(2, 2);
+    bloomPass.nMips = glow ? clamp(Q.bloomMips, 1, 5) : 5;
+    for (let i = bloomPass.nMips; i < 5; i++) { bloomPass.renderTargetsHorizontal[i].setSize(1, 1); bloomPass.renderTargetsVertical[i].setSize(1, 1); }
+  } else plain.target.setSize(w, h);
   finishPass.uniforms.ratio.value = VW/VH;
   finishPass.uniforms.texel.value.set(1/w,1/h);
+  renderDirty = true;
 }
+function sceneTarget() { return composer ? smooth || composer.readBuffer : plain ? plain.target : null; }
 function present() {
+  if (contextLost) return;
   if (!composer && !plain) {renderer.render(scene,camera3);return;}        // WebGL 1 only: straight to the screen
   const old = renderer.toneMapping;
   renderer.toneMapping = THREE.NoToneMapping;
   try {
-    if (composer) composer.render();
-    else {
+    if (composer && bloomPass.enabled) composer.render();
+    else if (composer) {                                                   // no bloom: scene, then the finishing pass, nothing else
+      const target = sceneTarget();
+      renderer.setRenderTarget(target); renderer.render(scene,camera3);
+      finishPass.renderToScreen = true; finishPass.render(renderer, null, target);
+    } else {
       renderer.setRenderTarget(plain.target); renderer.render(scene,camera3);
       renderer.setRenderTarget(null); renderer.render(plain.quad,plain.cam);
     }
@@ -241,9 +445,8 @@ function prepareMesh(n) {
   }
 }
 function ensureSunLights() {
-  if (!sunLights.length) for(let i=0;i<3;i++){
-    const l=new THREE.PointLight('#ffd9a0',0,SUN.ring*4.5,1.6); sunLights.push(l); scene.add(l);
-  }
+  if (!sunLights.length) for(let i=0;i<3;i++) sunLights.push(new THREE.PointLight('#ffd9a0',0,SUN.ring*4.5,1.6));
+  setLightPools();                                // as many as the quality preset lights (the rest stay out of the scene)
 }
 const LOAD_CAP = 45000;                          // ms before the menu opens even if files are still on their way
 async function loadModelFiles() {
@@ -283,7 +486,7 @@ async function loadModelFiles() {
       job('Hull plating', async()=>{
         const tex=await new THREE.TextureLoader().loadAsync('assets/textures/titanium.webp');
         tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
-        tex.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+        tex.anisotropy=Math.min(Q.aniso,renderer.capabilities.getMaxAnisotropy());
         library.titanium=tex;
       });
       // without the loader only the models are skipped; textures, sky and bloom still load
@@ -347,65 +550,90 @@ async function loadModelFiles() {
 // Retain the star shell and procedural nebulae when a local backdrop is unavailable.
 function loadSky() {
   if (horizon || !library.veil || !library.planet_1) return;
-  createHorizon();
+  createHorizon(); setSky();
   starField.visible=false;
   if(spaceGroup){removeBackdrop();positionHorizon(true);}
 }
-async function warmScene() {
+// One of everything a match can draw (every loaded model, every effect material), kept out of the scene. Putting it
+// in for a single frame compiles all shaders against the lights, shadows and targets in use, so nothing compiles mid-match.
+let warmGroup = null;
+function buildWarmGroup() {
   const test = new THREE.Group();
-  scene.add(test);
+  // Use the same lights, shadow settings, shaders and vertex formats as a match.
+  // Ships, stations and rocks from model files are only ever drawn instanced (part batches, rock batches).
+  for (const m of Object.values(loadedModels)) {
+    m.traverse(n=>{if(n.isMesh){const one=new THREE.InstancedMesh(n.geometry,n.material,1);one.castShadow=one.receiveShadow=true;test.add(one);}});
+  }
+  const map=library.planet_1||new THREE.CanvasTexture(fogCv);
+  const fog=new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:!composer&&!plain});
+  fog.onBeforeCompile=fogShader; fog.customProgramCacheKey=()=>'haze';
+  const flat=new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:!composer&&!plain});
+  flat.customProgramCacheKey=()=>'flat';
+  // The match assigns the surface map to .map as well, which is part of the shader key: do the same here.
+  const star=makeSun(library.sun_surface_1||map); star.map=library.sun_surface_1||map;
+  const variants=[addMat(map,.3), glow('#bb99ff',2.2),glow('#ffb347',2),makeShield(),
+    star,makeSun(library.sun_surface_1||map),new THREE.MeshStandardMaterial({map}),fog,flat,
+    new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false}),
+    new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false,side:THREE.DoubleSide}),
+    new THREE.MeshBasicMaterial({map,transparent:true,blending:THREE.AdditiveBlending,toneMapped:false}),
+    new THREE.MeshBasicMaterial({map,transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide}),
+    new THREE.MeshBasicMaterial({transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide}),
+    new THREE.MeshBasicMaterial({transparent:true,blending:THREE.AdditiveBlending}),
+    new THREE.MeshBasicMaterial({color:0}),new THREE.MeshStandardMaterial({flatShading:true})];
+  for(const m of variants){
+    const item=new THREE.Mesh(GEO.sph,m);test.add(item);
+    item.castShadow=m.isMeshStandardMaterial===true;
+  }
+  test.add(new THREE.Line(GEO.box,new THREE.LineBasicMaterial()));
+  // Retain one reference per program across match resets.
+  warmScene.samples=test.children.filter(o=>o.material).map(o=>o.material);
+  return test;
+}
+// Synchronous: compile (and draw once) everything in the warm group with the current quality settings.
+function compileWarm(draw=true) {
+  if (!warmGroup || contextLost) return;
+  const woken=[];
+  scene.add(warmGroup);
   try {
-    // Use the same lights, shadow settings, shaders and vertex formats as a match.
-    for (const m of Object.values(loadedModels)) {
-      const clone=m.clone();
-      clone.traverse(n=>{if(n.isMesh){n.receiveShadow=true;n.castShadow=true;}});
-      test.add(clone);
-    }
-    const map=library.planet_1||new THREE.CanvasTexture(fogCv);
-    const fog=new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:!composer&&!plain});
-    fog.onBeforeCompile=fogShader;
-    const variants=[addMat(map,.3), glow('#bb99ff',2.2),glow('#ffb347',2),makeShield(),
-      makeSun(library.sun_surface_1||map),new THREE.MeshStandardMaterial({map}),fog,
-      new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false}),
-      new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false,side:THREE.DoubleSide}),
-      new THREE.MeshBasicMaterial({map,transparent:true,blending:THREE.AdditiveBlending,toneMapped:false}),
-      new THREE.MeshBasicMaterial({map,transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide}),
-      new THREE.MeshBasicMaterial({transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide}),
-      new THREE.MeshBasicMaterial({transparent:true,blending:THREE.AdditiveBlending}),
-      new THREE.MeshBasicMaterial({color:0}),new THREE.MeshStandardMaterial({flatShading:true})];
-    for(const m of variants){
-      const item=new THREE.Mesh(GEO.sph,m);test.add(item);
-      item.castShadow=m.isMeshStandardMaterial===true;
-    }
-    test.add(new THREE.Line(GEO.box,new THREE.LineBasicMaterial()));
-    // Retain one reference per program across match resets.
-    warmScene.samples=test.children.filter(o=>o.material).map(o=>o.material);
     for (const key of ['ore_1','crystal_1']) {
-      if(loadedModels[key])for(const {mesh} of rockBatch(key))mesh.count=1;
+      if(loadedModels[key])for(const {mesh} of rockBatch(key))if(!mesh.count||!mesh.visible){woken.push([mesh,mesh.count,mesh.visible]);mesh.count=1;mesh.visible=true;}
     }
     // Compile against the live target so HDR and direct rendering use their own shader keys.
     const oldTone=renderer.toneMapping;
     if(composer||plain) {
       renderer.toneMapping=THREE.NoToneMapping;
-      renderer.setRenderTarget(composer ? smooth || composer.readBuffer : plain.target);
+      renderer.setRenderTarget(sceneTarget());
     }
     try { renderer.compile(scene,camera3); }
     finally { renderer.setRenderTarget(null); renderer.toneMapping=oldTone; }
+    if(draw){ renderer.shadowMap.needsUpdate=true; present(); }
+  } finally {
+    scene.remove(warmGroup);
+    for(const [mesh,count,visible] of woken){mesh.count=count;mesh.visible=visible;}
+    renderer.shadowMap.needsUpdate=true; shadowStamp.time=-1; renderDirty=true;
+  }
+}
+async function warmScene() {
+  warmGroup=buildWarmGroup();
+  try {
+    compileWarm(false);
     progress(94,'Warming up lighting and effects'); await paintFrame();
     if(!composer&&!plain)renderer.setSize(128,96,false);
-    present();
-    const gl=renderer.getContext();
-    if(gl.fenceSync) {
-      const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
-      if(fence){
-        const deadline=performance.now()+12000;
-        while(performance.now()<deadline && gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED)await paintFrame();
-        gl.deleteSync(fence);
-      }
-    }
+    compileWarm(true);
+    await gpuIdle(12000);
   } finally {
-    scene.remove(test); if(!composer&&!plain)renderer.setSize(VW,VH,false);
+    if(!composer&&!plain)renderer.setSize(VW,VH,false);
   }
+}
+// Resolves once the GPU has finished everything sent so far (or after `limit` ms).
+async function gpuIdle(limit) {
+  const gl=renderer.getContext();
+  if(!gl.fenceSync)return;
+  const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
+  if(!fence)return;
+  const deadline=performance.now()+limit;
+  while(performance.now()<deadline && gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED)await paintFrame();
+  gl.deleteSync(fence);
 }
 
 // Space.js owns map layout and the canvas fallbacks. Install texture providers only for available files.
@@ -564,7 +792,7 @@ function positionHorizon(fresh) {
   u.dims.value.set(VW,VH);
   u.eye.value.set(cam.x/G.size-.5,.5-cam.y/G.size);
   u.zoom.value=Math.log2(cam.zoom);
-  pinlights.material.uniforms.pixelRatio.value=Math.min(1.5,DPR);
+  pinlights.material.uniforms.pixelRatio.value=clamp(pipeW/VW||1,.6,2);
 }
 
 function removeBackdrop(){
@@ -729,6 +957,7 @@ function makeShield(){
      node named "core"         -> pulses; hidden while a shield or reactor is down
      node named "flame"        -> shown only while the ship is moving       node named "cargo" -> shown only while carrying ore */
 const livery = new Map();
+const MOVING_PARTS = new Set(['legs','sails','booms','gullet','feelers','finl','finr','slide','tail','spin','head','core','flame','cargo']);
 function variant(e) {
   const key = e.type + '_' + (1 + e.id % 6);
   return (e.type==='ore'||e.type==='crystal') && loadedModels[key] ? key : e.type;
@@ -758,8 +987,10 @@ function useModelFile(e) {
       n.receiveShadow=true;
     }
     const k = (n.name || '').toLowerCase();
-    if (['legs','sails','booms','gullet','feelers','finl','finr','slide','tail'].includes(k) || k === 'spin' || k === 'head' || k === 'core' || k === 'flame' || k === 'cargo') o.userData[k] = n;
+    if (MOVING_PARTS.has(k)) o.userData[k] = n;
+    else if (n !== m) { n.updateMatrix(); n.matrixAutoUpdate = false; }     // parts that never move keep the matrix they were loaded with
   });
+  m.updateMatrix(); m.matrixAutoUpdate = false;
   if (o.userData.flame) {
     o.userData.flame.visible = false;
     o.userData.nozzle=clamp(-o.userData.flame.position.x*modelScale(e),.45,1.86);
@@ -777,6 +1008,7 @@ function aimCamera() {
   camera3.position.set(cam.x, D * Math.sin(t), cam.y + D * Math.cos(t));
   camera3.lookAt(cam.x, 0, cam.y);
   camera3.updateMatrixWorld(); camera3.matrixWorldInverse.copy(camera3.matrixWorld).invert();
+  viewTan = Math.tan(camera3.fov * Math.PI / 360);
 }
 function clampCam() { if (G) { cam.x = clamp(cam.x, -200, G.size + 200); cam.y = clamp(cam.y, -200, G.size + 200); } aimCamera(); }
 function centerCam(x, y) { cam.x = x; cam.y = y + 70 / cam.zoom; clampCam(); }
@@ -787,40 +1019,75 @@ function screenToWorld(sx, sy) {
   return { x: camera3.position.x + _v.x * t, y: camera3.position.z + _v.z * t };
 }
 // screen pixel of a map point at height h; .s = pixels per map unit there (0 if behind the camera)
-function worldToScreen(x, y, h) {
+function worldToScreen(x, y, h) { return projectTo({ x: 0, y: 0, s: 0 }, x, y, h); }
+// The same, written into `out` (hot loops keep one scratch point instead of making an object per call).
+function projectTo(out, x, y, h) {
   _v.set(x, h || 0, y).applyMatrix4(camera3.matrixWorldInverse);
   const depth = -_v.z;
   _v.applyMatrix4(camera3.projectionMatrix);
-  return { x: (_v.x + 1) / 2 * VW, y: (1 - _v.y) / 2 * VH, s: depth > 1 ? VH / (2 * Math.tan(camera3.fov * Math.PI / 360) * depth) : 0 };
+  out.x = (_v.x + 1) / 2 * VW; out.y = (1 - _v.y) / 2 * VH; out.s = depth > 1 ? VH / (2 * viewTan * depth) : 0;
+  return out;
+}
+let viewTan = 0.364;                                // tan(fov / 2), refreshed by aimCamera
+const _p = { x: 0, y: 0, s: 0 };
+// View-side fog rule: like isVisible, except that wreckage is only shown once it has actually been in sight.
+// (Asteroids show in explored fog; a fresh wreck there would give away a battle the player cannot see.)
+const seenWrecks = new WeakSet();
+function inSight(e) {
+  if (!isVisible(e)) return false;
+  if (e.type !== 'wreck' || G.revealAll || seenWrecks.has(e)) return true;
+  if (!G.fog.visible[fogIndex(e.x, e.y)]) return false;
+  seenWrecks.add(e); return true;
 }
 function viewPoly() { return [[0, 0], [VW, 0], [VW, VH], [0, VH]].map(([x, y]) => screenToWorld(x, y)); }
 
 /* ---------------- overlay helpers: shapes lying on the map plane ---------------- */
 
 // Builds a path through map points, clipped against the camera near plane in view space (a point behind the camera would project mirrored).
-function gPoly(pts, closed, h) {
-  const N = camera3.near, f = VH / (2 * Math.tan(camera3.fov * Math.PI / 360)), n = pts.length;
-  const v = pts.map(p => { _v.set(p[0], h || 0, p[1]).applyMatrix4(camera3.matrixWorldInverse); return [_v.x, _v.y, -_v.z]; });
-  const cut = (a, b) => { const k = (N - a[2]) / (b[2] - a[2]); return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, N]; };
+// The points are first written into one scratch buffer (gPut), so rings and arcs make no garbage.
+let gBuf = new Float32Array(3 * 96), gN = 0;
+function gPut(x, y, h) {
+  if (gN * 3 >= gBuf.length) { const b = new Float32Array(gBuf.length * 2); b.set(gBuf); gBuf = b; }
+  const e = camera3.matrixWorldInverse.elements, i = gN++ * 3;
+  gBuf[i] = e[0] * x + e[4] * h + e[8] * y + e[12];
+  gBuf[i + 1] = e[1] * x + e[5] * h + e[9] * y + e[13];
+  gBuf[i + 2] = -(e[2] * x + e[6] * h + e[10] * y + e[14]);
+}
+function gStroke(closed, keep) {
+  const N = camera3.near, f = VH / (2 * viewTan), n = gN, v = gBuf, cx = VW / 2, cy = VH / 2;
   let pen = false;
-  const to = p => { const x = VW / 2 + p[0] / p[2] * f, y = VH / 2 - p[1] / p[2] * f; pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; };
-  ctx.beginPath();
+  if (!keep) ctx.beginPath();
   for (let i = 0; i < (closed ? n : n - 1); i++) {
-    const a = v[i], b = v[(i + 1) % n], ia = a[2] >= N, ib = b[2] >= N;
-    if (closed) { if (ia) to(a); if (ia !== ib) to(cut(a, b)); continue; }
-    if (ia && !pen) to(a);
-    if (ia && ib) to(b); else if (ia) { to(cut(a, b)); pen = false; } else if (ib) { pen = false; to(cut(a, b)); to(b); }
+    const a = i * 3, b = (i + 1) % n * 3, az = v[a + 2], bz = v[b + 2], ia = az >= N, ib = bz >= N;
+    if (closed) {
+      if (ia) { const x = cx + v[a] / az * f, y = cy - v[a + 1] / az * f; pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; }
+      if (ia !== ib) { const k = (N - az) / (bz - az), x = cx + (v[a] + (v[b] - v[a]) * k) / N * f, y = cy - (v[a + 1] + (v[b + 1] - v[a + 1]) * k) / N * f; pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; }
+      continue;
+    }
+    if (ia && !pen) { ctx.moveTo(cx + v[a] / az * f, cy - v[a + 1] / az * f); pen = true; }
+    if (ia && ib) ctx.lineTo(cx + v[b] / bz * f, cy - v[b + 1] / bz * f);
+    else if (ia !== ib) {
+      const k = (N - az) / (bz - az), x = cx + (v[a] + (v[b] - v[a]) * k) / N * f, y = cy - (v[a + 1] + (v[b + 1] - v[a + 1]) * k) / N * f;
+      if (ia) { ctx.lineTo(x, y); pen = false; } else { ctx.moveTo(x, y); ctx.lineTo(cx + v[b] / bz * f, cy - v[b + 1] / bz * f); pen = true; }
+    }
   }
   if (closed && pen) ctx.closePath();
 }
-function gPath(pts) { gPoly(pts, true); }
-function gCircle(x, y, r, a0, a1) {
-  const n = r > 300 ? 48 : 28, pts = [], full = a0 === undefined;
-  const from = full ? 0 : a0, to = a1 === undefined ? 6.2832 : a1;
-  for (let i = 0; i < (full ? n : n + 1); i++) { const a = from + (to - from) * i / n; pts.push([x + Math.cos(a) * r, y + Math.sin(a) * r]); }
-  gPoly(pts, full);
+function gPoly(pts, closed, h) {
+  gN = 0; for (const p of pts) gPut(p[0], p[1], h || 0);
+  gStroke(closed);
 }
-function gLine(x0, y0, x1, y1, h) { gPoly([[x0, y0], [x1, y1]], false, h); }
+function gPath(pts) { gPoly(pts, true); }
+// A ring on the map, or the arc from a0 to a1. `keep` adds it to the current path instead of starting a new one.
+function gCircle(x, y, r, a0, a1, keep) {
+  const ring = r > 300 ? 48 : 28, full = a0 === undefined;
+  const from = full ? 0 : a0, to = a1 === undefined ? 6.2832 : a1;
+  const n = full ? ring : Math.max(3, Math.ceil(ring * Math.abs(to - from) / 6.2832));   // an arc gets its share of the ring's corners
+  gN = 0;
+  for (let i = 0; i < (full ? n : n + 1); i++) { const a = from + (to - from) * i / n; gPut(x + Math.cos(a) * r, y + Math.sin(a) * r, 0); }
+  gStroke(full, keep);
+}
+function gLine(x0, y0, x1, y1, h) { gN = 0; gPut(x0, y0, h || 0); gPut(x1, y1, h || 0); gStroke(false); }
 const flyH = e => e.kind === 'unit' ? 16 + e.r * 0.25 : 0;      // ships hover a little above the plane
 
 /* ---------------- 3D object sync ---------------- */
@@ -879,31 +1146,63 @@ function flushRocks() {
   }
 }
 
+/* Ships and stations built from model files are drawn in batches: every visible copy of the same part with the same
+   material (one material per owner colour) goes into one instanced draw, so a fleet of 150 costs a few dozen draw
+   calls instead of one per part. Each entity keeps its own posed object (moving parts, flames, cores, team colour);
+   it is only no longer drawn piece by piece. */
+const partBatches = new Map();                    // geometry + material + shadow -> { mesh, n }
+function partBatch(n) {
+  const key = n.geometry.id + ':' + n.material.id + (n.castShadow ? 's' : '');
+  let b = partBatches.get(key);
+  if (!b) { b = { mesh: null, n: 0 }; partBatches.set(key, b); }
+  if (!b.mesh || b.n >= b.mesh.instanceMatrix.count) {
+    const old = b.mesh, mesh = new THREE.InstancedMesh(n.geometry, n.material, old ? old.instanceMatrix.count * 2 : 16);
+    mesh.frustumCulled = false; mesh.castShadow = n.castShadow; mesh.receiveShadow = true; mesh.count = 0;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (old) { mesh.instanceMatrix.array.set(old.instanceMatrix.array.subarray(0, b.n * 16)); scene.remove(old); old.dispose(); }
+    scene.add(mesh); b.mesh = mesh;
+  }
+  return b;
+}
+function submitParts(o) {
+  o.updateMatrixWorld(true);
+  o.traverseVisible(n => { if (n.isMesh) { const b = partBatch(n); n.matrixWorld.toArray(b.mesh.instanceMatrix.array, b.n++ * 16); } });
+}
+function flushParts() {
+  for (const b of partBatches.values()) {
+    const m = b.mesh; m.count = b.n; m.visible = b.n > 0;
+    if (b.n) { m.instanceMatrix.updateRange.offset = 0; m.instanceMatrix.updateRange.count = b.n * 16; m.instanceMatrix.needsUpdate = true; }
+    b.n = 0;
+  }
+}
+
+let syncPass = 0;
 function syncEntities() {
   for(const group of rockBatches.values())for(const {mesh} of group)mesh.count=0;
-  const live = new Set();
+  const pass = ++syncPass;                          // objects not stamped with this number afterwards belong to entities that are gone
   for (const e of G.ents) {
     if (e.dead) continue;
-    const view=worldToScreen(e.x,e.y,flyH(e));
+    const view=projectTo(_p,e.x,e.y,flyH(e));
     const pad=(e.r+80)*view.s+40;
-    const show=!!view.s&&view.x>=-pad&&view.x<=VW+pad&&view.y>=-pad&&view.y<=VH+pad&&isVisible(e);
+    const show=!!view.s&&view.x>=-pad&&view.x<=VW+pad&&view.y>=-pad&&view.y<=VH+pad&&inSight(e);
     if (show && (e.type==='ore'||e.type==='crystal') && loadedModels[variant(e)] && submitRock(e,variant(e))) continue;
     let o = objs.get(e.id);
-    if (o && o.userData.type !== e.type) { scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
+    if (o && o.userData.type !== e.type) { if (o.parent) scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
     if (!show) {
-      // off screen or in fog: the object is kept (rebuilding it is slow) but not drawn, and its
-      // trackers follow the entity quietly so no puff or "+ore" label pops when it comes back
-      if (o) { live.add(e.id); o.visible = false; const u = o.userData; u.carry = null; u.kids = e.kids?.length || 0; u.buried = !!e.def.ambush && hidden(e); }
+      // off screen or in fog: the object is kept (rebuilding it is slow) but taken out of the scene, so three.js
+      // spends nothing on it; its trackers follow the entity quietly so no puff or "+ore" label pops when it comes back
+      if (o) { o.userData.pass = pass; o.visible = false; if (o.parent) scene.remove(o); const u = o.userData; u.carry = null; u.kids = e.kids?.length || 0; u.buried = !!e.def.ambush && hidden(e); }
       continue;
     }
-    live.add(e.id);
     if (!o) {
       if (loadedModels[variant(e)]) o = useModelFile(e);
       else o = buildModel(e);
       o.userData.type = e.type;
       if (e.kind === 'unit') o.rotation.order = 'YXZ';   // heading first, so rotation.x banks about the ship's own length (moveHull)
-      scene.add(o); objs.set(e.id, o);
+      objs.set(e.id, o);
     }
+    if (!o.parent && !o.userData.file) scene.add(o);        // model-file objects are drawn through the part batches
+    o.userData.pass = pass;
     o.visible = true;
     const u = o.userData, t = G.time;
     o.position.set(e.x, e.def.ambush && e.braced ? 4 : flyH(e), e.y);
@@ -960,12 +1259,13 @@ function syncEntities() {
     if(e.kids && u.kids!==undefined && e.kids.length>u.kids)bursts.push({x:e.x,y:e.y,t,size:20,pink:true});
     u.kids=e.kids?.length||0;                                   // undefined only on first sight: no puff then
     u.entity=e;
+    if (u.file) submitParts(o);
   }
-  flushRocks();
-  for (const [id, o] of objs) if (!live.has(id)) {
+  flushRocks(); flushParts();
+  for (const [id, o] of objs) if (o.userData.pass !== pass) {
     const e=o.userData.entity;
     if(e?.dead && e.def.supreme && o.visible)bursts.push({x:e.x,y:e.y,t:G.time,size:e.r,supreme:true,angle:e.angle,pink:e.type==='worldeater'});
-    scene.remove(o); objs.delete(id);
+    if (o.parent) scene.remove(o); objs.delete(id);
   }
 }
 
@@ -1027,11 +1327,10 @@ function syncEffects() {
 // event materials are made once per kind and kept, so a new event never compiles a shader
 const EVM = {}, evMat = (k, o) => EVM[k] || (EVM[k] = new THREE.MeshBasicMaterial(o));
 function syncEvents() {
-  const t = G.time, live = new Set(G.events);
-  sun.color.set(LIGHTING.sunColor); sun.intensity=LIGHTING.sun;
+  const t = G.time;
   if(finishPass){finishPass.uniforms.lens.value.z=0;}
   let nl = 0;
-  const lit = (color, k, dist, x, h, y) => { const l = evLights[nl]; if (!l) return; nl++; l.color.set(color); l.intensity = k*.62; l.distance = dist; l.position.set(x, h, y); };
+  const lit = (color, k, dist, x, h, y) => { const l = nl < Q.lights[1] ? evLights[nl] : null; if (!l) return; nl++; l.color.set(color); l.intensity = k*.62; l.distance = dist; l.position.set(x, h, y); };
   for (const ev of G.events) {
     let o = evObjs.get(ev);
     if (!o) {
@@ -1075,7 +1374,7 @@ function syncEvents() {
     }
   }
   for (let i = nl; i < evLights.length; i++) evLights[i].intensity = 0;
-  for (const [ev, o] of evObjs) if (!live.has(ev)) { drop(o); evObjs.delete(ev); }
+  if (evObjs.size) for (const [ev, o] of evObjs) if (!G.events.includes(ev)) { drop(o); evObjs.delete(ev); }
 }
 
 // remove an object from the scene and free the GPU resources only it uses (shared GEO / MATS entries are kept)
@@ -1100,7 +1399,7 @@ function syncWorld() {
     updateFogCanvas(true);
     fogTex = new THREE.CanvasTexture(fogCv); fogTex.magFilter = THREE.LinearFilter; fogTex.minFilter = THREE.LinearFilter; fogTex.encoding = THREE.sRGBEncoding;
     fogPlane = new THREE.Mesh(new THREE.PlaneGeometry(G.size, G.size), new THREE.MeshBasicMaterial({ map: fogTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
-    fogPlane.material.onBeforeCompile = fogShader;
+    setHaze();
     fogPlane.rotation.x = -AX; fogPlane.position.set(G.size / 2, 0, G.size / 2); fogPlane.renderOrder = 20; fogPlane.userData.g = G;
     scene.add(fogPlane);
     const S = G.size, pts = [[0, 0], [S, 0], [S, S], [0, S], [0, 0]].map(p => new THREE.Vector3(p[0], 0, p[1]));
@@ -1264,21 +1563,57 @@ function eventSpot(ev) {
 
 /* ---------------- frame ---------------- */
 
-function render() {
+// Draws one complete frame, whatever changed (used by the loading screen and by tests).
+function render() { drawScene(); drawOverlay(); renderDirty = false; }
+
+// The game loop's frame. Everything in the 3D scene is a function of the game clock and the camera, and the sim
+// runs at 30 steps a second: on a 60 Hz (or 144 Hz) screen most frames would redraw an identical picture. Those
+// frames are skipped, the GPU keeps showing the last one. The 2D overlay also follows the mouse and the selection.
+const frameStamp = { g: null, time: -1, x: 0, y: 0, zoom: 0, reveal: false, at: 0, overlay: '', overlayAt: 0 };
+function renderFrame(now) {
+  const f = frameStamp, m = UI.mouse;
+  const moved = f.g !== G || f.time !== G.time || f.x !== cam.x || f.y !== cam.y || f.zoom !== cam.zoom || f.reveal !== !!G.revealAll || renderDirty;
+  const scene3d = moved || now - f.at > 250;         // a safety refresh four times a second
+  if (scene3d) { drawScene(); f.at = now; f.g = G; f.time = G.time; f.x = cam.x; f.y = cam.y; f.zoom = cam.zoom; f.reveal = !!G.revealAll; }
+  let key = UI.sel.length; for (const e of UI.sel) key = (key * 31 + e.id) | 0;
+  const mode = UI.mode, hand = mode || UI.drag ? m.x + ',' + m.y + (mode ? mode.type + (mode.btype || mode.key || '') : '') + (UI.drag && UI.drag.active ? 'd' : '') : '';
+  const sig = key + hand;
+  if (scene3d || sig !== f.overlay) { drawOverlay(); f.overlay = sig; }
+  renderDirty = false;
+  return scene3d;
+}
+
+const shadowStamp = { g: null, x: 0, y: 0, time: -1, seen: -1, tick: 0 };
+function drawScene() {
   aimCamera();
   artClock.value=G.time;
   marrowClock.value=reducedMotion.matches?0:G.time;
-  sun.target.position.set(cam.x,0,cam.y);
-  sun.position.set(...LIGHTING.sunDir).multiplyScalar(2100).add(sun.target.position);
+  // The shadow box follows the camera in steps, and the shadow map is redrawn only when the game clock moved
+  // (everything that casts a shadow is posed from the clock) or the box did.
+  const ss=shadowStamp;
+  if(ss.g!==G || Math.abs(cam.x-ss.x)+Math.abs(cam.y-ss.y)>40){ss.g=G;ss.x=cam.x;ss.y=cam.y;ss.time=-1;}
+  sun.target.position.set(ss.x,0,ss.y);
+  sun.position.set(LIGHTING.sunDir[0],LIGHTING.sunDir[1],LIGHTING.sunDir[2]).multiplyScalar(2100).add(sun.target.position);
+  if(renderer.shadowMap.enabled){
+    let redraw=ss.time<0;
+    // zoomed out to the map the stations' shadows are a few pixels: refresh them four times less often
+    if(!redraw && G.time!==ss.seen)redraw=++ss.tick%(cam.zoom<.45?Q.shadowEvery*4:Q.shadowEvery)===0;
+    ss.seen=G.time;
+    if(redraw){renderer.shadowMap.needsUpdate=true;ss.time=G.time;}
+  }
   syncWorld(); conduits.sync(); syncEntities(); syncEffects(); syncEvents();
   present();
+}
 
+const visList = [], selList = [], selSet = new Set();
+const onScreen = (x, y, r) => { const p = projectTo(_p, x, y, 0); return p.s > 0 && p.x > -r * p.s - 60 && p.x < VW + r * p.s + 60 && p.y > -r * p.s - 60 && p.y < VH + r * p.s + 60; };
+function drawOverlay() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.clearRect(0, 0, VW, VH);
   ctx.lineJoin = 'round';
-  const onScreen = (x, y, r) => { const p = worldToScreen(x, y, 0); return p.s > 0 && p.x > -r * p.s - 60 && p.x < VW + r * p.s + 60 && p.y > -r * p.s - 60 && p.y < VH + r * p.s + 60; };
-  const selSet = new Set(UI.sel.map(e => e.id));
-  const vis = G.ents.filter(e => isVisible(e) && onScreen(e.x, e.y, e.r));
+  selSet.clear(); for (const e of UI.sel) selSet.add(e.id);
+  const vis = visList; vis.length = 0;
+  for (const e of G.ents) if (inSight(e) && onScreen(e.x, e.y, e.r)) vis.push(e);
 
   // Charter power fields: shown while placing a station that needs one, or with a field source selected
   const placing = UI.mode && UI.mode.type === 'place' ? BUILDINGS[UI.mode.btype] : null;
@@ -1292,15 +1627,16 @@ function render() {
     }
   }
   // selection rings, rally lines, weapon ranges
-  for (const e of vis) {
-    if (!selSet.has(e.id)) continue;
-    selectionHalo(e);
+  const picked = selList; picked.length = 0;
+  for (const e of vis) if (selSet.has(e.id)) picked.push(e);
+  selectionHalos(picked);
+  for (const e of picked) {
     if (e.owner !== G.human) continue;
     if (e.kind === 'building' && e.rally) { ctx.setLineDash([6, 6]); gLine(e.x, e.y, e.rally.x, e.rally.y); ctx.stroke(); ctx.setLineDash([]); gCircle(e.rally.x, e.rally.y, 8); ctx.stroke(); }
     if (e.kind === 'unit' && e.order && e.order.type === 'build') { ctx.globalAlpha = 0.5; gCircle(e.order.x, e.order.y, BUILDINGS[e.order.btype].radius); ctx.stroke(); ctx.globalAlpha = 1; }
     if (e.def.dmg && e.def.range > 100 && UI.sel.length <= 12) { ctx.globalAlpha = 0.22; ctx.setLineDash([4, 8]); gCircle(e.x, e.y, rangeOf(e) + e.r); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
   }
-  mixSpace(vis);
+  if (!matchLoading) mixSpace(vis);
   drawDetails(vis);
   researchOverlay(placing);
   for (const e of vis) drawMarks(e);
@@ -1320,8 +1656,8 @@ function render() {
     gCircle(b.x, b.y, b.r); ctx.stroke(); gCircle(b.x, b.y, b.r * k); ctx.fill();
   }
   for (const e of vis) if (e.kind === 'building' && e.sling) { ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 2; ctx.setLineDash([6, 6]); gCircle(e.sling.x, e.sling.y, ABILITIES.slingstone.radius); ctx.stroke(); gLine(e.x, e.y, e.sling.x, e.sling.y); ctx.stroke(); ctx.setLineDash([]); }
-  for (const f of G.fx) {
-    const beam = f.type === 'laser';                     // a beam is drawn if either end (or its middle) is in view
+  for (let i = Math.max(0, G.fx.length - Q.maxFx); i < G.fx.length; i++) {   // only the newest when there are more than the preset draws
+    const f = G.fx[i], beam = f.type === 'laser';        // a beam is drawn if either end (or its middle) is in view
     if (!(f.ui || seen(f.x, f.y) || (beam && seen(f.x2, f.y2)))) continue;
     if (onScreen(f.x, f.y, f.size || 60) || (beam && (onScreen(f.x2, f.y2, 60) || onScreen((f.x + f.x2) / 2, (f.y + f.y2) / 2, 60)))) drawFx(f);
   }
@@ -1366,7 +1702,7 @@ function renderMinimap() {
   }
   c.stroke();
   for (const e of G.ents) {
-    if (!isVisible(e)) continue;
+    if (!inSight(e)) continue;
     if (e.kind === 'asteroid') { c.fillStyle = e.type === 'ore' ? '#6f6254' : e.def.color; c.fillRect(e.x * k - 1, e.y * k - 1, 2, 2); continue; }
     c.fillStyle = G.players[e.owner].color;
     const s = e.kind === 'building' ? Math.max(4, e.r * k * 2) : e.def.supreme ? 5 : 2.5;
@@ -1411,7 +1747,8 @@ function renderMinimap() {
 // called when a match ends or restarts: drop every 3D object of the old game
 function resetRender() {
   conduits?.reset();
-  for (const [, o] of objs) scene.remove(o); objs.clear();
+  for (const [, o] of objs) if (o.parent) scene.remove(o); objs.clear();
+  for (const b of partBatches.values()) { b.n = 0; b.mesh.count = 0; b.mesh.visible = false; }
   for (const [, o] of evObjs) drop(o); evObjs.clear();
   for (const l of evLights) l.intensity = 0;
   bursts.length=0; visualTimers.clear(); resetSpace();
@@ -1452,16 +1789,38 @@ function flashPool(t) {
   for(const s of G.shots)if(s.kind==='plasma'&&seen(s.x,s.y))lights.push([s.x,s.y,'#ab68ff',1.45,190]);
   lights.sort((a,b)=>(Math.abs(a[0]-cam.x)+Math.abs(a[1]-cam.y))-(Math.abs(b[0]-cam.x)+Math.abs(b[1]-cam.y)));
   flashLights.forEach((l,i)=>{
-    const a=lights[i];if(!a){l.intensity=0;return;}
+    const a=i<Q.lights[0]?lights[i]:null;if(!a){l.intensity=0;return;}
     l.position.set(a[0],42,a[1]);l.color.set(a[2]);l.intensity=a[3]*.43;l.distance=a[4];
   });
 }
+// A soft additive glow. The gradient is painted once per colour into a small sprite and stretched from then on:
+// a battle draws hundreds of these a frame.
+const glowSprites=new Map();
+function glowSprite(color) {
+  let sprite=glowSprites.get(color);
+  if(sprite===undefined){
+    if(glowSprites.size>=160){glowSprites.set(color,null);return null;}     // odd colours beyond the cache fall back to a gradient
+    sprite=document.createElement('canvas');sprite.width=sprite.height=128;
+    const c=sprite.getContext('2d'),grad=c.createRadialGradient(64,64,0,64,64,64);
+    grad.addColorStop(0,color);grad.addColorStop(1,'transparent');
+    c.fillStyle=grad;c.fillRect(0,0,128,128);
+    glowSprites.set(color,sprite);
+  }
+  return sprite;
+}
 function halo(p,r,color,alpha=1) {
   if(!p.s||r<=0)return;
-  const grad=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
-  grad.addColorStop(0,color);grad.addColorStop(1,'transparent');
-  ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=clamp(alpha,0,1);
-  ctx.fillStyle=grad;ctx.fillRect(p.x-r,p.y-r,r*2,r*2);ctx.restore();
+  const a=clamp(alpha,0,1);
+  if(!(a>0))return;
+  const sprite=glowSprite(color),oldAlpha=ctx.globalAlpha,oldMode=ctx.globalCompositeOperation;
+  ctx.globalCompositeOperation='lighter';ctx.globalAlpha=a;
+  if(sprite)ctx.drawImage(sprite,p.x-r,p.y-r,r*2,r*2);
+  else{
+    const grad=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r),oldFill=ctx.fillStyle;
+    grad.addColorStop(0,color);grad.addColorStop(1,'transparent');
+    ctx.fillStyle=grad;ctx.fillRect(p.x-r,p.y-r,r*2,r*2);ctx.fillStyle=oldFill;
+  }
+  ctx.globalAlpha=oldAlpha;ctx.globalCompositeOperation=oldMode;
 }
 function trail(a,b,c,w,opacity=1) {
   if(!a.s||!b.s)return;
@@ -1472,12 +1831,23 @@ function beam(a,b,c,w,k) {
   trail(a,b,c,w*4,k*.16);trail(a,b,c,w*1.8,k*.56);trail(a,b,'#fff',Math.max(.8,w*.52),k);
   halo(a,4*w+4,c,k);halo(b,5*w+5,c,k);
 }
+// Sparks flying out from p. They come in two widths, so each width is one path (two strokes, not one per spark).
 function flecks(p,r,k,c,n=6) {
-  for(let j=0;j<n;j++){
-    const a=j*2.4+p.x*.019,d=r*(.65+.34*Math.sin(j*14));
-    const at=q=>({x:p.x+Math.cos(a)*q*d,y:p.y+Math.sin(a)*q*d,s:p.s});
-    trail(at(k*.77),at(k+.08),c,1+j%2,1-k);
+  if(!p.s)return;
+  ctx.globalAlpha=clamp(1-k,0,1);ctx.strokeStyle=c;
+  for(let w=1;w<=2;w++){
+    ctx.lineWidth=w;ctx.beginPath();
+    for(let j=w-1;j<n;j+=2){
+      const a=j*2.4+p.x*.019,d=r*(.65+.34*Math.sin(j*14)),dx=Math.cos(a)*d,dy=Math.sin(a)*d;
+      ctx.moveTo(p.x+dx*k*.77,p.y+dy*k*.77);ctx.lineTo(p.x+dx*(k+.08),p.y+dy*(k+.08));
+    }
+    ctx.stroke();
   }
+}
+// a line through screen points, as one stroke
+function polyline(pts,c,w,opacity){
+  ctx.globalAlpha=clamp(opacity,0,1);ctx.strokeStyle=c;ctx.lineWidth=w;
+  ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i].x,pts[i].y);ctx.stroke();
 }
 function sheet(name,p,r,k,alpha=1) {
   const img=sheets[name]?.image;
@@ -1504,26 +1874,22 @@ function weaponRay(f,p,q,k) {
   const alpha=1-k*k;
   if(organic){
     for(let side=-1;side<=1;side+=2){
-      let prev=p;
-      for(let i=1;i<=12;i++){
-        const v=i/12, bend=Math.sin(v*Math.PI)*(side*3+Math.sin(v*13-k*6)*3)*w;
-        const next=at(v,bend);
-        trail(prev,next,'#8a092f',w*2.4,alpha*.8);
-        trail(prev,next,c,w*(.62+.38*Math.sin(v*8+k*9)),alpha);
-        if(f.drain&&Math.abs(v+k-1)<.06)halo(next,11,c,alpha);
-        prev=next;
+      const pts=[p], n=Q.fx>=2?12:6;                                // Low and Medium bend the ray in fewer steps
+      for(let i=1;i<=n;i++){const v=i/n;pts.push(at(v,Math.sin(v*Math.PI)*(side*3+Math.sin(v*13-k*6)*3)*w));}
+      polyline(pts,'#8a092f',w*2.4,alpha*.8);                    // the dark sheath has one width: one stroke
+      for(let i=1;i<=n;i++){
+        const v=i/n;
+        trail(pts[i-1],pts[i],c,w*(.62+.38*Math.sin(v*8+k*9)),alpha);
+        if(f.drain&&Math.abs(v+k-1)<.06)halo(pts[i],11,c,alpha);
       }
     }
   }else{
     beam(at(.05),q,c,w,alpha);
     if(prism){
       for(let side=-1;side<=1;side+=2){
-        let prev=p;
-        for(let i=1;i<=10;i++){
-          const v=i/10, next=at(v,side*Math.sin(Math.PI*v)*Math.cos(v*11-k*9)*w*2.6);
-          trail(prev,next,side>0?'#fff6ac':'#8efaff',w*.54,alpha*.87);
-          prev=next;
-        }
+        const pts=[p], n=Q.fx>=2?10:5;
+        for(let i=1;i<=n;i++){const v=i/n;pts.push(at(v,side*Math.sin(Math.PI*v)*Math.cos(v*11-k*9)*w*2.6));}
+        polyline(pts,side>0?'#fff6ac':'#8efaff',w*.54,alpha*.87);
       }
     }else trail(at(.04,3),at(.96,3),f.color,1.25,alpha);
   }
@@ -1546,9 +1912,9 @@ function drawPayload(s,arc,p,a){
     const path=v=>j*18*Math.sin(Math.PI*clamp(v,0,1));
     const d=Math.hypot(s.tx-s.ox,s.ty-s.oy)||1;
     let prev={x:0,y:path(h),s:1};
-    const len=Math.min(h*d,arc.artillery?78:54);
-    for(let i=1;i<=9;i++){
-      const v=i/9, x=-len*v, y=path(h+x/d)+(arc.artillery?x*.72*Math.cos(Math.PI*h):0);
+    const len=Math.min(h*d,arc.artillery?78:54), n=Q.fx>=2?9:5;   // Low and Medium taper the trail in fewer steps
+    for(let i=1;i<=n;i++){
+      const v=i/n, x=-len*v, y=path(h+x/d)+(arc.artillery?x*.72*Math.cos(Math.PI*h):0);
       const next={x,y,s:1};
       if(rocket&&!thorn&&!sail&&i%2)sheet('smoke',next,4+11*v,v*.88,(1-v)*.53);
       trail(prev,next,c,(1-v)*(rocket?3:8),.85*(1-v));
@@ -1734,6 +2100,7 @@ function extraction(e,a,p,along){
 }
 function drawDetails(vis){
   const t=G.time;
+  drawWakes(vis,t);
   ctx.save();
   for (const e of vis) {
     const p=worldToScreen(e.x,e.y,flyH(e)), r=p.s*e.r;
@@ -1978,23 +2345,63 @@ function moveHull(o,e,t) {
   while(wake.length&&(t-wake[0].t>.39||wake.length>11))wake.shift();
   if(!wake.length)state.wake=null;
 }
+// Wakes, station running lights and rock sparkles: decoration only, scaled by the quality preset (Q.fx) and
+// left out for anything too small on screen to show it.
+// Wakes: every ship's segments are gathered first and drawn as a few strokes, one per colour, layer (wide glow or
+// bright core), brightness step and width step, instead of two strokes per segment (thousands in a battle).
+// Medium keeps the newest few segments, Low draws none.
+const WAKE_COLORS=['#83dcff','#53fce1','#ff6337'], wakeBins=new Map(), wakeA={x:0,y:0,s:1}, wakeB={x:0,y:0,s:1};
+function wakeBin(color,layer,a8,w4){
+  const key=((color*2+layer)*9+a8)*128+w4;
+  let bin=wakeBins.get(key); if(!bin)wakeBins.set(key,bin=[]);
+  return bin;
+}
+function drawWakes(vis,t){
+  if(reducedMotion.matches||!Q.fx)return;
+  let any=false;
+  for(const e of vis){
+    if(e.kind!=='unit')continue;
+    const wake=objs.get(e.id)?.userData.wake;
+    if(!wake||wake.length<2)continue;
+    const h=flyH(e), p=projectTo(wakeA,e.x,e.y,h), r=p.s*e.r;
+    if(r<6)continue;
+    const color=e.def.faction==='marrow'?2:e.def.faction==='caravan'?1:0, d=wakeOffset(e), dir=e.angle||0;
+    let prev=projectTo(wakeA,e.x-Math.cos(dir)*d,e.y-Math.sin(dir)*d,h), next=wakeB;
+    for(let i=wake.length-1,first=Q.fx<2?Math.max(0,wake.length-6):0;i>=first;i--){
+      const v=wake[i], a=1-(t-v.t)/.39;
+      projectTo(next,v.x,v.y,v.h);
+      if(Math.hypot(next.x-prev.x,next.y-prev.y)<.24)continue;
+      const a8=Math.round(clamp(a,0,1)*8);
+      if(a8>0){
+        wakeBin(color,0,a8,Math.round(clamp(r*.48*a,1,24)*4)).push(prev.x,prev.y,next.x,next.y);
+        wakeBin(color,1,a8,Math.round(clamp(r*.17*a,.6,9)*4)).push(prev.x,prev.y,next.x,next.y);
+        any=true;
+      }
+      const swap=prev;prev=next;next=swap;
+    }
+  }
+  if(!any)return;
+  ctx.save();ctx.globalCompositeOperation='lighter';
+  for(const [key,bin] of wakeBins){
+    if(!bin.length)continue;
+    const w4=key%128, rest=(key-w4)/128, a8=rest%9, cl=(rest-a8)/9, layer=cl%2;
+    ctx.strokeStyle=WAKE_COLORS[(cl-layer)/2];ctx.globalAlpha=a8/8*(layer?.59:.16);ctx.lineWidth=w4/4;
+    ctx.beginPath();
+    for(let i=0;i<bin.length;i+=4){ctx.moveTo(bin[i],bin[i+1]);ctx.lineTo(bin[i+2],bin[i+3]);}
+    ctx.stroke();bin.length=0;
+  }
+  ctx.restore();
+}
+// Station running lights and rock sparkles: decoration only, left out on Low and for anything too small on screen to show it.
 function traffic(e,p,r,t,along) {
-  if(reducedMotion.matches||r<4)return;
-  const wake=objs.get(e.id)?.userData.wake;
+  if(reducedMotion.matches||r<4||!Q.fx)return;
+  const station=e.kind==='building'&&e.built&&e.powered&&!e.switchT&&r>14;
+  const rock=e.kind==='asteroid' && (e.type==='crystal'||e.type==='ore') && r>9;
+  if(!station&&!rock)return;
   const color=e.def.faction==='marrow'?'#ff6337':e.def.faction==='caravan'?'#53fce1':'#83dcff';
   ctx.save();
   ctx.globalCompositeOperation='lighter';
-  if(wake?.length>1){
-    let prev=along(-wakeOffset(e));
-    for(let i=wake.length-1;i>=0;i--){
-      const v=wake[i], a=1-(t-v.t)/.39;
-      const q=worldToScreen(v.x,v.y,v.h);
-      if(Math.hypot(q.x-prev.x,q.y-prev.y)<.24)continue;
-      trail(prev,q,color,clamp(r*.48*a,1,24),a*.16);
-      trail(prev,q,color,clamp(r*.17*a,.6,9),a*.59);prev=q;
-    }
-  }
-  if(e.kind==='building'&&e.built&&e.powered&&!e.switchT&&r>14){
+  if(station){
     const bio=e.def.faction==='marrow', hub=e.def.produces||e.def.dropoff;
     const light=hub?3:1;
     for(let j=0;j<light;j++){
@@ -2014,7 +2421,7 @@ function traffic(e,p,r,t,along) {
       halo(beacon,Math.min(r*.47,17),bio?'#ff6a23':'#ffd08f',blink*.85);
     }
   }
-  if(e.kind==='asteroid' && (e.type==='crystal'||e.type==='ore') && r>9){
+  if(rock){
     const seed=e.id*5.78;
     for(let i=0;i<3;i++){
       const a=seed+i*2.1+t*(.087+.045*i),d=r*(1.09+.24*Math.cos(seed+i*3.3));
@@ -2026,14 +2433,24 @@ function traffic(e,p,r,t,along) {
   ctx.restore();
 }
 
-function selectionHalo(e){
-  const r=e.r+5;
-  ctx.save();ctx.strokeStyle=e.owner<0?'#ffc87c':G.players[e.owner].color;
-  ctx.globalAlpha=.54;ctx.lineWidth=1.25;gCircle(e.x,e.y,r);ctx.stroke();
-  ctx.globalAlpha=1;ctx.lineWidth=2.3;ctx.lineCap='round';
-  for(let i=0;i<4;i++){
-    const a=i*Math.PI/2+.26;
-    gCircle(e.x,e.y,r,a,a+.55);ctx.stroke();
+// Every selected entity of one colour shares two strokes: the thin ring, then the four bright ticks.
+const selGroups=new Map();
+function selectionHalos(list){
+  for(const g of selGroups.values())g.length=0;
+  for(const e of list){
+    const c=e.owner<0?'#ffc87c':G.players[e.owner].color;
+    let g=selGroups.get(c); if(!g)selGroups.set(c,g=[]);
+    g.push(e);
+  }
+  ctx.save();ctx.lineCap='round';
+  for(const [c,g] of selGroups){
+    if(!g.length)continue;
+    ctx.strokeStyle=c;ctx.globalAlpha=.54;ctx.lineWidth=1.25;ctx.beginPath();
+    for(const e of g)gCircle(e.x,e.y,e.r+5,undefined,undefined,true);
+    ctx.stroke();
+    ctx.globalAlpha=1;ctx.lineWidth=2.3;ctx.beginPath();
+    for(const e of g)for(let i=0;i<4;i++){const a=i*Math.PI/2+.26;gCircle(e.x,e.y,e.r+5,a,a+.55,true);}
+    ctx.stroke();
   }
   ctx.restore();
 }

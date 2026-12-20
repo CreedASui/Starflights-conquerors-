@@ -53,7 +53,15 @@ function aiThink(p) {
     }
   }
   const onCrystal = harvesters.filter(m => m.order && m.order.rtype === 'crystal').length;
-  let wantCrystal = count(role.yard) > 0 ? Math.floor(harvesters.length / 4) - onCrystal : 0;
+  // crystal piling up while the ore runs dry: everyone back on ore until the crystal bank is spent down to 400
+  const glut = s.glut = p.res.crystal > 400 && (p.res.ore < 200 || !!s.glut);
+  let wantCrystal = count(role.yard) > 0 && !glut ? Math.floor(harvesters.length / 4) - onCrystal : 0;
+  if (glut) for (const m of harvesters) {
+    if (!m.order || m.order.type !== 'harvest' || m.order.rtype !== 'crystal' || m.carry) continue;
+    let a = null; for (const d of dropoffs) { a = nearestAsteroid(d, 'ore', 700); if (a) break; }
+    if (!a) break;
+    cmdHarvest([m], a);
+  }
   if (wantCrystal > 0) {                 // nobody is idle: move a few ore harvesters over to crystal
     for (const m of harvesters) {
       if (wantCrystal <= 0) break;

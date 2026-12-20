@@ -47,6 +47,7 @@ const PLAYER_NAMES = ['You', 'Crimson Fleet', 'Verdant Pact', 'Solar Union', 'Vi
 
 const MAX_SUPPLY = 100;
 const MAX_QUEUE = 5;
+const SUPREME_UNLOCK = 600;     // seconds of play before any supreme unit can be ordered
 const FOG_CELL = 100;
 
 /* ------------------------------------------------------------------
@@ -111,7 +112,7 @@ const UNITS = {
     name: 'Sovereign', key: 'v', cost: { ore: 1500, crystal: 900, iridium: 32 }, supply: 10, hp: 6500, speed: 46, radius: 56,
     buildTime: 120, sight: 560, dmg: 170, range: 430, cooldown: 2.4, weapon: 'plasma', shotSpeed: 340, splash: 110,
     requires: 'lab', supreme: true, ability: ['barrage'],
-    desc: 'SUPREME UNIT. Dreadnought with a siege cannon and an orbital Barrage. Requires a Research Lab.',
+    desc: 'SUPREME UNIT. Dreadnought with a siege cannon and an orbital Barrage. Requires a Research Lab. Cannot be ordered before 10:00.',
   },
   lancer: {
     name: 'Lancer', key: 'n', cost: { ore: 200, crystal: 100 }, supply: 3, hp: 220, speed: 80, radius: 16,
@@ -155,7 +156,7 @@ const UNITS = {
     name: 'Leviathan', key: 'l', cost: { ore: 1400, crystal: 850, iridium: 32 }, supply: 10, hp: 6000, speed: 72, radius: 54,
     buildTime: 115, sight: 600, dmg: 15, range: 310, cooldown: 0.4, weapon: 'laser', salvo: 6, moveFire: true,
     requires: 'chartroom', supreme: true, ability: ['broadside'],
-    desc: 'SUPREME UNIT. Gunship that fires six beams at once, even while moving. Requires a Chartroom.',
+    desc: 'SUPREME UNIT. Gunship that fires six beams at once, even while moving. Requires a Chartroom. Cannot be ordered before 10:00.',
   },
   sower: {
     name: 'Sower', key: 'o', cost: { ore: 130, crystal: 40 }, supply: 2, hp: 130, speed: 160, radius: 12,
@@ -229,7 +230,7 @@ const UNITS = {
     name: 'Worldeater', key: 'e', cost: { ore: 1300, crystal: 800, iridium: 32 }, supply: 10, hp: 8500, speed: 42, radius: 58,
     buildTime: 125, sight: 520, dmg: 95, range: 190, cooldown: 0.6, weapon: 'laser', vsStation: 1.5,
     requires: 'deepvein', supreme: true, ability: ['devour'], deathBlast: { r: 230, dmg: 320 },
-    desc: 'SUPREME UNIT. A living moon that chews through stations, eats asteroids to heal, and erupts when it dies. Requires a Deepvein.',
+    desc: 'SUPREME UNIT. A living moon that chews through stations, eats asteroids to heal, and erupts when it dies. Requires a Deepvein. Cannot be ordered before 10:00.',
   },
 };
 
@@ -259,7 +260,7 @@ const BUILDINGS = {
   lab: {
     name: 'Research Lab', key: 'l', cost: { ore: 150, crystal: 100 }, hp: 800, radius: 30, buildTime: 30, sight: 320,
     requires: 'shipyard', needsField: true,
-    desc: 'Unlocks Battlecruisers. +1 RP/s, or +1.5 when linked. Requires a Shipyard.',
+    desc: 'Unlocks Battlecruisers. +1 RP/s, or +1.5 when linked; the next two labs add 0.25 each, more add nothing. Requires a Shipyard.',
   },
   turret: {
     name: 'Defense Turret', key: 't', cost: { ore: 125 }, hp: 650, radius: 18, buildTime: 16, sight: 380,
@@ -297,7 +298,7 @@ const BUILDINGS = {
   chartroom: {
     name: 'Chartroom', key: 'c', cost: { ore: 150, crystal: 100 }, hp: 600, radius: 28, buildTime: 30, sight: 320,
     requires: 'foundry', mobile: { speed: 55, radius: 18 }, ability: ['anchor'],
-    desc: 'Unlocks Windjammers while anchored. +1 RP/s, or +1.5 when linked. Requires a Foundry.',
+    desc: 'Unlocks Windjammers while anchored. +1 RP/s, or +1.5 when linked; the next two Chartrooms add 0.25 each, more add nothing. Requires a Foundry.',
   },
   gunraft: {
     name: 'Gun Raft', key: 'g', cost: { ore: 125 }, hp: 500, radius: 18, buildTime: 16, sight: 380,
@@ -334,7 +335,7 @@ const BUILDINGS = {
   deepvein: {
     name: 'Deepvein', key: 'd', cost: { ore: 150, crystal: 100 }, hp: 700, radius: 26, buildTime: 30, sight: 320,
     supplyGive: 4, needsHost: true, requires: 'cradle',
-    desc: 'Unlocks the Maw. +4 supply and +1 RP/s, or +1.5 when linked. Requires a Cradle.',
+    desc: 'Unlocks the Maw. +4 supply and +1 RP/s, or +1.5 when linked; the next two Deepveins add 0.25 each, more add nothing. Requires a Cradle.',
   },
   spine: {
     name: 'Spine', key: 'n', cost: { ore: 100 }, hp: 550, radius: 18, buildTime: 16, sight: 380,
@@ -509,6 +510,57 @@ const LIGHTING = {
   sunGlow: 1.1,                                                     // light a map sun casts on ships near it
   borderColor: '#2b5a8a',
   fov: 40, camDistance: 1140, camTilt: 0.97,                         // camera: field of view, distance at zoom 1, tilt in radians (1.57 = straight down)
+};
+
+/* ------------------------------------------------------------------
+   GRAPHICS QUALITY presets (Settings > Display > Graphics quality).
+   Looks and speed only: the simulation never reads this table.
+   "Auto" starts from `QUALITY_AUTO.start` and lowers the render scale by
+   itself while the frame rate is below target (see render.js).
+     scale        share of the window resolution the 3D scene is drawn at
+     maxW, maxH   the 3D scene is never drawn larger than this
+     msaa         anti-aliasing samples (0 = off)
+     bloom        glow around bright things; bloomScale = its size compared
+                  with the scene, bloomMips = how many blur steps (3 to 5)
+     shadows      shadow map size (0 = no shadows); shadowSoft = soft edges;
+                  shadowEvery = redraw the shadows every n-th game tick
+     lights       [explosion flashes, event lights, sun lights] lit at once
+     sky          0 = planet and gas only, 1 = + deep-sky objects and fog haze
+     stars        share of the background stars that are drawn
+     fx           0 = no wakes / station lights / rock sparkles, 1 = short
+                  wakes; below 2 the weapon rays and missile trails are drawn
+                  in fewer steps; 2 and 3 = everything
+     maxFx        most hit / spark / beam effects drawn per frame
+     links        'low' = plain station links, 'high' = full detail (read by conduits.js)
+     aniso        texture sharpness at a slant
+     overlayDpr   most device pixels per CSS pixel for rings, bars and beams
+------------------------------------------------------------------- */
+const QUALITY = {
+  low:    { label: 'Low',    scale: 0.6, maxW: 1920, maxH: 1200, msaa: 0, bloom: false, bloomScale: 0.5, bloomMips: 3, shadows: 0,    shadowSoft: false, shadowEvery: 2, lights: [2, 1, 1], sky: 0, stars: 0.5, fx: 0, maxFx: 60,  links: 'low',  aniso: 1,  overlayDpr: 1 },
+  medium: { label: 'Medium', scale: 0.8, maxW: 1920, maxH: 1200, msaa: 2, bloom: true,  bloomScale: 0.5, bloomMips: 3, shadows: 1024, shadowSoft: false, shadowEvery: 2, lights: [4, 2, 2], sky: 1, stars: 1,   fx: 1, maxFx: 160, links: 'high', aniso: 4,  overlayDpr: 1.5 },
+  high:   { label: 'High',   scale: 1,   maxW: 1920, maxH: 1200, msaa: 4, bloom: true,  bloomScale: 1,   bloomMips: 5, shadows: 2048, shadowSoft: true,  shadowEvery: 1, lights: [6, 3, 2], sky: 1, stars: 1,   fx: 2, maxFx: 400, links: 'high', aniso: 8,  overlayDpr: 1.5 },
+  ultra:  { label: 'Ultra',  scale: 1,   maxW: 2560, maxH: 1440, msaa: 4, bloom: true,  bloomScale: 1,   bloomMips: 5, shadows: 4096, shadowSoft: true,  shadowEvery: 1, lights: [8, 6, 3], sky: 1, stars: 1,   fx: 3, maxFx: 999, links: 'high', aniso: 16, overlayDpr: 2 },
+};
+// Auto: where it starts, how far the render scale may drop (share of the window), and how patient it is (seconds).
+const QUALITY_AUTO = { start: 'medium', software: 'low', floor: 0.6, step: 0.1, rise: 0.05, slowFor: 2, calmFor: 4, dropAfter: 6 };
+
+/* ------------------------------------------------------------------
+   STATION LINKS: the look of the conduits between stations (js/conduits.js).
+   The link rules (range, bonuses) live in research.js; this is looks only.
+   Sizes are world units (a turret is 36 across); times are seconds.
+     grow, lock   a new link reaches across in `grow`, then both sockets flash for `lock`
+     flicker, retract   a broken link flickers, then pulls back into its sockets
+     edge         where a link leaves a station, as a share of its radius
+     width        radius of the tube / cable / vein; socket = radius of the end fitting
+     lit          colour of the glowing parts, mixed with the player's colour by `owner`
+     glow         brightness of the glowing parts (above about 1.4 they bloom slightly)
+     flow, every  speed and spacing of the light running toward the headquarters
+------------------------------------------------------------------- */
+const LINKS = {
+  grow: 0.65, lock: 0.35, flicker: 0.2, retract: 0.45, owner: 0.6,
+  charter: { edge: .9,  height: -1, width: .9,  socket: 2.3, clamp: 1.3, metal: '#8297ad', shade: '#455976', trim: '#bacbe1', lit: '#58caff', glow: 1.6, flow: 60, every: 48 },
+  caravan: { edge: .86, height: 1,  width: .42, socket: 1.2, sag: 5, sway: 1.2, metal: '#9bc4cb', shade: '#4b6a72', trim: '#ffdfa2', lit: '#45efd9', glow: 1.8, flow: 35, every: 30 },
+  marrow:  { edge: .78, height: 0,  width: 1.2, socket: 2.6, grow: 0.85, metal: '#73101e', shade: '#2a0510', trim: '#b55a36', lit: '#ff2a3a', glow: 1, flow: 0, every: 1 },
 };
 
 /* ------------------------------------------------------------------

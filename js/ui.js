@@ -10,7 +10,33 @@ const UI = {
 const $ = id => document.getElementById(id);
 const costText = (c, sup) => [c.ore && c.ore + ' ore', c.crystal && c.crystal + ' crystal', c.iridium && c.iridium + ' iridium', sup && sup + ' supply'].filter(Boolean).join(' · ');
 // compact cost for the command card: numbers with the same resource icons as the top bar
-const costHTML = (c, sup) => [c.ore && c.ore + '<i class="ico ore"></i>', c.crystal && c.crystal + '<i class="ico crystal"></i>', c.iridium && c.iridium + '<i class="ico iridium"></i>', sup && sup + '<i class="ico sup"></i>'].filter(Boolean).map(t => '<span class="c">' + t + '</span>').join('');
+// (with a player given, a resource that player is short of is marked so the button shows what is missing)
+const costHTML = (c, sup, p) => [['ore', 'ore'], ['crystal', 'crystal'], ['iridium', 'iridium']].filter(([k]) => c[k])
+  .map(([k, ico]) => '<span class="c' + (p && (p.res[k] || 0) < c[k] ? ' short' : '') + '">' + c[k] + '<i class="ico ' + ico + '"></i></span>').join('') + (sup ? '<span class="c">' + sup + '<i class="ico sup"></i></span>' : '');
+// "Need 120 more ore and 40 more crystal", or '' when the player can pay
+function shortOf(p, c) {
+  const need = ['ore', 'crystal', 'iridium'].filter(k => (c[k] || 0) > (p.res[k] || 0)).map(k => Math.ceil(c[k] - (p.res[k] || 0)) + ' more ' + k);
+  return need.length ? 'Need ' + need.join(' and ') : '';
+}
+// Why an order would be refused before resources are even counted: a missing station, the supreme-unit time gate
+// (trainLock in game.js) or the one-per-headquarters limit. Returns the reason, or ''. Shown on the button before the click.
+function gateOf(d, utype, btype) {
+  if (d.requires && !hasBuilding(G.human, d.requires)) return 'Requires ' + BUILDINGS[d.requires].name;
+  if (utype && UNITS[utype].supreme) {
+    const lock = typeof trainLock === 'function' ? trainLock(utype)
+      : G.time < SUPREME_UNLOCK ? 'Supreme units unlock at ' + Math.floor(SUPREME_UNLOCK / 60) + ':' + String(SUPREME_UNLOCK % 60).padStart(2, '0') : null;
+    if (lock) return lock;
+  }
+  const station = btype || (utype && UNITS[utype].deploysTo);
+  return (station && typeof incomeError === 'function' && incomeError(G.human, station)) || '';
+}
+// the same reason, short enough for the line under the button
+function gateSub(g) {
+  const at = /unlock at ([\d:]+)/i.exec(g);
+  return g.startsWith('Requires ') ? 'Needs ' + g.slice(9) : at ? 'Unlocks at ' + at[1] : 'Limit reached';
+}
+// writes text into the HUD only when it changed (most frames nothing did)
+function setText(el, text) { if (el._text !== text) { el._text = text; el.textContent = text; } }
 // command-card pictures: one PNG per key in assets/icons (keep this list in step with that folder)
 const ICONS = new Set(('aegis anchor ark ark_p attack barrage becalm bore brace broadside brood bulkheads burrow cancel carapace chartroom chartroom_p command cradle cruiser crystal cutter ' +
   'deepvein detonate devour driftmine fighter foundry foundry_p frigate fuse gorge grub gunraft gunraft_p harpooner hauler hauler_p heartrock hulk lab lancer larva leech leviathan lurk maw miner mite ' +
@@ -34,6 +60,9 @@ function initUI() {
     centerCam(rock.x,rock.y);ping(rock.x,rock.y,rock.def.color);
     say(p.faction==='marrow'?'Right-click with a Grub to grow a Bore':'Right-click with a '+UNITS[FACTIONS[p.faction].worker].name+' to extract iridium');
   });
+  // HUD buttons must not keep keyboard focus after a click, or Enter and Space would press them again mid-game.
+  for (const id of ['topbar','forecast','bottom']) $(id).addEventListener('mousedown',ev=>{ if(ev.target.closest('button'))ev.preventDefault(); });
+  $('hud').addEventListener('click',ev=>{ const b=ev.target.closest('button'); if(b&&b===document.activeElement)b.blur(); });
   const cvs = $('game');
   window.addEventListener('mousemove', ev => {
     UI.mouse.control = !!ev.target.closest?.('button,#minimap,input,select,[role="button"]');
@@ -95,7 +124,7 @@ function entityAt(wx, wy) {
   let best = null, bs = Infinity;
   const c = worldToScreen(wx, wy, 0);
   for (const e of near(wx, wy, 120)) {
-    if (!isVisible(e)) continue;
+    if (!inSight(e)) continue;
     let d = Math.hypot(e.x - wx, e.y - wy);
     const h = flyH(e), p = h ? worldToScreen(e.x, e.y, h) : null;
     if (p && p.s > 0 && c.s > 0) d = Math.min(d, Math.hypot(p.x - c.x, p.y - c.y) / p.s);
@@ -187,11 +216,13 @@ function getCard() {
     if (us.every(u => u.def.builder) && F.builds.length) {
       for (const bt of F.builds) {
         if (BUILDINGS[bt].tech && !p.tech.has(bt)) continue;
-        const d = BUILDINGS[bt], locked = d.requires && !hasBuilding(G.human, d.requires);
+        const d = BUILDINGS[bt], gate = gateOf(d, null, bt), locked = !!gate;
         card.push({
-          icon: bt, label: d.name, key: d.key, sub: costHTML(d.cost) || 'free', tip: d.desc + (costText(d.cost) ? '\nCost: ' + costText(d.cost) : ''), disabled: locked || !canAfford(p, d.cost),
+          icon: bt, label: d.name, key: d.key, sub: locked ? gateSub(gate) : costHTML(d.cost, 0, p) || 'free',
+          tip: d.desc + (costText(d.cost) ? '\nCost: ' + costText(d.cost) : '') + (locked ? '\n' + gate : shortOf(p, d.cost) ? '\n' + shortOf(p, d.cost) : ''),
+          disabled: locked || !canAfford(p, d.cost), locked,
           active: UI.mode && UI.mode.btype === bt,
-          run() { if (locked) say('Requires ' + BUILDINGS[d.requires].name); else if (!canAfford(p, d.cost)) say('Not enough resources'); else UI.mode = { type: 'place', btype: bt }; },
+          run() { if (locked) say(gate); else if (!canAfford(p, d.cost)) say(shortOf(p, d.cost) || 'Not enough resources'); else UI.mode = { type: 'place', btype: bt }; },
         });
       }
     }
@@ -202,13 +233,14 @@ function getCard() {
     for (const ut of def.produces || []) {
       const form = UNITS[ut].deploysTo;
       if (form && BUILDINGS[form].tech && !p.tech.has(form)) continue;
-      const d = UNITS[ut], locked = d.requires && !hasBuilding(G.human, d.requires), sup = (d.supply || 0) * (d.count || 1);
+      const d = UNITS[ut], gate = gateOf(d, ut), locked = !!gate, sup = (d.supply || 0) * (d.count || 1);
       card.push({
-        icon: ut, label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: costHTML(d.cost, sup), tip: d.desc + (costText(d.cost, sup) ? '\nCost: ' + costText(d.cost, sup) : ''),
-        disabled: locked || !canAfford(p, d.cost), big: d.supreme,
+        icon: ut, label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: locked ? gateSub(gate) : costHTML(d.cost, sup, p),
+        tip: d.desc + (costText(d.cost, sup) ? '\nCost: ' + costText(d.cost, sup) : '') + (locked ? '\n' + gate : shortOf(p, d.cost) ? '\n' + shortOf(p, d.cost) : ''),
+        disabled: locked || !canAfford(p, d.cost), big: d.supreme, locked,
         run() {
           const b = bs.filter(x => x.built && x.powered && !(x.switchT > 0)).sort((a, c) => a.queue.length - c.queue.length)[0] || bs[0];
-          const err = cmdTrain(b, ut); if (err) say(err);
+          const err = cmdTrain(b, ut); if (err) say(err === 'Not enough resources' ? shortOf(p, d.cost) || err : err);
         },
       });
     }
@@ -242,12 +274,13 @@ function getCard() {
 function updateHUD() {
   const p = G.players[G.human], s = supply(G.human);
   updateResearchUI(p);
-  $('ore').textContent = Math.floor(p.res.ore);
-  $('iridium').textContent = Math.floor(p.res.iridium||0);
-  $('crystal').textContent = Math.floor(p.res.crystal);
-  $('supply').textContent = s.used + ' / ' + s.cap;
-  $('supply').style.color = s.used >= s.cap ? '#ff7a6a' : '';
-  const t = Math.floor(G.time); $('clock').textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+  setText($('ore'), Math.floor(p.res.ore));
+  setText($('iridium'), Math.floor(p.res.iridium||0));
+  setText($('crystal'), Math.floor(p.res.crystal));
+  setText($('supply'), s.used + ' / ' + s.cap);
+  const full = s.used >= s.cap, sup = $('supply');
+  if (sup._full !== full) { sup._full = full; sup.style.color = full ? '#ff7a6a' : ''; }
+  const t = Math.floor(G.time); setText($('clock'), Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
 
   // selection info
   let html = '';
@@ -327,7 +360,7 @@ function updateHUD() {
   }
   card.forEach((b, i) => {
     const btn = el.children[i], sub = btn.lastChild;
-    const cls = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '') + (ICONS.has(b.icon) ? '' : ' noic');
+    const cls = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '') + (b.locked ? ' locked' : '') + (ICONS.has(b.icon) ? '' : ' noic');
     if (btn.className !== cls) btn.className = cls;
     if (btn.title !== (b.tip || '')) btn.title = b.tip || '';
     if (btn.dataset.icon !== b.icon) {                                  // picture follows the button's key, not its wording
@@ -350,13 +383,15 @@ function updateHUD() {
   const msgs = G.messages.filter(m => G.time - m.time < 6);
   const mh = msgs.map(m => `<div>${m.text}</div>`).join('');
   if ($('msgs').innerHTML !== mh) $('msgs').innerHTML = mh;
-  $('game').style.cursor = UI.mode ? 'crosshair' : 'default';
+  const cursor = UI.mode ? 'crosshair' : 'default', field = $('game');
+  if (field._cursor !== cursor) { field._cursor = cursor; field.style.cursor = cursor; }
 }
 
 /* ---------------- keyboard ---------------- */
 
 function onKey(ev) {
-  if(menuOpen())return;
+  if(menuOpen()||matchLoading)return;
+  if($('end').style.display==='flex')return;             // Victory / Defeat is showing: its two buttons are the only controls
   if (researchOpen()) {                                 // Tab closes the tree it opened; Shift+Tab still walks the dialog
     if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) { ev.preventDefault(); if (!ev.repeat) closeResearch(); }
     return;
@@ -366,7 +401,9 @@ function onKey(ev) {
   }
   UI.keys[ev.key] = true;
   if (!G || ev.repeat && !ev.key.startsWith('Arrow')) return;
-  const k = ev.key.toLowerCase();
+  // Number keys are read by position, so the unshifted row works on AZERTY and other layouts too.
+  const digit = /^(?:Digit|Numpad)(\d)$/.exec(ev.code || '');
+  const k = digit && !ev.altKey ? digit[1] : ev.key.toLowerCase();
   if (k === 'escape') { if (UI.mode) UI.mode = null; else if(UI.sel.length) UI.sel = []; else pauseMenu(); return; }
   if (k === 'p') { UI.paused = !UI.paused; $('paused').style.display = UI.paused ? 'flex' : 'none'; return; }
   if (k === ' ') {

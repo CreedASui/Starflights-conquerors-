@@ -55,6 +55,14 @@ function checks() {
     updateResearch(2);assert.equal(p.rp,105);assert.equal(p.rpRate,0);
     refresh();assert.equal(p.rpRate,0);h.queue=[F.worker];h.prodT=0;updateBuilding(h,1);
     assert.equal(h.prodT,1.25);
+    // labs do not stack: the best one pays in full, the next two a quarter point each, any more nothing
+    p.tech.delete(e.id);
+    const lab2=place(0,F.roles.lab,h.x-120,h.y+120), lab3=place(0,F.roles.lab,h.x+120,h.y+120), lab4=place(0,F.roles.lab,h.x,h.y+230);
+    refresh();
+    assert.equal(lab.researchRate,1.5);assert.equal(lab2.researchRate,.25);assert.equal(lab3.researchRate,.25);assert.equal(lab4.researchRate,0);
+    assert.equal(p.rpSources.labs,2);assert.equal(p.rpRate,3);
+    lab.switchT=2;refresh();assert.equal(p.rpSources.labs,2);         // the next lab takes over the full rate, the fourth one now counts
+    lab.switchT=0;lab2.dead=lab3.dead=lab4.dead=true;p.tech.add(e.id);refresh();
     lab.dead=true;refresh();assert(!h.linked && !r.collector);
     const industry=place(0,a.id,h.x+100,h.y);
     refresh();assert(industry.linked);

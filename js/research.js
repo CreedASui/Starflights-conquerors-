@@ -1,6 +1,6 @@
 'use strict';
 
-const LINK_RANGE = 360, RESEARCH_RANGE = 225;
+const LINK_RANGE = 360, RESEARCH_RANGE = 225, LAB_EXTRA = .25, LAB_EXTRA_MAX = 2;
 const TECH_TREES = {};
 for (const [f, keys] of Object.entries(BLUEPRINTS)) {
   const tree = keys.map((id, i) => ({
@@ -131,10 +131,19 @@ function refreshNetwork() {
     if (n<incomeLimit(b.owner)) { b.paying=true; paying[b.owner]=n+1; }
   }
   for (const p of G.players) p.rpSources={hq:0,labs:0,rocks:0};
+  // Labs do not stack: the best one pays in full (a linked lab counts first), the next LAB_EXTRA_MAX add LAB_EXTRA each, the rest nothing.
+  const firstLab={}, extras={};
   for (const b of active) {
     const p=G.players[b.owner], F=FACTIONS[p.faction];
     if (b.type===F.hq) p.rpSources.hq+=(b.researchRate=.2);
-    if (b.type===F.roles.lab) p.rpSources.labs+=(b.researchRate=b.linked ? 1.5 : 1);
+    if (b.type===F.roles.lab && (!firstLab[b.owner] || (b.linked && !firstLab[b.owner].linked))) firstLab[b.owner]=b;
+  }
+  for (const b of active) {
+    const p=G.players[b.owner];
+    if (b.type!==FACTIONS[p.faction].roles.lab) continue;
+    if (b===firstLab[b.owner]) b.researchRate=b.linked ? 1.5 : 1;
+    else b.researchRate=(extras[b.owner]=(extras[b.owner]||0)+1)<=LAB_EXTRA_MAX ? LAB_EXTRA : 0;
+    p.rpSources.labs+=b.researchRate;
   }
   for (const r of G.relics) {
     let nearest=null, distance=Infinity;

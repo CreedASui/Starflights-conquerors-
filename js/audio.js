@@ -42,15 +42,16 @@ function playCue(type,point){
   const ui=type==='menu', ac=audioBus,t=ac.currentTime;
   if(!ui&&(ac.state!=='running'||t-lastCue<.085||UI.paused||menuOpen()))return;
   if(!ui)lastCue=t;
-  const blast=type==='explosion', length=blast?.34:ui?.105:.135;
+  // 'link' / 'unlink': a soft rising or falling chime when one of your station links locks on or breaks
+  const blast=type==='explosion', tie=type==='link'||type==='unlink', length=blast?.34:ui?.105:tie?.22:.135;
   const osc=ac.createOscillator(), envelope=ac.createGain();
   osc.type=blast?'triangle':'sine';
-  osc.frequency.setValueAtTime(blast?134:ui?480:990,t);
-  osc.frequency.exponentialRampToValueAtTime(blast?31:ui?725:170,t+length);
+  osc.frequency.setValueAtTime(blast?134:ui?480:tie?(type==='link'?520:700):990,t);
+  osc.frequency.exponentialRampToValueAtTime(blast?31:ui?725:tie?(type==='link'?880:330):170,t+length);
   const pan=point?clamp(2*point.x/VW-1,-1,1):0;
   const level=ui?1:.28+.68*cam.zoom*(1-.38*Math.abs(pan));
   envelope.gain.setValueAtTime(0,t);
-  envelope.gain.linearRampToValueAtTime(settings.volume*level*(blast?.21:ui?.12:.05),t+.006);
+  envelope.gain.linearRampToValueAtTime(settings.volume*level*(blast?.21:ui?.12:tie?.03:.05),t+(tie?.03:.006));
   envelope.gain.exponentialRampToValueAtTime(.0001,t+length);
   osc.connect(envelope).connect(panNode(ac,pan));osc.start(t);osc.stop(t+length);
 }
