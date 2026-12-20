@@ -57,3 +57,14 @@ check('a blast opens a pass, and a Grub en route gets its cost back',()=>{
   applyBlast({x:a.x,y:a.y,r:45,dmg:999,owner:1});assert(a.dead);
   updateUnit(grub,.03);assert(!grub.order);assert.equal(p.res.ore,ore);
 });
+check('dense fields spread across quadrants, across depth and between clusters',()=>{
+  start('many',418);
+  const field=rocks(),half=G.size/2;
+  assert.equal(new Set(field.map(a=>(a.x>half?1:0)+(a.y>half?2:0))).size,4);
+  assert(field.some(a=>field.filter(b=>dist(a,b)<240).length>=6));
+  for(const a of field)assert(!field.some(b=>a!==b&&dist(a,b)<a.r+b.r+10));
+  for(const h of G.starts){
+    const radii=G.ents.filter(e=>e.type==='ore'&&dist(e,h)<370).map(e=>dist(e,h));
+    assert(Math.max(...radii)-Math.min(...radii)>60);
+  }
+});

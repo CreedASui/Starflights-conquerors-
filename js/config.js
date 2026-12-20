@@ -31,7 +31,7 @@ const DIFFICULTY = {
 const MAP_OPTIONS = {
   layout:   { label: 'Start positions', def: 'ring',    choices: { ring: 'Ring (evenly spaced)', scattered: 'Scattered (random)' } },
   pattern:  { label: 'Asteroid pattern', def: 'clusters', choices: { clusters: 'Clusters', belt: 'Asteroid belt', scattered: 'Scattered rocks', mixed: 'Mixed' } },
-  basalt:   { label: 'Barren ridges', def: 'normal', choices: { off:'Off', few:'Sparse', normal:'Normal', many:'Dense' }, v:{off:0,few:.45,normal:1,many:2} },
+  basalt:   { label: 'Barren fields', def: 'normal', choices: { off:'Off', few:'Sparse', normal:'Normal', many:'Dense' }, v:{off:0,few:.45,normal:1,many:2} },
   fields:   { label: 'Asteroid density', def: 'normal', choices: { few: 'Sparse', normal: 'Normal', many: 'Dense' },           v: { few: 0.5, normal: 1, many: 1.7 } },
   rich:     { label: 'Asteroid richness', def: 'normal', choices: { poor: 'Poor', normal: 'Normal', rich: 'Rich' },            v: { poor: 0.5, normal: 1, rich: 2 } },
   crystal:  { label: 'Crystal',          def: 'normal', choices: { scarce: 'Scarce', normal: 'Normal', abundant: 'Abundant' }, v: { scarce: 0.4, normal: 1, abundant: 2 } },

@@ -171,6 +171,73 @@ function updateOperations(force=false){
 }
 
 // Shared geometry and materials stay resident when a station changes fittings.
+// Shared, UV-unwrapped cross sections along the weapon axis. Shoulder
+// ridges, recessed collars and flared lips survive close-up inspection.
+function shellLoft(profile,sides,form){
+  const pos=[],uv=[],idx=[];
+  const section=(v,p)=>Math.sign(v)*Math.pow(Math.abs(v),p);
+  for(let i=0;i<profile.length;i++){
+    const [x,h,w,lift=0]=profile[i];
+    for(let j=0;j<=sides;j++){
+      const a=2*Math.PI*j/sides,k=i*(sides+1)+j;
+      const y=Math.cos(a),z=Math.sin(a);
+      const flute=form==='marrow'?1+.11*Math.cos(6*a+x*3):1;
+      const p=form==='charter'?.38:form==='caravan'?1.34:1;
+      pos.push(x,lift+h*section(y,p)*flute,w*section(z,p)*flute);
+      uv.push(x+.5,j/sides);
+      if(i&&j){
+        const b=k-sides-1;
+        idx.push(b-1,b,k,b-1,k,k-1);
+      }
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);
+  g.computeVertexNormals();return g;
+}
+const moduleKits=new Map();
+function moduleKit(faction){
+  if(moduleKits.has(faction))return moduleKits.get(faction);
+  const bio=faction==='marrow',sail=faction==='caravan';
+  const loft=rows=>shellLoft(rows,bio?18:sail?16:12,faction);
+  const shell=loft(bio?[
+    [-1,0,0],[-.84,.41,.47],[-.56,.88,.8],[-.41,1,1],[-.34,.71,.78],
+    [-.28,.94,.95,.1],[-.04,.9,.9,.17],[.04,.62,.6,.2],[.1,.78,.79,.2],
+    [.34,.65,.67,.21],[.41,.43,.46,.23],[.48,.54,.52,.28],[.71,.31,.34,.36],[1,0,0,.54]
+  ]:sail?[
+    [-1,0,0,.46],[-.65,.21,.36,.28],[-.26,.74,.85,.15],[0,1,1],[.24,.78,.84,-.18],
+    [.38,.43,.57,-.23],[.44,.52,.59,-.19],[.71,.26,.32,0],[1,0,0,.56]
+  ]:[
+    [-1,0,0],[-.93,.56,.75],[-.74,.85,1],[-.31,.85,1],[-.27,.61,.86],[-.2,.61,.86],[-.15,1,1],[.43,1,1],[.8,.64,.86],[1,.3,.47],[1,0,0]
+  ]);
+  const barrel=loft(bio?[
+    [-.5,0,0],[-.4,.76,.7],[-.27,1,.93],[-.19,.69,.65],[-.14,1,1,.12],
+    [-.02,.74,.78,.2],[.02,.56,.56,.21],[.06,.82,.84,.23],[.17,.63,.6,.19],
+    [.21,.46,.45,.14],[.25,.64,.68,.12],[.38,.39,.39,.04],[.46,.54,.52],
+    [.5,.51,.47],[.5,.34,.32],[.38,.18,.18],[.34,0,0]
+  ]:[
+    [-.5,0,0],[-.49,.7,.71],[-.42,1,1],[-.18,1,1],[-.15,.66,.64],[-.09,.65,.64],
+    [-.07,.86,.83],[.08,.86,.83],[.12,.54,.53],[.34,.54,.53],[.35,.73,.7],
+    [.45,.73,.7],[.5,.54,.53],[.5,.36,.33],[.38,.3,.28],[.38,0,0]
+  ]);
+  const seat=loft([[-.5,0,0],[-.49,.77,.77],[-.29,1,1],[-.1,1,1],[-.04,.85,.85],
+    [.08,.85,.85],[.13,.99,.99],[.26,.95,.95],[.42,.67,.67],[.5,0,0]]).rotateZ(Math.PI/2).scale(1,.72,1);
+  const spar=loft([[-.5,0,0],[-.5,.38,.38],[-.45,.49,.49],[-.3,.49,.49],[-.27,.36,.36],
+    [.22,.36,.36],[.26,.5,.5],[.43,.5,.5],[.5,.32,.32],[.5,0,0]]);
+  const fang=loft([[-.5,0,0],[-.39,.55,.48],[-.24,.5,.42,.08],[0,.34,.32,.2],[.25,.21,.19,.42],[.5,0,0,.78]]).rotateZ(Math.PI/2);
+  function paint(color,glow=0){
+    const material=new THREE.MeshStandardMaterial({color,emissive:glow,emissiveIntensity:.72});
+    finishSurface({geometry:shell,material},false,bio,sail);
+    return material;
+  }
+  const kit={shell,barrel,seat,spar,fang,
+    core:paint(bio?0x451829:sail?0x315569:0x536478),
+    alloy:paint(bio?0xc3967a:sail?0xc2c7bd:0xb0beca),
+    tissue:paint(bio?0x823449:0x7692aa),
+    signal:paint(bio?0xe88538:sail?0x40dfcf:0xf3ac5d,bio?0xcb4021:sail?0x18bbb5:0xef772a)};
+  moduleKits.set(faction,kit);return kit;
+}
 let kitParts;
 function stationKit(o,e){
   const tier=e.kind==='building'?e.tier:0;
@@ -178,16 +245,9 @@ function stationKit(o,e){
   if(!tier&&!turret&&!e.fit&&!e.mega&&!e.job&&!e.titan&&!e.archive&&!o.userData.kit)return;
   if(!kitParts){
     kitParts={
-      tissue:new THREE.MeshStandardMaterial({color:0x4b142e,roughness:.39,metalness:.09}),
-      arc:new THREE.TorusGeometry(1,.042,5,20,.84),claw:new THREE.ConeGeometry(.5,1,9),
-      spar:new THREE.BoxGeometry(1,1,1),rim:new THREE.TorusGeometry(1,.033,6,64),
-      orb:new THREE.SphereGeometry(1,24,16),hub:new THREE.CylinderGeometry(1,1,.65,12),
-      alloy:new THREE.MeshStandardMaterial({color:0xb1bdd2,map:library.titanium||null,metalness:.55,roughness:.34}),
-      planet:new THREE.MeshStandardMaterial({map:library.planet_3||null,roughness:.93}),
-      core:new THREE.MeshStandardMaterial({color:0x536782,map:library.titanium||null,metalness:.42,roughness:.47}),
-      charter:new THREE.MeshBasicMaterial({color:0xffb568}),
-      caravan:new THREE.MeshBasicMaterial({color:0x65ffea}),
-      marrow:new THREE.MeshBasicMaterial({color:0xe76baf})
+      arc:new THREE.TorusGeometry(1,.042,8,32,.84),
+      rim:new THREE.TorusGeometry(1,.033,8,72),
+      planet:new THREE.MeshStandardMaterial({map:library.planet_3||null,roughness:.93})
     };
   }
   const old=o.userData.kit,mega=e.mega||(e.job?.key.startsWith('tier')?null:e.job?.key),fit=e.kind==='building'?e.fit:null;
@@ -199,8 +259,12 @@ function stationKit(o,e){
     if(old)o.remove(old);
     group=new THREE.Group();group.name=key;o.add(group);o.userData.kit=group;
     const tint=e.def.faction||'caravan';
+    const kit=moduleKit(tint);
     function part(parent,geo,mat,x,y,z,w,h=w,d=w){
-      const m=new THREE.Mesh(kitParts[geo],kitParts[mat]);
+      const shape=geo==='orb'&&mat==='planet'?(kitParts.planetMesh??=new THREE.SphereGeometry(1,32,24)):
+        geo==='orb'?kit.shell:geo==='hub'?kit.seat:geo==='claw'?kit.fang:kit[geo]||kitParts[geo];
+      const m=new THREE.Mesh(shape,mat===tint?kit.signal:kit[mat]||kitParts[mat]);
+      m.receiveShadow=true;
       m.position.set(x,y,z);m.scale.set(w,h,d);parent.add(m);return m;
     }
     function mount(parent,type,x,y,z,size,angle){
@@ -236,19 +300,36 @@ function stationKit(o,e){
         part(frame,'rim','core',0,0,0,1.08*r).rotation.x=Math.PI/2;
       }
     }
+    function weapon(parent,size){
+      const bio=tint==='marrow',sail=tint==='caravan';
+      part(parent,'seat','core',0,-.062*size,0,.23*size,.31*size,.23*size);
+      part(parent,'shell',bio?'tissue':'alloy',-.08*size,.024*size,0,.29*size,.135*size,.21*size);
+      for(const side of [-1,1]){
+        const z=side*(sail?.158:.123)*size;
+        const barrel=part(parent,'barrel',bio?'tissue':'core',size*.2,.083*size,z,.64*size,.096*size,.08*size);
+        barrel.rotation.y=-side*(sail?.14:.045);
+        part(parent,'barrel',tint,.506*size,.083*size,z+side*size*(sail?.042:.013),.025*size,.027*size,.024*size);
+        for(let j=0;j<3;j++){
+          const x=(j*.112-.1)*size;
+          const scale=size*(1-j*.16);
+          const rib=part(parent,bio?'fang':sail?'shell':'spar','alloy',x,.136*size,z+side*.04*size,
+            scale*(bio?.068:.158),scale*(bio?.19:.064),scale*.082);
+          rib.rotation.z=bio?-.87:.24;rib.rotation.y=-side*(sail?.58:.28);
+        }
+      }
+    }
     if(turret){
       const pivot=new THREE.Group();group.add(pivot);group.userData.deck=pivot;
-      pivot.position.set(.06*r,.44*r,0);
-      part(pivot,'hub','core',0,0,0,r*.24,r*.22,r*.24);
+      pivot.position.set(.06*r,.39*r,0);weapon(pivot,r);
       group.userData.plates=[];
       for(const side of [-1,1]){
-        const plate=part(group,tint==='charter'?'spar':'orb',tint==='marrow'?'tissue':'alloy',-.14*r,.2*r,side*.39*r,.36*r,.075*r,.105*r);
-        plate.rotation.y=side*.17;group.userData.plates.push(plate);
-      }
-      for(const side of [-1,1]){
-        const organ=tint!=='charter';
-        part(pivot,organ?'orb':'spar',tint==='marrow'?'tissue':'alloy',r*.19,r*.09,side*r*.12,r*(organ?.36:.68),r*.085,r*.08);
-        part(pivot,'orb',tint,r*.51,r*.09,side*r*.12,r*.055,r*.05,r*.05);
+        const plate=new THREE.Group();group.add(plate);group.userData.plates.push(plate);
+        plate.position.set(-.18*r,.22*r,side*.39*r);plate.rotation.y=side*.19;
+        for(let j=0;j<3;j++){
+          const leaf=part(plate,'shell',tint==='marrow'?(j===1?'alloy':'tissue'):'alloy',
+            (j-1)*.18*r,(j===1?.046:0)*r,0,r*.218,r*.072,r*.126);
+          leaf.rotation.z=.21;leaf.rotation.y=-side*.29;
+        }
       }
     }
     if(e.titan){
@@ -262,11 +343,7 @@ function stationKit(o,e){
     function gun(name,z){
       const pivot=new THREE.Group();group.add(pivot);pivot.position.set(0,r*.57,z);
       group.userData[name]=pivot;
-      part(pivot,'hub','core',0,0,0,r*.23);
-      for(const s of [-1,1]){
-        part(pivot,'spar','alloy',r*.22,r*.07,s*r*.09,r*.54,r*.09,r*.08);
-        part(pivot,'spar',tint,r*.47,r*.07,s*r*.09,r*.05,r*.1,r*.09);
-      }
+      weapon(pivot,r*.94);
     }
     if(e.titan||['rail','flak','salvo'].includes(fit))gun('gun',-.42*r);
     if(e.titan||mega==='fort')gun('heavyGun',.42*r);

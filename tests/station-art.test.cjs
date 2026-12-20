@@ -65,3 +65,32 @@ test('salvos batch by faction, respect visibility and leave simulation shots int
   assert.ok(scene.children.every(m=>!m.visible&&m.count===0));
   assert.equal(shots.length,108);
 });
+
+test('faction weapons and upgrade surfaces share sculpted, UV-mapped geometry and hull shaders',()=>{
+  const THREE=require('../lib/three.min.js');
+  const ctx=vm.createContext({THREE,assert,cam:{zoom:2},G:{time:1},reducedMotion:{matches:false},
+    library:{},loadedModels:{},getEnt:()=>null,marrowPulse:()=>0,clamp:(v,a,b)=>Math.max(a,Math.min(v,b)),
+    finishSurface:({material},_,bio,sail)=>{material.userData.finish=bio?'marrow':sail?'caravan':'charter';}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../js/operations.js'),'utf8'),ctx);
+  vm.runInContext(`
+    for(const faction of ['marrow','charter','caravan']){
+      const kit=moduleKit(faction);
+      assert.equal(kit,moduleKit(faction));
+      for(const kind of ['unit','building']){
+        const o=new THREE.Group();
+        stationKit(o,{kind,r:42,def:{dmg:20,faction},tier:3,fit:'rail',angle:0,hp:90,maxHp:100});
+        let parts=0;
+        o.traverse(n=>{
+          if(!n.isMesh)return;
+          parts++;
+          assert.equal(n.material.userData.finish,faction);
+          const a=n.geometry.attributes;
+          assert.equal(a.uv.count,a.position.count);
+          assert(a.normal.array.every(Number.isFinite));
+          assert(n.geometry.index.count>100);
+        });
+        assert(parts>=10);
+      }
+    }
+  `,ctx);
+});

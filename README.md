@@ -16,7 +16,7 @@ Move the cursor toward the top, bottom or sides of the game window to pan. The c
 **Desktop app (the real game).** Download the latest `Starflight Conquerors Setup` installer from this repository's
 Releases page and run it once. The app opens in its own window with all models, textures and effects, needs no browser
 and no web server, and **updates itself**: on launch it checks GitHub for a newer release, downloads it in the
-background and offers to restart (or installs it when you close the game). F11 (or Settings > Enter fullscreen) toggles full screen; Esc stays a game key there.
+background and offers to restart (or installs it when you close the game). The desktop game opens in fullscreen. Press F11 or use Settings to switch modes. The web version requests fullscreen on the first Play skirmish click.
 
 A new release is built and published automatically on every push (`.github/workflows/release.yml`).
 
@@ -133,7 +133,7 @@ Grubs burrow into asteroids and grow into stations; the Grub is consumed. Bores 
 
 ## Suns, dust and debris
 
-**Barren ridges** adds curved shelves of blue-grey basalt with passages between them. Choose Off, Sparse, Normal or Dense in map setup. Right-click a free outcrop with armed ships or use attack-move directly on it to open a route. Ships ignore basalt when choosing targets automatically. Destroying it gives no resources or experience.
+**Barren fields** adds irregular clusters of blue-grey basalt with passages between them. Choose Off, Sparse, Normal or Dense in map setup. Right-click a free outcrop with armed ships or use attack-move directly on it to open a route. Ships ignore basalt when choosing targets automatically. Destroying it gives no resources or experience.
 
 As Marrow, select a Grub, choose a permanent station and click a free outcrop. This preserves mineral deposits for Bores. An occupied outcrop is protected until the station falls.
 
@@ -180,6 +180,7 @@ Every game generates a new random map. The **Map layout** section of the menu co
 | Option | Choices |
 | --- | --- |
 | Start positions | Ring (evenly spaced around the map) or Scattered (random) |
+| Barren fields | Off, Sparse, Normal or Dense. Irregular pockets of destructible basalt with clear passages |
 | Asteroid pattern | Clusters, Asteroid belt, Scattered rocks, or Mixed |
 | Asteroid density | Sparse, Normal, Dense |
 | Asteroid richness | Poor, Normal, Rich (how much each asteroid holds) |

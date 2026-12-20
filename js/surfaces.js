@@ -199,15 +199,44 @@ function coatShader(s,key){
       diffuseColor.rgb*=vec3(.86,.82,.94);
     `:`
       diffuseColor.rgb*=vec3(.61,.66,.75);
-      if(useTiles&&detailTier>1.5&&closeUp>.12){
-        vec2 weave=panelUV*3.7+vec2(.31,.74);
-        float grit=texture2D(tFinish,weave).r;
-        vec2 etch=texture2D(tRelief,weave).ag-.5;
-        diffuseColor.rgb*=1.+(grit-.5)*.34*closeUp;
-        roughnessFactor=clamp(roughnessFactor+(grit-.5)*.19*closeUp,.16,.84);
-        normal=normalize(normal+vec3(etch,0.)*.16*closeUp);
-      }
     `}
+    // Secondary relief at inspection range. Band-limit fine details to keep
+    // distant hulls stable, and derive highlights in the local tangent frame.
+    if(useTiles && detailTier>1.5 && closeUp>.08){
+      vec2 detailUV=mat2(.81,.59,-.59,.81)*panelUV*3.72+vec2(.31,.74);
+      vec4 grain=texture2D(tFinish,detailUV);
+      vec2 cut=texture2D(tRelief,detailUV).ag*2.-1.;
+      float micro=closeUp*closeUp;
+      float reliefMark=length(cut);
+      ${key==='marrow'?`
+        float strand=detailUV.y*17.+sin(detailUV.x*8.+grain.r*3.)+cut.y;
+        float strandMask=1.-smoothstep(.22,1.6,fwidth(strand));
+        float sinew=pow(.5+.5*cos(strand),6.)*strandMask;
+        float fluid=pow(.5+.5*sin(4.3*simTime-11.*localPos.x+grain.r*3.),4.);
+        diffuseColor.rgb*=1.+micro*(.62*(grain.r-.5)-.34*sinew-.22*reliefMark);
+        roughnessFactor=mix(roughnessFactor,.15,micro*sinew);
+        totalEmissiveRadiance+=vec3(.28,.014,.025)*sinew*fluid*micro;
+      `:key==='caravan'?`
+        float whorl=length(detailUV*vec2(.53,1.))*51.+grain.r*2.;
+        float filament=(1.-smoothstep(.22,1.4,fwidth(whorl)))*pow(.5+.5*cos(whorl),9.);
+        diffuseColor.rgb*=1.+micro*(.42*(grain.r-.5)-.42*filament);
+        totalEmissiveRadiance+=vec3(.026,.17,.19)*micro*filament*(.2+edge);
+        roughnessFactor=mix(roughnessFactor,.19,filament*micro);
+      `:`
+        vec2 tile=detailUV*vec2(3.,7.);
+        vec2 panelEdge=abs(fract(tile)-.5);
+        float line=smoothstep(.433,.493,max(panelEdge.x,panelEdge.y));
+        float bolt=1.-smoothstep(.027,.072,length(panelEdge-vec2(.38)));
+        float sharp=1.-smoothstep(.04,.34,length(fwidth(tile)));
+        diffuseColor.rgb*=1.+micro*(.46*(grain.r-.5)+sharp*(.46*bolt-.49*line));
+        roughnessFactor=clamp(roughnessFactor+micro*(.22*(grain.r-.5)+.15*line*sharp),.16,.84);
+      `}
+      vec3 dx2=dFdx(-vViewPosition),dy2=dFdy(-vViewPosition);
+      vec2 s2=dFdx(detailUV),t2=dFdy(detailUV);
+      vec3 tu=cross(dy2,normal)*s2.x+cross(normal,dx2)*t2.x;
+      vec3 tv=cross(dy2,normal)*s2.y+cross(normal,dx2)*t2.y;
+      normal=normalize(normal+(tu*cut.x+tv*cut.y)*inversesqrt(max(1.e-12,max(dot(tu,tu),dot(tv,tv))))*.29*micro);
+    }
     if(wounds>.01){
       float field=ridges(localPos*5.37)+.21*ridges(localPos*19.);
       float burnt=1.-smoothstep(.11+wounds*.38,.22+wounds*.38,field);

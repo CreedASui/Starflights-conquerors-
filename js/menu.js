@@ -144,7 +144,14 @@ function initFrontMenu(){
     if(page==='breakMenu')resumeMatch();
     else if(page!=='home')menuPage(G?'breakMenu':'home');
   }
-  $('play').onclick=()=>menuPage('match');
+  // Browser fullscreen needs a user gesture. Try once and respect a later exit.
+  let firstPlay=true;
+  $('play').onclick=()=>{
+    if(firstPlay&&!desktopShell&&document.fullscreenEnabled&&!document.fullscreenElement){
+      document.documentElement.requestFullscreen().catch(()=>{});
+    }
+    firstPlay=false;menuPage('match');
+  };
   $('back').onclick=back;
   $('resume').onclick=resumeMatch;
   $('abandon').onclick=showMenu;
@@ -174,6 +181,7 @@ function initFrontMenu(){
       }catch{}
     });
     full.onclick=async()=>{
+      firstPlay=false;
       try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}
       catch{$('saveStatus').textContent='Fullscreen is unavailable in this window.';}
     };

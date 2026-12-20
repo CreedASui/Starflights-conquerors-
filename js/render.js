@@ -457,7 +457,14 @@ function prepareMesh(n) {
   if (m.name === 'hot'  || m.name === 'lights') {
     m.emissiveIntensity = m.name === 'hot' ? 2.85 : 2.12;
     m.onBeforeCompile = shader => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb;');
+      shader.vertexShader='varying vec3 lampPos;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n lampPos=position;');
+      shader.fragmentShader='varying vec3 lampPos;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+        float bands=dot(lampPos,vec3(147.,93.,51.));
+        float lens=.5+.5*cos(bands);
+        float grooves=(1.-smoothstep(.28,2.1,fwidth(bands)))*lens*lens;
+        float fresnel=1.-abs(dot(normal,normalize(vViewPosition)));
+        totalEmissiveRadiance*=vColor.rgb*(.67+.29*grooves+.44*fresnel);
+      `);
     };
   }
   if (exhaust) {
@@ -683,6 +690,11 @@ function buildWarmGroup() {
       }
     }
     m.traverse(n=>{if(n.isMesh){const one=new THREE.InstancedMesh(n.geometry,n.material,1);one.castShadow=one.receiveShadow=true;test.add(one);}});
+  }
+  for(const faction of ['charter','caravan','marrow']){
+    const kit=moduleKit(faction);
+    const sample=new THREE.InstancedMesh(kit.barrel,kit.core,1);
+    sample.receiveShadow=true;test.add(sample);
   }
   const map=library.planet_1||new THREE.CanvasTexture(fogCv);
   const fog=new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:!composer&&!plain});

@@ -68,8 +68,8 @@ function newGame(opts) {
     });
     const hq = spawn('building', F.hq, i, px, py);
     hq.built = true; hq.progress = 1;
-    // home asteroid field: an arc behind the base (away from map centre). Burrowers need a few more rocks.
-    asteroidArc(px, py, ang, 290, val('home') + (F.rule === 'burrow' ? 3 : 0), Math.max(1, crystalN(2)), R);
+    // home asteroid field: a loose cloud behind the base (away from map centre). Burrowers need a few more rocks.
+    asteroidCloud(px, py, ang, 290, val('home') + (F.rule === 'burrow' ? 3 : 0), Math.max(1, crystalN(2)), R);
     for (let k = 0; k < F.startWorkers; k++) {
       const a = ang + Math.PI + (k - 2) * 0.35;
       spawn('unit', F.worker, i, px + Math.cos(a) * 80, py + Math.sin(a) * 80);
@@ -80,7 +80,7 @@ function newGame(opts) {
   const fields = starts.map(s => ({ x: s.x, y: s.y, r: 800 }));
   if (gen.centre === 'on' && !starts.some(s => Math.hypot(s.x - c, s.y - c) < 900)) {
     fields.push({ x: c, y: c, r: 500 });
-    asteroidArc(c, c, R() * 6.28, 250, 6, Math.max(2, crystalN(5)), R);
+    asteroidCloud(c, c, R() * 6.28, 250, 6, Math.max(2, crystalN(5)), R);
   }
   genSuns(R, ms.size, val('suns'), starts, fields);
   const nFields = Math.max(1, Math.round(ms.fields * val('fields')));
@@ -90,13 +90,13 @@ function newGame(opts) {
     !starts.some(s => Math.hypot(s.x - x, s.y - y) < 460) && !G.suns.some(s => Math.hypot(s.x - x, s.y - y) < SUN.ring + 80) && !G.ents.some(e => Math.hypot(e.x - x, e.y - y) < e.r + 50);
   const rock = (x, y) => { if (freeSpot(x, y)) spawn('asteroid', R() < crystalChance ? 'crystal' : 'ore', -1, x, y); };
 
-  let tries = 0, made = 0;                                   // clusters: arcs with room for a station inside
+  let tries = 0, made = 0;                                   // clusters with room for stations
   const nClusters = Math.round(nFields * share[0]);
   while (made < nClusters && tries++ < 900) {
     const x = 350 + R() * (ms.size - 700), y = 350 + R() * (ms.size - 700);
     if (fields.some(f => Math.hypot(f.x - x, f.y - y) < f.r + 250)) continue;
     fields.push({ x, y, r: 520 });
-    asteroidArc(x, y, R() * 6.28, 250, 5 + Math.floor(R() * 3), crystalN(1 + Math.floor(R() * 2)), R);
+    asteroidCloud(x, y, R() * 6.28, 250, 5 + Math.floor(R() * 3), crystalN(1 + Math.floor(R() * 2)), R);
     made++;
   }
   const nBelt = Math.round(nFields * share[1] * 7);          // belt: rings of rock around the centre
@@ -142,8 +142,8 @@ function newGame(opts) {
   return G;
 }
 
-// Basalt shelves have a separate random stream. Keep home fields, the routes
-// from headquarters to deposits, and a capital-sized pass through each arc clear.
+// Basalt fields have a separate random stream. Keep home fields, the routes
+// from headquarters to deposits, and lanes between neighboring pockets clear.
 function seedBasalt(density){
   if(!density)return;
   const R=makeRng(G.seed+93171),S=G.size,placed=[];
@@ -164,17 +164,26 @@ function seedBasalt(density){
       if(!placed.slice(start).some(a=>dist(a,{x,y})<215))add(x,y,31,s);
     }
   }
-  const count=Math.ceil(S*S*density/1550000);
+  // Sample a mix of broad clouds, dense satellite knots and isolated rocks.
+  // A random escape lane across each cloud stays wide enough for a supreme.
+  const count=Math.ceil(S*S*density/1300000);
   for(let i=0;i<count;i++){
-    const x=460+R()*(S-920),y=460+R()*(S-920),angle=R()*Math.PI;
-    const bend=(R()-.5)*.0028,span=3+Math.floor(R()*3);
-    if(near(x,y,510).some(a=>a.type==='basalt'&&dist(a,{x,y})<510))continue;
-    for(let j=-span;j<=span;j++){
-      if(j===0||j===1)continue;
-      const u=j*100,v=bend*u*u+(R()-.5)*24;
-      add(x+u*Math.cos(angle)-v*Math.sin(angle),y+u*Math.sin(angle)+v*Math.cos(angle),27+Math.floor(R()*16));
+    const x=340+R()*(S-680),y=340+R()*(S-680),angle=R()*Math.PI;
+    if(near(x,y,410).some(a=>a.type==='basalt'&&dist(a,{x,y})<410))continue;
+    const ca=Math.cos(angle),sa=Math.sin(angle),spread=235+R()*135;
+    const knots=Array.from({length:2+Math.floor(R()*3)},(_,k)=>({
+      x:(R()-.5)*spread*1.55,y:(k%2?1:-1)*(128+R()*118)
+    }));
+    const n=7+Math.floor(R()*10),start=placed.length;
+    for(let j=0;j<n*4&&placed.length<start+n;j++){
+      const knot=knots[j%knots.length],a=R()*Math.PI*2;
+      const d=Math.sqrt(R())*(j%4?150:spread);
+      const u=knot.x+d*Math.cos(a),v=knot.y+d*Math.sin(a);
+      if(Math.abs(v)<133||Math.hypot(u,v)>500)continue;
+      add(x+u*ca-v*sa,y+u*sa+v*ca,24+Math.floor(R()*21));
     }
   }
+  for(let i=0;i<count*2;i++)add(120+R()*(S-240),120+R()*(S-240),20+Math.floor(R()*17));
 }
 
 // Reserve one small, visible seam per player. Richer seams are contested
@@ -212,15 +221,26 @@ function seedIridium() {
   }
 }
 
-function asteroidArc(cx, cy, facing, radius, nOre, nCrystal, R) {
-  const n = nOre + nCrystal, span = Math.min(Math.PI * 1.5, n * 0.24);
-  for (let k = 0; k < n; k++) {
-    const a = facing - span / 2 + span * (k / Math.max(1, n - 1));
-    const rr = radius + (R() - 0.5) * 50;
-    // crystals sit at the two ends of the arc
-    const isCrystal = k < Math.ceil(nCrystal / 2) || k >= n - Math.floor(nCrystal / 2);
-    const x = clamp(cx + Math.cos(a) * rr, 60, G.size - 60), y = clamp(cy + Math.sin(a) * rr, 60, G.size - 60);
-    spawn('asteroid', isCrystal ? 'crystal' : 'ore', -1, x, y);
+function asteroidCloud(cx, cy, facing, radius, nOre, nCrystal, R) {
+  const n=nOre+nCrystal,home=radius===290;
+  const points=[],rand=makeRng((G.seed+Math.round(cx*313+cy*7919))>>>0);
+  // Keep every deposit, even in rich starts. Choose a well-spaced sample
+  // from the cloud, leaving a free center for a drop-off station.
+  for(let k=0;k<n;k++){
+    const jitter=R(),crystal=k<Math.ceil(nCrystal/2)||k>=n-Math.floor(nCrystal/2);
+    let best,score=-Infinity;
+    for(let j=0;j<48;j++){
+      const a=facing+(rand()-.5)*(home?3.65:Math.PI*2);
+      const rr=home?205+rand()*150:97+rand()*195;
+      const x=cx+Math.cos(a)*rr,y=cy+Math.sin(a)*rr;
+      if(!inMap(x,y,60))continue;
+      let gap=400;
+      for(const q of points)gap=Math.min(gap,Math.hypot(q.x-x,q.y-y));
+      const value=Math.min(gap,home?105:123)+rand()*12+jitter*Math.sin(a)*4;
+      if(value>score){score=value;best={x,y};}
+    }
+    const q=best||{x:clamp(cx+radius*Math.cos(facing),60,G.size-60),y:clamp(cy+radius*Math.sin(facing),60,G.size-60)};
+    points.push(q);spawn('asteroid',crystal?'crystal':'ore',-1,q.x,q.y);
   }
 }
 
