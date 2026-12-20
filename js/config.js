@@ -109,7 +109,7 @@ const UNITS = {
     desc: 'Heavy capital ship with splash damage. Requires a Research Lab.',
   },
   sovereign: {
-    name: 'Sovereign', key: 'v', cost: { ore: 1500, crystal: 900, iridium: 32 }, supply: 10, hp: 6500, speed: 46, radius: 56,
+    name: 'Sovereign', key: 'v', cost: { ore: 1500, crystal: 900, iridium: 32 }, supply: 10, hp: 6500, speed: 55, radius: 56,
     buildTime: 120, sight: 560, dmg: 170, range: 430, cooldown: 2.4, weapon: 'plasma', shotSpeed: 340, splash: 110,
     requires: 'lab', supreme: true, ability: ['barrage'],
     desc: 'SUPREME UNIT. Dreadnought with a siege cannon and an orbital Barrage. Requires a Research Lab. Cannot be ordered before 10:00.',
@@ -138,7 +138,7 @@ const UNITS = {
   },
   skiff: {
     name: 'Skiff', key: 'k', cost: { ore: 70 }, supply: 1, hp: 60, speed: 225, radius: 9,
-    buildTime: 10, sight: 400, dmg: 5, range: 130, cooldown: 0.45, weapon: 'laser', moveFire: true, vsWorker: 2,
+    buildTime: 10, sight: 400, dmg: 5, range: 130, cooldown: 0.45, weapon: 'laser', vsWorker: 2,
     desc: 'Raider. Fires while moving and deals double damage to workers.',
   },
   cutter: {
@@ -153,14 +153,14 @@ const UNITS = {
     desc: 'Quick capital ship. Requires an anchored Chartroom.',
   },
   leviathan: {
-    name: 'Leviathan', key: 'l', cost: { ore: 1400, crystal: 850, iridium: 32 }, supply: 10, hp: 6000, speed: 72, radius: 54,
-    buildTime: 115, sight: 600, dmg: 15, range: 310, cooldown: 0.4, weapon: 'laser', salvo: 6, moveFire: true,
+    name: 'Leviathan', key: 'l', cost: { ore: 1400, crystal: 850, iridium: 32 }, supply: 10, hp: 6000, speed: 86, radius: 54,
+    buildTime: 115, sight: 600, dmg: 15, range: 310, cooldown: 0.4, weapon: 'laser', salvo: 6,
     requires: 'chartroom', supreme: true, ability: ['broadside'],
     desc: 'SUPREME UNIT. Gunship that fires six beams at once, even while moving. Requires a Chartroom. Cannot be ordered before 10:00.',
   },
   sower: {
     name: 'Sower', key: 'o', cost: { ore: 130, crystal: 40 }, supply: 2, hp: 130, speed: 160, radius: 12,
-    buildTime: 16, sight: 400, dmg: 5, range: 150, cooldown: 0.6, weapon: 'laser', moveFire: true, ability: ['sow'],
+    buildTime: 16, sight: 400, dmg: 5, range: 150, cooldown: 0.6, weapon: 'laser', ability: ['sow'],
     desc: 'Minelayer. Drops hidden Drift Mines that blow up when an enemy comes close.',
   },
   driftmine: {
@@ -227,7 +227,7 @@ const UNITS = {
     desc: 'Short-lived biter born from a Broodmother.',
   },
   worldeater: {
-    name: 'Worldeater', key: 'e', cost: { ore: 1300, crystal: 800, iridium: 32 }, supply: 10, hp: 8500, speed: 42, radius: 58,
+    name: 'Worldeater', key: 'e', cost: { ore: 1300, crystal: 800, iridium: 32 }, supply: 10, hp: 8500, speed: 50, radius: 58,
     buildTime: 125, sight: 520, dmg: 95, range: 190, cooldown: 0.6, weapon: 'laser', vsStation: 1.5,
     requires: 'deepvein', supreme: true, ability: ['devour'], deathBlast: { r: 230, dmg: 320 },
     desc: 'SUPREME UNIT. A living moon that chews through stations, eats asteroids to heal, and erupts when it dies. Requires a Deepvein. Cannot be ordered before 10:00.',
@@ -260,7 +260,7 @@ const BUILDINGS = {
   lab: {
     name: 'Research Lab', key: 'l', cost: { ore: 150, crystal: 100 }, hp: 800, radius: 30, buildTime: 30, sight: 320,
     requires: 'shipyard', needsField: true,
-    desc: 'Unlocks Battlecruisers. +1 RP/s, or +1.5 when linked; the next two labs add 0.25 each, more add nothing. Requires a Shipyard.',
+    desc: 'Unlocks Battlecruisers. +1.75 RP/s, or +2.5 when linked; the next two labs add 0.25 each, more add nothing. Requires a Shipyard.',
   },
   turret: {
     name: 'Defense Turret', key: 't', cost: { ore: 125 }, hp: 650, radius: 18, buildTime: 16, sight: 380,
@@ -298,7 +298,7 @@ const BUILDINGS = {
   chartroom: {
     name: 'Chartroom', key: 'c', cost: { ore: 150, crystal: 100 }, hp: 600, radius: 28, buildTime: 30, sight: 320,
     requires: 'foundry', mobile: { speed: 55, radius: 18 }, ability: ['anchor'],
-    desc: 'Unlocks Windjammers while anchored. +1 RP/s, or +1.5 when linked; the next two Chartrooms add 0.25 each, more add nothing. Requires a Foundry.',
+    desc: 'Unlocks Windjammers while anchored. +1.75 RP/s, or +2.5 when linked; the next two Chartrooms add 0.25 each, more add nothing. Requires a Foundry.',
   },
   gunraft: {
     name: 'Gun Raft', key: 'g', cost: { ore: 125 }, hp: 500, radius: 18, buildTime: 16, sight: 380,
@@ -335,7 +335,7 @@ const BUILDINGS = {
   deepvein: {
     name: 'Deepvein', key: 'd', cost: { ore: 150, crystal: 100 }, hp: 700, radius: 26, buildTime: 30, sight: 320,
     supplyGive: 4, needsHost: true, requires: 'cradle',
-    desc: 'Unlocks the Maw. +4 supply and +1 RP/s, or +1.5 when linked; the next two Deepveins add 0.25 each, more add nothing. Requires a Cradle.',
+    desc: 'Unlocks the Maw. +4 supply and +1.75 RP/s, or +2.5 when linked; the next two Deepveins add 0.25 each, more add nothing. Requires a Cradle.',
   },
   spine: {
     name: 'Spine', key: 'n', cost: { ore: 100 }, hp: 550, radius: 18, buildTime: 16, sight: 380,
@@ -450,8 +450,6 @@ const ABILITIES = {
 const ASTEROIDS = {
   iridium: { name:'Iridium Vein', radius:26, amount:112, color:'#b6ff79',
     load:2, mineTime:3, boreRate:.25, desc:'Rare metal for heavy and supreme units.' },
-  relic: {name:'Research Asteroid', radius:29, amount:1, color:'#ca97ff',
-    desc:'Keep an active station within 225 to gain 0.8 RP/s. Rivals in range interrupt collection.'},
   ore:     { name: 'Ore Asteroid',     radius: 24, amount: 1500, color: '#8d7b68' },
   crystal: { name: 'Crystal Asteroid', radius: 20, amount: 1000, color: '#52d9ff' },
   wreck:   { name: 'Wreckage',         radius: 12, amount: 0,    color: '#9aa3ad', gives: 'ore' },
@@ -481,17 +479,17 @@ const EVENT_RATES = {
 const EVENTS = {
   blackhole: { name: 'Black hole',      hazard: true,  color: '#ff5a4a', weight: 2, warn: 45, speed: 34, pull: 560, pullSpeed: 100, capture: 320, orbit: 110, core: 70, burnR: 150, burn: 30, swallowBelow: 300,
                msg: 'Singularity detected: a black hole will cross the marked path' },
-  comet:     { name: 'Comet',           hazard: false, color: '#52d9ff', weight: 3, warn: 30, speed: 140, every: 400, amount: 350, cool: 40,
-               msg: 'Comet inbound: it will leave crystal fragments along its trail' },
+  comet:     { name: 'Comet',           hazard: false, color: '#52d9ff', weight: 3, warn: 30, speed: 140, every: 400, amount: 350, cool: 8, bonus: 75,
+               msg: 'Comet inbound: crystals cool in 8s then yield double for 75s' },
   flare:     { name: 'Solar pulse',     hazard: true,  color: '#f2c53d', weight: 3, warn: 18, period: 8, pulses: 3, radius: 620, growth: .95,
                msg: 'Solar pulse incoming · move ships outside the dashed ring' },
-  wormhole:  { name: 'Wormhole',        hazard: false, color: '#c06bff', weight: 2, warn: 40, dur: 120, mouth: 60, trigger: 40, lock: 6, offline: 2,
+  wormhole:  { name: 'Wormhole',        hazard: false, color: '#c06bff', weight: 2, warn: 40, dur: 150, mouth: 60, trigger: 60, lock: 6, offline: 2,
                msg: 'A wormhole pair is forming: a shortcut across the map' },
   meteors:   { name: 'Meteor shower',   hazard: true,  color: '#f2c53d', weight: 3, warn: 25, dur: 20, rate: 2.5, halfLen: 800, halfWid: 250, blastR: 70, fuse: 1.2, dmg: 60, vsStation: 0.5, leave: 400,
                msg: 'Meteor shower incoming on the marked band' },
-  hulk:      { name: 'Derelict hulk',   hazard: false, color: '#aab4c0', weight: 2, warn: 30,
-               msg: 'A derelict hulk is drifting into the sector: 900 ore for whoever claims it' },
-  surge:     { name: 'Resonance surge', hazard: false, color: '#78ffdc', weight: 3, warn: 45, dur: 90, radius: 350,
+  hulk:      { name: 'Derelict hulk',   hazard: false, color: '#aab4c0', weight: 2, warn: 30, radius: 180, hold: 15,
+               msg: 'Derelict hulk · hold within 180 for 15s to claim +5% weapon damage' },
+  surge:     { name: 'Resonance surge', hazard: false, color: '#78ffdc', weight: 3, warn: 45, dur: 120, radius: 420,
                msg: 'An asteroid field is starting to resonate: double yield there soon' },
 };
 
@@ -577,7 +575,7 @@ const LINKS = {
    "python3 -m http.server"; opening index.html directly shows placeholders.)
 ------------------------------------------------------------------- */
 const MODEL_FILES = {
-  ...Object.fromEntries(['iridium','relic',...Object.values(BLUEPRINTS).flat(),...BLUEPRINTS.caravan.map(k=>k+'_p')]
+  ...Object.fromEntries(['iridium',...Object.values(BLUEPRINTS).flat(),...BLUEPRINTS.caravan.map(k=>k+'_p')]
     .map(k=>[k,'assets/models/'+k+'.glb'])),
   aegis: 'assets/models/aegis.glb',
   ark: 'assets/models/ark.glb',

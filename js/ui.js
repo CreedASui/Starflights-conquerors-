@@ -42,7 +42,7 @@ const ICONS = new Set(('aegis anchor ark ark_p attack barrage becalm bore brace 
   'deepvein detonate devour driftmine fighter foundry foundry_p frigate fuse gorge grub gunraft gunraft_p harpooner hauler hauler_p heartrock hulk lab lancer larva leech leviathan lurk maw miner mite ' +
   'ore overcharge picket reactor refinery shard shipyard skiff slingstone slipstream solar sovereign sow sower spine squall stop sunroot sunsail sunsail_p tug turret veil veil_p warden windjammer worldeater wreck').split(' '));
 
-for (const k of ['iridium', 'relic', ...Object.values(BLUEPRINTS).flat(), ...BLUEPRINTS.caravan.map(id=>id+'_p')]) ICONS.add(k);
+for (const k of ['iridium', ...Object.values(BLUEPRINTS).flat(), ...BLUEPRINTS.caravan.map(id=>id+'_p')]) ICONS.add(k);
 
 function initUI() {
   initResearchUI();
@@ -293,12 +293,7 @@ function updateHUD() {
     const e = sel[0], owner = e.owner >= 0 ? G.players[e.owner] : null;
     html = `<div class="name" style="color:${owner ? owner.color : '#ddd'}">${e.def.name}</div>`;
     if (owner) html += `<div class="dim">${owner.name}</div><div>Hull ${Math.ceil(e.hp)} / ${e.maxHp}</div>`;
-    if (e.type === 'relic') {
-      const known = G.revealAll || G.fog.visible[fogIndex(e.x,e.y)];
-      const text = !known ? 'Outside sensor range' : e.contested ? 'Contested · collection paused' :
-        e.collector ? (mine(e.collector) ? 'Collecting +0.8 RP/s' : 'Controlled by a rival') : 'Unclaimed';
-      html += '<div style="color:#dfbdff">' + text + '</div>';
-    } else if (e.kind === 'asteroid') {
+    if (e.kind === 'asteroid') {
       html += `<div>${Math.ceil(e.amount)} ${e.def.gives || e.type} remaining</div>`;
       if(e.type==='iridium')html+='<div style="color:#c4ff93">Heavy · 8 Ir &nbsp; Supreme · 32 Ir</div>';
       if (e.host && isVisible(getEnt(e.host)||e)) html += `<div class="dim">Occupied by a station</div>`;

@@ -266,7 +266,8 @@ function hasBuilding(pid, type) { return G.ents.some(e => e.owner === pid && e.t
 function say(text) { G.messages.push({ text, time: G.time }); if (G.messages.length > 5) G.messages.shift(); }
 
 /* ---- asteroids: who may mine or burrow ---- */
-const minable = a => a.type !== 'relic' && !a.host && !a.held && !(a.coolUntil > G.time);
+const isScrap = e => e.type === 'wreck' || e.type === 'hulk';
+const minable = a => !a.host && !a.held && !(a.coolUntil > G.time);
 const canHost = a => minable(a) && a.type !== 'wreck';
 function hostAt(x, y) {                       // the free asteroid under a point, for burrowing
   let best = null, bd = Infinity;
@@ -339,7 +340,7 @@ function roomFor(btype, x, y) {               // no station or asteroid in the w
 
 function setOrder(u, o) {
   if (u.order && u.order.type === 'build') pay(G.players[u.owner], BUILDINGS[u.order.btype].cost, -1); // refund
-  u.route=null;u.order = o; u.aim = null;
+  u.nav=u.mv=null;u.route=null;u.order = o; u.aim = null;
 }
 
 function formation(units, x, y) {
@@ -521,7 +522,7 @@ function cmdAbility(ents, key, target) {
         break;
       case 'devour': {
         let best = null, bd = A.range + e.r;
-        for (const a of near(e.x, e.y, A.range + e.r + 60)) { if (a.kind !== 'asteroid' || a.type === 'relic' || a.type === 'iridium' || a.host || a.held) continue; const dd = dist(a, e); if (dd < bd) { bd = dd; best = a; } }
+        for (const a of near(e.x, e.y, A.range + e.r + 60)) { if (a.kind !== 'asteroid' || a.type === 'iridium' || a.host || a.held) continue; const dd = dist(a, e); if (dd < bd) { bd = dd; best = a; } }
         if (!best) { err = 'No free asteroid in reach'; continue; }
         addFx('laser', e.x, e.y, { x2: best.x, y2: best.y, color: '#78ffdc', life: 0.4, wide: true });
         kill(best); e.hp = Math.min(e.maxHp, e.hp + A.heal);
@@ -649,17 +650,87 @@ function jammed(u, o) {
   return m.jam >= 6 || (m.jam >= 2 && Math.hypot(o.x - u.x, o.y - u.y) < u.r + 100) || (G.time - m.since) * u.def.speed > 3200;
 }
 const WALL = { x: [], y: [], c: [] };          // scratch: the obstacles a detouring ship is touching
+// Local A* only when a solid blocks the approach. Inflate every obstacle by
+// the ship's radius and test whole edges so diagonal steps cannot cut corners.
+function navClear(a,b,solids,pad) {
+  const dx=b.x-a.x,dy=b.y-a.y,len=dx*dx+dy*dy||1;
+  for(const o of solids){
+    const x=o.x-a.x,y=o.y-a.y,dot=x*dx+y*dy;
+    if(dot<=0)continue; // allow a ship touching a hull to move away
+    const k=Math.min(1,dot/len),rx=x-dx*k,ry=y-dy*k,r=o.r+pad;
+    if(rx*rx+ry*ry<r*r)return false;
+  }
+  return true;
+}
+function planDetour(u,goal,solids) {
+  const pad=u.r+5,step=28,limit=16,width=2*limit+1;
+  const start={x:u.x,y:u.y,i:0,j:0,g:0,f:0},open=[start],best=new Map([[0,0]]);
+  for(let count=0;open.length && count<(u.r>=30?480:160);count++){
+    let k=0;
+    for(let n=1;n<open.length;n++)if(open[n].f<open[k].f)k=n;
+    const a=open[k];open[k]=open[open.length-1];open.pop();
+    if(a.g>best.get(a.i*width+a.j))continue;
+    if(navClear(a,goal,solids,pad)){
+      // String-pull the grid path into a few unobstructed legs.
+      const path=[];
+      for(let p=a;p!==start;){
+        path.unshift({x:p.x,y:p.y});
+        let prev=p.prev;
+        while(prev.prev && navClear(prev.prev,p,solids,pad))prev=prev.prev;
+        p=prev;
+      }
+      return path;
+    }
+    for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){
+      const i=a.i+di,j=a.j+dj,key=i*width+j,g=a.g+step*(di&&dj?Math.SQRT2:1);
+      if(Math.abs(i)>limit||Math.abs(j)>limit||best.get(key)<=g)continue;
+      const x=start.x+i*step,y=start.y+j*step;
+      if(x<5||y<5||x>G.size-5||y>G.size-5||!navClear(a,{x,y},solids,pad))continue;
+      best.set(key,g);
+      open.push({x,y,i,j,g,f:g+dist({x,y},goal),prev:a});
+    }
+  }
+  return []; // retain wall-following for sealed or very large fields
+}
+function waypoint(u,x,y,ignoreId){
+  let n=u.nav;
+  if(!n||n.id!==ignoreId||Math.hypot(n.x-x,n.y-y)>48)
+    n=u.nav={x,y,id:ignoreId,path:[],check:0};
+  if(n.path.length && dist(u,n.path[0])<2){n.path.shift();n.check=0;}
+  if(G.time>=n.check){
+    const solid=o=>o.kind!=='unit'&&!isScrap(o)&&o.id!==ignoreId&&Math.hypot(x-o.x,y-o.y)>o.r+u.r+5;
+    const goal={x,y},leg=n.path[0]||goal;
+    const close=near(u.x,u.y,245,STEER).filter(solid);
+    if(!navClear(u,leg,close,u.r+3)){
+      // Stagger searches for large fleets. Local steering still runs between searches.
+      if(G.navBudget===0){n.check=G.time+.03*(1+u.id%5);return;}
+      if(G.navBudget>0)G.navBudget--;
+      const obstacles=near(u.x,u.y,620,STEER).filter(solid);
+      n.path=planDetour(u,goal,obstacles);
+      n.check=G.time+(n.path.length ? .3 : 1.2);
+    }else n.check=G.time+.3;
+  }
+  return n.path[0];
+}
 // returns true once the unit is within `stop` of the point
 function moveTo(u, x, y, dt, stop, ignoreId) {
   let dx = x - u.x, dy = y - u.y;
   const d = Math.hypot(dx, dy);
-  if (d <= (stop || 3)) { u.moving = false; return true; }
+  if (d <= (stop || 3)) { u.nav=null; u.moving = false; return true; }
+  const via=waypoint(u,x,y,ignoreId);
+  if(via){
+    const vx=via.x-u.x,vy=via.y-u.y,k=Math.min(1,speedOf(u)*dt/(Math.hypot(vx,vy)||1));
+    u.x+=vx*k;u.y+=vy*k;u.moving=true;
+    turnTo(u,Math.atan2(vy,vx),dt);
+    detourSide(u,x,y,d);
+    return false;
+  }
   dx /= d; dy /= d;
   const side = detourSide(u, x, y, d), gx = dx, gy = dy;
   let nw = 0, blocked = false;
   // steer around stations and asteroids
   for (const ob of near(u.x, u.y, side ? 240 : 140, STEER)) {
-    if (ob.kind === 'unit' || ob.id === ignoreId) continue;
+    if (ob.kind === 'unit' || ob.id === ignoreId || isScrap(ob)) continue;
     const ox = ob.x - u.x, oy = ob.y - u.y, od = Math.hypot(ox, oy) || 1, clear = od - ob.r - u.r;
     if (side) {
       if (clear < 34) { WALL.x[nw] = ox / od; WALL.y[nw] = oy / od; WALL.c[nw++] = clear; }
@@ -701,8 +772,8 @@ function moveTo(u, x, y, dt, stop, ignoreId) {
 
 function separate(u) {
   const busyMiner = u.order && (u.order.type === 'harvest' || u.order.type === 'return');
-  for (const o of near(u.x, u.y, u.r + 70, SEP)) {
-    if (o === u) continue;
+  for (const o of near(u.x, u.y, u.r + 90, SEP)) {
+    if (o === u || isScrap(o)) continue;
     let dx = u.x - o.x, dy = u.y - o.y;
     const rr = u.r + o.r;
     if (dx * dx + dy * dy > rr * rr * 1.000001) continue;           // clearly apart: skip the square root
@@ -712,7 +783,14 @@ function separate(u) {
     if (d < 0.01) { dx = G.rand() - 0.5; dy = G.rand() - 0.5; d = Math.hypot(dx, dy) || 1; }
     if (o.kind === 'unit') {
       if (busyMiner || (o.order && (o.order.type === 'harvest' || o.order.type === 'return'))) continue;
-      const w = u.braced || u.switchT > 0 ? 0 : (o.braced || o.switchT > 0 ? 1 : 0.5);   // braced / anchoring ships hold their ground
+      // Friendly ships yield to larger hulls. Head-on traffic slides to
+      // opposite sides instead of pushing along the same line forever.
+      const allied=u.owner===o.owner, fixed=u.braced||u.switchT>0;
+      const w=fixed ? 0 : o.braced||o.switchT>0 ? 1 : allied ? o.r/rr : .5;
+      if(allied && u.moving && o.moving && Math.cos(u.angle-o.angle)<-.7){
+        const slide=Math.min(over,2)*w;
+        u.x-=dy/d*slide;u.y+=dx/d*slide;
+      }
       u.x += dx / d * over * w; u.y += dy / d * over * w;
     } else {
       u.x += dx / d * over; u.y += dy / d * over;
@@ -859,7 +937,7 @@ function addBlast(b) { b.total = b.t; G.blasts.push(b); }
 function applyBlast(b) {
   if(b.weapon==='charter')addFx('laser',b.origin.x,b.origin.y,{x2:b.x,y2:b.y,color:'#adeaff',life:.85,wide:true});
   if(b.weapon==='marrow'&&!b.origin.dead)for(const a of near(b.x,b.y,b.r)){
-    if(a.kind==='asteroid'&&!a.host&&!a.ember&&a.type!=='relic'&&dist(a,b)<b.r){b.origin.hp=Math.min(b.origin.maxHp,b.origin.hp+350);kill(a);}
+    if(a.kind==='asteroid'&&!a.host&&!a.ember&&dist(a,b)<b.r){b.origin.hp=Math.min(b.origin.maxHp,b.origin.hp+350);kill(a);}
   }
   for (const e of near(b.x, b.y, b.r + 80)) {
     if (e.kind === 'asteroid' || e.owner === b.owner) continue;
@@ -906,10 +984,12 @@ function updateUnit(u, dt) {
   switch (o.type) {
     case 'move':
       if (u.braced) { cmdAbility([u], d.ambush ? 'burrow' : 'brace'); break; }      // a move order un-braces first
-      if (d.moveFire && G.time >= u.offUntil) {               // raiders shoot while moving
-        if ((u.acqT -= dt) <= 0) { u.acqT = 0.25; const t = acquire(u, d.range); o.tid = t ? t.id : 0; }
-        const t = o.tid && getEnt(o.tid);
-        if (t && u.cd <= 0 && dist(u, t) - t.r <= d.range) fire(u, t);
+      // A normal move keeps its destination. Scan only when the gun is ready.
+      if (d.dmg && !d.braceOnly && d.weapon !== 'fuse' && G.time >= u.offUntil &&
+          (u.acqT -= dt) <= 0 && u.cd <= 0) {
+        u.acqT = 0.18;
+        const t = acquire(u, rangeOf(u));
+        if (t) fire(u, t);
       }
       if (moveTo(u, o.x, o.y, dt) || jammed(u, o)) u.order = null;
       break;
@@ -949,7 +1029,7 @@ function updateUnit(u, dt) {
           // stopped against something else lying next to the rock: mine that instead if it is the same stuff, else slide round it
           let ob = null, od = 1e9;
           for (const e of near(u.x, u.y, 140)) {
-            if (e.kind === 'unit' || e === a || e.dead) continue;
+            if (e.kind === 'unit' || e === a || e.dead || isScrap(e)) continue;
             const c = dist(u, e) - e.r; if (c < od) { od = c; ob = e; }
           }
           if (!ob) break;
@@ -1146,6 +1226,7 @@ function keep(a, ok) {
 }
 
 function stepGame(dt) {
+  G.navBudget=4;
   G.time += dt;
   rebuildGrid();
   if ((G.powerT -= dt) <= 0) { G.powerT = 0.5; updatePower(); refreshNetwork(); }

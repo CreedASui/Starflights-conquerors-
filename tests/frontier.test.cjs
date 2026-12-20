@@ -84,13 +84,12 @@ scenario('all doctrines commission their own hulls and resolve a telegraphed str
     updateBlasts(6);assert.ok(target.dead);
   }
 });
-scenario('neutral belts rotate, occupied rocks stay anchored, and ancient research grants once',()=>{
+scenario('neutral belts rotate, occupied rocks stay anchored',()=>{
   assert.ok(G.front.belts.length>=2);
   const [a,c]=G.front.belts;
   const old={x:a.b.x,y:a.b.y},fixed={x:c.b.x,y:c.b.y};c.b.host=b.id;
-  const r=G.relics[0];r.collector=b;r.contested=false;
   for(let i=0;i<200;i++){G.time+=.25;frontierTick(.25);}
-  assert.ok(dist(old,a.b)>0);assert.equal(dist(fixed,c.b),0);assert.equal(p.archives,1);
+  assert.ok(dist(old,a.b)>0);assert.equal(dist(fixed,c.b),0);
 });
 scenario('Dyson requires a collector, fortress gains hull and reactors cascade',()=>{
   p.tech.add('network');assert.ok(beginProject(b,'swarm'));

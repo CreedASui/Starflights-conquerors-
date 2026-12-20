@@ -9,7 +9,7 @@ let matchLoading = false;                         // true while the loading scre
 // Shown one per match on the loading screen (and swapped if loading takes long).
 const TIPS = [
   'Stations within 360 of each other link up. Linked stations build ships 10% faster.',
-  'Violet asteroids give research points to the only player with a station next to them.',
+  'Only labs generate research points. Link your first lab to another station for 2.5 RP/s.',
   'Click the Iridium counter to find a vein. Heavy ships cost 8 iridium, supreme units 32.',
   'Double-click a ship to select every ship of that type on screen.',
   'Ctrl+1 to 9 saves a control group. Press the number twice to jump to it.',

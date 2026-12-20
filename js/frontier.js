@@ -40,7 +40,6 @@ function initFrontier(){
   }
   for(const e of G.ents){
     if(e.debris){e.restore=true;G.front.sites.push(e);}
-    if(e.type==='relic'){e.archive=true;G.front.sites.push(e);}
   }
   // Orbit groups of neutral rocks around their own field, never a home seam.
   const used=new Set();
@@ -233,14 +232,6 @@ function frontierTick(dt){
     if(p.faction==='marrow'&&e.def.dmg&&e.hp<e.maxHp){
       const w=near(e.x,e.y,100).find(w=>w.type==='wreck'&&!w.dead&&dist(w,e)<100);
       if(w){const n=Math.min(w.amount,elapsed*12);w.amount-=n;e.hp=Math.min(e.maxHp,e.hp+2*n);if(w.amount<=0)kill(w);}
-    }
-  }
-  for(const r of G.relics){
-    const b=r.collector;if(!b||r.claimed||r.contested)continue;
-    if(r.researcher!==b.owner){r.researcher=b.owner;r.study=0;}
-    if((r.study+=elapsed)>=45){
-      const p=G.players[b.owner];r.claimed=true;p.archives=(p.archives||0)+1;
-      if(!p.id)say('Ancient targeting archive · +5% weapon damage');
     }
   }
 }

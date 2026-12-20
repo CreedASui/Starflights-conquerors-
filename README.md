@@ -53,12 +53,14 @@ A Command Station or Ark whose owner has lost every harvester, has none on order
 
 ## Research and connected bases
 
+Armed ships fire at nearby visible enemies while moving without chasing. Artillery needs to brace and Fuses need an attack order.
+
 Open **Research** or press **Tab**. The simulation pauses while you inspect the tree. Choose a station and unlock its blueprint with research points (RP). You still need ore and sometimes crystal to construct it. Research lasts for this match, even if you lose a lab.
 
-* An active headquarters earns 0.2 RP per second. Your best Research Lab, Chartroom or Deepvein earns 1 RP per second, rising to 1.5 with a link; the next two add only 0.25 each, and more add nothing.
-* Each violet research asteroid gives 0.8 RP per second to the only player with an active station within 225. Additional stations at the same site do not multiply this income. Rival stations contest the site until one side loses control. The Marrow claim a site by growing a station in a neighboring ordinary rock; Bores only eat their rock and never claim or contest one, so every faction has to place a station on purpose.
+* Only active labs generate points. Your best Research Lab, Chartroom or Deepvein earns 1.75 RP/s, rising to 2.5 when linked. The next two each add 0.25 RP/s.
+
 * Friendly stations within 360 automatically connect and produce units 10% faster. Power failures, packing up and destruction can sever links. The Charter still needs power fields.
-* Unlock either first station for 150 RP, then its successor for 350 RP. Completing both paths opens a 700 RP network upgrade that raises the linked production bonus to 25%. The whole tree costs 1700 RP, about a quarter of an hour of play with one lab and the home research asteroid; once it is complete, research income stops.
+* Unlock either first station for 150 RP, then its successor for 350 RP. Completing both paths opens a 700 RP network upgrade that raises the linked production bonus to 25%. The whole tree costs 1700 RP, about 11 minutes and 20 seconds with a linked lab; once it is complete, research income stops.
 * The income stations (Ore Forge, Drift Market, Sap Gland) are limited to one per headquarters you own (Command Station, Ark, Heartrock), counting ones on order. If you lose a headquarters the extra stations stay, but only the oldest linked ones, one per remaining headquarters, pay out.
 
 | Faction | Industry | Defense | How to build |
@@ -131,13 +133,13 @@ Dangerous events never start close to a starting base.
 
 | Event | What it does |
 | --- | --- |
-| Black hole | Crosses the map along a marked path. Pulls ships in, destroys what reaches the core, burns stations, and carries asteroids away to drop them as a new field where it evaporates (iridium veins and research asteroids stay put) |
-| Comet | Leaves a permanent trail of crystal across neutral space |
+| Black hole | Crosses the map along a marked path. Pulls ships in, destroys what reaches the core, burns stations, and carries asteroids away to drop them as a new field where it evaporates (iridium veins stay put) |
+| Comet | Drops crystals that cool in 8 seconds and yield double for the following 75 seconds |
 | Solar pulse | One random sun swells three times after an 18-second warning. The dashed ring marks maximum reach. The solid orange ring marks the current burning corona. |
-| Wormhole | Opens a temporary shortcut between two points |
-| Meteor shower | Bombards a marked band of the map |
-| Derelict hulk | Drifts in with 900 ore for whoever claims it |
-| Resonance surge | An asteroid field gives double yield for a while (iridium veins never double) |
+| Wormhole | Opens a shortcut for 150 seconds, favoring busy routes |
+| Meteor shower | Bombards a marked band, favoring active lanes away from starting bases |
+| Derelict hulk | Salvage its ore or hold a ship within 180 uncontested for 15 seconds to claim a +5% weapon damage archive |
+| Resonance surge | A mining field gives double yield for 120 seconds (iridium veins never double) |
 
 The **Space events** menu option sets how often they happen: Off, Calm, Normal or Chaotic.
 
@@ -196,7 +198,7 @@ All of these numbers are in `DIFFICULTY` in `js/config.js`.
 | `js/events.js` | Space events |
 | `js/ai.js` | Computer opponents |
 | `js/research.js` | Blueprint purchases, connected bases, research income and station effects |
-| `js/conduits.js` | Instanced station links, placement preview and research asteroid markers |
+| `js/conduits.js` | Instanced station links, placement preview and placement guidance |
 | `js/research-ui.js` | Research HUD and tech tree |
 | `tests/research.test.cjs`, `tests/marrow.test.cjs` | Rules and station-link tests: `npm test`, or `node tests/research.test.cjs` from the project root |
 | `js/models.js` | Built-in 3D models, one builder per unit and station type (used from disk, or when a model file is missing) |

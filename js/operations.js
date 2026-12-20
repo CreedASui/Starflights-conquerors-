@@ -94,11 +94,11 @@ function updateOperations(force=false){
   if(tab==='sector'){
     heading('Sector intelligence');
     option('zoom','Strategic zoom','Toggle tactical identification markers');
-    note('Dust hides silent ships. Radar reveals them. Capture an archive with a nearby station for 45 seconds to gain +5% damage. Archives secured · '+(p.archives||0));
+    note('Dust hides silent ships. Radar reveals them. Hold a ship within 180 of a derelict hulk uncontested for 15 seconds to gain +5% damage. Archives secured · '+(p.archives||0));
     note(G.players.filter(q=>q.isAI).map(q=>FACTIONS[q.faction].name+' · '+q.ai.personality).join('<br>'));
     heading('Known sites');
     for(const a of G.front.sites.filter(a=>!a.dead&&isVisible(a)).sort((a,c)=>dist(a,cam)-dist(c,cam)).slice(0,12))
-      option('locate:'+a.id,a.archive?'Ancient archive':'Derelict fleet',a.archive?(a.claimed?'Decoded':Math.floor(a.study||0)+' / 45s'):'Approach within 165 to restore');
+      option('locate:'+a.id,a.archive?'Hulk archive':'Derelict fleet',a.archive?(a.claimed?'Decoded':a.expired?'Expired':a.contested?'Contested':Math.floor(a.study||0)+' / 15s'):'Approach within 165 to restore');
   }else if(tab==='projects'){
     heading(b?b.def.name:'Megastructures');
     note('Select a completed station. Projects permanently anchor the host and pause without power.');
@@ -305,7 +305,7 @@ function drawOperations(vis){
     }
     if(e.restore||e.archive||e.job||e.titan||e.rank){
       ctx.fillStyle='#96edff';
-      ctx.fillText(e.restore?'Salvage':e.archive?(e.claimed?'Archive':'Archive · '+Math.floor(e.study||0)+'/45'):e.job?projects[e.job.key][0]+' · '+buildClock(e.job.left):e.titan?e.def.name:'◆'.repeat(e.rank),p.x,p.y-r-15);
+      ctx.fillText(e.restore?'Salvage':e.archive?(e.claimed?'Decoded':e.expired?'Salvage':e.contested?'Contested':'Archive · '+Math.floor(e.study||0)+'/15'):e.job?projects[e.job.key][0]+' · '+buildClock(e.job.left):e.titan?e.def.name:'◆'.repeat(e.rank),p.x,p.y-r-15);
     }
     if(e.kind==='asteroid'||r<5)continue;
     if(e.job||e.built===false){

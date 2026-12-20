@@ -1623,7 +1623,7 @@ function drawEvent(ev) {
       break;
     }
     case 'hulk':
-      if (warn) { ctx.globalAlpha = 0.5 + 0.4 * Math.sin(t * 4); ctx.setLineDash([8, 8]); gCircle(ev.x, ev.y, 60); ctx.stroke(); ctx.setLineDash([]); }
+      if (warn || !ev.hulk?.claimed) { ctx.globalAlpha = warn ? 0.5 + 0.4 * Math.sin(t * 4) : .75; ctx.setLineDash([8, 8]); gCircle(ev.x, ev.y, C.radius); ctx.stroke(); ctx.setLineDash([]); }
       break;
     case 'surge':
       ctx.globalAlpha = warn ? 0.35 : 0.7; ctx.setLineDash([10, 10]); gCircle(ev.x, ev.y, C.radius); ctx.stroke(); ctx.setLineDash([]);
@@ -1795,11 +1795,6 @@ function renderMinimap() {
     c.strokeStyle='#122e22';c.fillStyle=r.def.color;c.lineWidth=1;
     c.beginPath();c.moveTo(x,y-4);c.lineTo(x+4,y+3);c.lineTo(x-4,y+3);c.closePath();
     c.fill();c.stroke();
-  }
-  for(const r of G.relics) if(isVisible(r)) {
-    const x=r.x*k,y=r.y*k;
-    c.fillStyle=r.collector?.owner===G.human?'#8effe0':'#dd9dff';
-    c.beginPath();c.moveTo(x,y-3.6);c.lineTo(x+3.4,y);c.lineTo(x,y+3.6);c.lineTo(x-3.4,y);c.closePath();c.fill();
   }
   for (const ev of G.events) {                         // events are marked for everyone
     const C = EVENTS[ev.type], blink = ev.state === 'warn' && Math.floor(t * 3) % 2;

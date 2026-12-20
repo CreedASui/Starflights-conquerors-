@@ -9,7 +9,7 @@ function closeResearch() {
 }
 // Nothing more to buy: the bank stops showing an income rate.
 const researchFinished = p => researchTree(p).every(t => p.tech.has(t.id));
-const researchSpeed = p => researchFinished(p) ? 'Research complete' : '+' + p.rpRate.toFixed(1) + '/s';
+const researchSpeed = p => researchFinished(p) ? 'Research complete' : '+' + Number(p.rpRate.toFixed(2)) + '/s';
 
 const researchMarks = {
   tree: '<circle cx="12" cy="5" r="3"/><rect x="2" y="15" width="6" height="6" rx="1"/><rect x="16" y="15" width="6" height="6" rx="1"/><path d="M5 15v-4h14v4M12 8v3"/>',
@@ -134,12 +134,10 @@ function drawResearchTree(p, selected) {
     <div class="rt-path"><span class="rt-eyebrow">Defense</span>${nodes[2]}${nodes[3]}</div>
     <div class="rt-merge"><span class="rt-eyebrow">Network</span>${nodes[4]}</div>`;
   const sources = [
-    ['hq', BUILDINGS[F.hq].name, 'Each active headquarters generates 0.2 RP/s.'],
-    ['labs', lab, 'Earn 1 RP/s per station, or 1.5 when linked to another station within 360.'],
-    ['rocks', 'Research asteroids', 'Keep an active station within 225 of a violet asteroid for 0.8 RP/s. Contested sites pay neither side.']
+    ['labs', lab, 'Only labs generate research. Your best lab earns 1.75 RP/s, or 2.5 when linked within 360. The next two add 0.25 each.'],
   ];
   $('rtSources').innerHTML = sources.map(([key, name, note]) =>
-    `<div>${researchMark(key)}<b>${name}</b><strong>+${p.rpSources[key].toFixed(1)}</strong><p>${note}</p></div>`).join('');
+    `<div>${researchMark(key)}<b>${name}</b><strong>+${Number(p.rpSources[key].toFixed(2))}</strong><p>${note}</p></div>`).join('');
   inspectResearch(p, selected || first.id);
 }
 
