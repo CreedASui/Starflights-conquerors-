@@ -85,6 +85,11 @@ function installOptics(scenePass,msaa){
       float raw=texture2D(depthMap,p).r;
       float depth=distanceAt(raw);
       vec3 rgb=texture2D(tDiffuse,p).rgb;
+      // History already contains contact shadows and scattering. Compute
+      // these once on the new frame, before blending in the previous one.
+      float shade=occlusion&&depth<7500.?contact(p,depth):1.;
+      vec3 fog=star.w>0.?scatter(p,depth):vec3(0.);
+      rgb=rgb*shade+fog;
       if(reuse){
         vec4 clip=reprojection*vec4(p*2.-1.,raw*2.-1.,1.);
         vec3 prev=clip.xyz/clip.w*.5+.5;
@@ -94,15 +99,16 @@ function installOptics(scenePass,msaa){
           vec3 lo=rgb,hi=rgb;
           for(int i=0;i<4;i++){
             vec2 d=i==0?vec2(1,0):i==1?vec2(0,1):i==2?vec2(-1,0):vec2(0,-1);
-            vec3 c=texture2D(tDiffuse,p+pixel*d).rgb;
+            vec3 c=texture2D(tDiffuse,p+pixel*d).rgb*shade+fog;
             lo=min(lo,c);hi=max(hi,c);
           }
           vec3 saved=clamp(old.rgb,lo,hi);
-          rgb=mix(rgb,saved,.77/(1.+2.5*length(rgb-saved)));
+          float change=length(rgb-saved)/(.12+length(rgb)+length(saved));
+          float confidence=(1.-smoothstep(.002,.016,diff))*(1.-smoothstep(.06,.42,change));
+          rgb=mix(rgb,saved,.76*confidence);
         }
       }
-      if(occlusion&&depth<7500.)rgb*=contact(p,depth);
-      if(star.w>0.)rgb+=scatter(p,depth);
+
       gl_FragColor=vec4(rgb,log2(depth));
     }`
   });

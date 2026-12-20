@@ -169,7 +169,7 @@ function applyQuality() {
     setLightPools();
     if (setShadows()) touchMaterials();
     setSmooth(); setSky(); setHaze();
-    if (library.titanium) { library.titanium.anisotropy = Math.min(Q.aniso, renderer.capabilities.getMaxAnisotropy()); library.titanium.needsUpdate = true; }
+    refreshFiltering();
     if (conduits && typeof G !== 'undefined' && G) conduits.reset();
     resize();                                      // overlay pixel ratio and render targets
     compileWarm();
@@ -280,30 +280,40 @@ function loadScript(name) {
 }
 // The last step of every frame: black-hole lens, film curve. Shared by the bloom and the plain pipeline.
 const finishShader = () => ({
-  uniforms: { tDiffuse: {value:null}, lens:{value:new THREE.Vector3()}, ratio:{value:1}, texel:{value:new THREE.Vector2(1/128,1/96)}, gain:{value:LIGHTING.exposure} },
+  uniforms: { sharpness:{value:settings.sharpness}, tDiffuse: {value:null}, lens:{value:new THREE.Vector3()}, ratio:{value:1}, texel:{value:new THREE.Vector2(1/128,1/96)}, gain:{value:LIGHTING.exposure} },
   vertexShader: 'varying vec2 v; void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader: `varying vec2 v; uniform sampler2D tDiffuse; uniform vec3 lens; uniform float ratio,gain; uniform vec2 texel;
+  fragmentShader: `varying vec2 v; uniform sampler2D tDiffuse; uniform vec3 lens; uniform float ratio,gain,sharpness; uniform vec2 texel;
   void main(){
     vec2 d=v-lens.xy;
     float r=length(d*vec2(ratio,1.))/max(.00001,lens.z);
     // the bend ends at 2 core radii: rings, bars and mouse picking are not bent, so ships must stay put
     float bend=smoothstep(.87,1.18,r)*(1.-smoothstep(1.1,2.,r));
     vec2 uv=v+d*(.52*bend/max(r,1.));
-    // Recover low-contrast panel lines in the existing composite pass.
-    // Limit the correction around bright exhaust and dark space to avoid halos.
-    vec3 c=texture2D(tDiffuse,uv).rgb;
-    vec3 avg=.25*(texture2D(tDiffuse,uv+vec2(texel.x,0.)).rgb+
-                   texture2D(tDiffuse,uv-vec2(texel.x,0.)).rgb+
-                   texture2D(tDiffuse,uv+vec2(0.,texel.y)).rgb+
-                   texture2D(tDiffuse,uv-vec2(0.,texel.y)).rgb);
-    float luma=dot(c,vec3(.2126,.7152,.0722));
-    float contrast=abs(luma-dot(avg,vec3(.2126,.7152,.0722)));
-    float amount=.54*smoothstep(.008,.08,luma)*(1.-smoothstep(.25,1.2,contrast));
-    c=(c+clamp((c-avg)*amount,-.19*c,.24*c))*gain;
+    // Sharpen luminance only. Bound each correction using the local range
+    // so hull edges, stars and coloured lights don't grow dark outlines.
+    vec3 c=max(vec3(0.),texture2D(tDiffuse,uv).rgb);
+    if(sharpness>0.){
+      vec3 l=vec3(.2126,.7152,.0722);
+      float y=dot(c,l);
+      float a=dot(l,texture2D(tDiffuse,uv+vec2(texel.x,0.)).rgb);
+      float b=dot(l,texture2D(tDiffuse,uv-vec2(texel.x,0.)).rgb);
+      float e=dot(l,texture2D(tDiffuse,uv+vec2(0.,texel.y)).rgb);
+      float f=dot(l,texture2D(tDiffuse,uv-vec2(0.,texel.y)).rgb);
+      float lo=min(y,min(min(a,b),min(e,f))),hi=max(y,max(max(a,b),max(e,f)));
+      float span=hi-lo, contrast=span/(hi+.04);
+      float weight=sharpness*smoothstep(.004,.045,y)*(1.32-.99*smoothstep(.36,.93,contrast));
+      float delta=weight*(y-.25*(a+b+e+f));
+      float limit=min(.28*y,.18*span);
+      c*=1.+clamp(delta,-limit,limit)/max(.0001,y);
+    }
+    c*=gain;
     float falloff=dot(v-.5,v-.5);
     c*=1.-.45*falloff;
     c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
-    gl_FragColor=linearToOutputTexel(vec4(clamp(c,0.,1.),1.));
+    vec3 display=linearToOutputTexel(vec4(clamp(c,0.,1.),1.)).rgb;
+    // Static sub-code-value dither keeps nebula gradients smooth during pauses.
+    float noise=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    gl_FragColor=vec4(display+(noise-.5)/255.,1.);
   }`
 });
 async function initBloom() {
@@ -366,7 +376,9 @@ function makeSmoothTarget(n) {
 function scalePipeline(force) {
   if (!renderer || (!composer && !plain) || !VW) return;
   const auto = settings.quality === 'auto' ? autoState.scale : 1;
-  const scale = Math.min(window.devicePixelRatio || 1, 1.5, Q.maxW / VW, Q.maxH / VH) * Q.scale * settings.resolution * auto;
+  const base = Math.min(window.devicePixelRatio || 1, 1.5, Q.maxW / VW, Q.maxH / VH);
+  const limit=renderer.capabilities.maxTextureSize;
+  const scale=Math.min(base*Q.scale*settings.resolution*auto,limit/VW,limit/VH);
   const w = Math.max(32, Math.round(VW * scale)), h = Math.max(32, Math.round(VH * scale));
   if (!force && w === pipeW && h === pipeH) return;
   pipeW = w; pipeH = h; surfaceLevel.value = Q.detail;
@@ -390,6 +402,7 @@ function sceneTarget() { return composer ? optics.color : plain ? plain.target :
 function present() {
   if (contextLost) return;
   if (!composer && !plain) {renderer.render(scene,camera3);return;}        // WebGL 1 only: straight to the screen
+  finishPass.uniforms.sharpness.value=settings.sharpness;
   const old = renderer.toneMapping;
   renderer.toneMapping = THREE.NoToneMapping;
   try {
@@ -852,11 +865,13 @@ function prominence(hue=44,seed=0){
       vec2 noise=texture2D(gas,dir*.72+phase+h*.35-time*.019).rg;
       float ray=texture2D(gas,dir*4.+noise*.24-time*.032).r;
       float a=atan(p.y,p.x)*1.9098593+phase+time*.036;
-      float wave=.5+.5*sin(floor(a)*31.4159265/6.+phase+time*.68);
-      float arc=length(vec2((fract(a)-.5)*.54,h+.035))-.226*wave+.046*(noise.r-.5);
+      float sector=floor(a)*.5235987756;
+      float wave=.54+.46*sin(sector*5.+phase+time*.68+1.75*sin(sector*3.+phase));
+      wave*=.82+.18*cos(sector*2.+phase);
+      float arc=length(vec2((fract(a)-.5)*.54,h+.035))-.238*wave+.084*(noise.r-.5)+.021*(ray-.5);
       float loop=exp(-abs(arc)*74.)*wave*wave*(.3+ray)*smoothstep(.0,.04,h);
       float fire=exp(-h*(12.+24.*noise.g))*(.22+2.*ray*ray);
-      gl_FragColor=vec4((tint+.24)*(fire+loop*1.9),1.);
+      gl_FragColor=vec4((tint+.24)*(fire+loop*(.88+ray)),1.);
     }`});
 }
 // The high orbit layer has no collision, light sources, minimap markers or simulation entities.
@@ -1065,13 +1080,14 @@ function finishSurface(mesh, rock, living, caravan, feeler=false) {
       float grit=ridges(localPos*14.+bed);
       float grain=mix(.5,ridges(localPos*48.),1.-smoothstep(.01,.046,footprint));
       float fault=abs(bed+.26*grit-.63);
-      float crack=(1.-smoothstep(.006,.033+footprint*.22,fault))*closeUp;
+      float crack=(1.-smoothstep(.006,.033+footprint*.22,fault))*closeUp*smoothstep(.16,.6,grit);
       float band=.5+.5*sin(localPos.y*32.+bed*13.+grit*3.);
       vec3 cell=localPos*3.6;
       vec3 center=vec3(grainHash(floor(cell)),grainHash(floor(cell)+4.),grainHash(floor(cell)-7.));
-      float dist=length(fract(cell)-.32-.36*center)+.045*(grit-.5);
+      float dist=length(fract(cell)-.32-.36*center)+.093*(grit-.5);
+      dist*=1.+.82*center.y;
       float bowl=(1.-smoothstep(.08,.235,dist))*closeUp;
-      float lip=(1.-smoothstep(.005,.058,abs(dist-.225)))*closeUp;
+      float lip=(1.-smoothstep(.005,.058,abs(dist-.225)))*closeUp*(.42+.58*grain);
       float relief=.42*bed+.22*grit+.13*grain+.05*band*closeUp-.15*crack-.21*bowl+.094*lip;
       vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
       vec3 u=cross(dy,normal),v=cross(normal,dx);
@@ -1080,6 +1096,14 @@ function finishSurface(mesh, rock, living, caravan, feeler=false) {
       diffuseColor.rgb*=mix(vec3(.68,.74,.84),vec3(1.32,1.16,.98),bed);
       diffuseColor.rgb*=max(.21,.36+1.48*relief-.32*crack-.22*bowl+.27*lip);
       roughnessFactor=clamp(.97-.31*grain-.14*lip,.47,1.);
+      // Exposed veins catch oblique light, leaving the surrounding stone matte.
+      float ore=smoothstep(.06,.29,diffuseColor.r-diffuseColor.b);
+      float ice=smoothstep(.14,.43,diffuseColor.b-diffuseColor.r);
+      float mineral=max(ore,ice);
+      float glint=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
+      roughnessFactor=mix(roughnessFactor,.24+.19*grain,mineral);
+      metalnessFactor=mix(metalnessFactor,.63,ore);
+      totalEmissiveRadiance+=ice*vec3(.025,.46,.78)*(.09+.6*glint+.24*lip);
     `:living?`
       // Wet elastic tissue, darker branching seams and drier mineral teeth.
       float tissue=ridges(localPos*6.);
@@ -1863,6 +1887,18 @@ function drawScene() {
   // The shadow box follows the camera in steps, and the shadow map is redrawn only when the game clock moved
   // (everything that casts a shadow is posed from the clock) or the box did.
   const ss=shadowStamp;
+  // Quantized zoom bands keep the shadow projection still between steps.
+  // Allow extra room for the far edge of the tilted camera and offscreen casters.
+  if(renderer.shadowMap.enabled){
+    const halfWidth=camera3.position.y/Math.sin(LIGHTING.camTilt)*viewTan*Math.max(camera3.aspect,1.3);
+    const span=Math.min(1350,Math.ceil((halfWidth*1.46+175)/96)*96);
+    if(ss.span!==span){
+      ss.span=span;ss.time=-1;
+      Object.assign(sun.shadow.camera,{left:-span,right:span,top:span,bottom:-span});
+      sun.shadow.camera.updateProjectionMatrix();
+      sun.shadow.normalBias=.55*Math.sqrt(span/1350);
+    }
+  }
   if(ss.g!==G || Math.abs(cam.x-ss.x)+Math.abs(cam.y-ss.y)>40){ss.g=G;ss.x=cam.x;ss.y=cam.y;ss.time=-1;}
   sun.target.position.set(ss.x,0,ss.y);
   sun.position.set(LIGHTING.sunDir[0],LIGHTING.sunDir[1],LIGHTING.sunDir[2]).multiplyScalar(2100).add(sun.target.position);

@@ -43,6 +43,16 @@ function surfaceTile(data,compressed){
   return tex;
 }
 const hullTiles={},surfaceLevel={value:1},prismLight={value:null};
+function refreshFiltering(){
+  const level=Math.min(Q.aniso,renderer.capabilities.getMaxAnisotropy());
+  function apply(tex){
+    if(tex&&tex.anisotropy!==level){tex.anisotropy=level;tex.needsUpdate=true;}
+  }
+  apply(library.titanium);
+  for(const tiles of Object.values(hullTiles)){
+    for(const key of ['relief','finish','pigment'])apply(tiles[key].value);
+  }
+}
 function queueSurfaces(job){
   const bc=renderer.extensions.has('WEBGL_compressed_texture_s3tc');
   for(const f of ['charter','marrow','caravan']){
@@ -53,7 +63,7 @@ function queueSurfaces(job){
         const response=await fetch('assets/surfaces/'+f+'-'+type+'.ktx2');
         if(!response.ok)throw Error(response.status);
         const tex=surfaceTile(await response.arrayBuffer(),bc);
-        tex.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
+        tex.anisotropy=Math.min(Q.aniso,renderer.capabilities.getMaxAnisotropy());
         renderer.initTexture(tex);
         tiles[type].value=tex;
         tiles.ready.value=!!(tiles.relief.value&&tiles.finish.value&&tiles.pigment.value);
@@ -237,6 +247,12 @@ function coatShader(s,key){
       vec3 tv=cross(dy2,normal)*s2.y+cross(normal,dx2)*t2.y;
       normal=normalize(normal+(tu*cut.x+tv*cut.y)*inversesqrt(max(1.e-12,max(dot(tu,tu),dot(tv,tv))))*.29*micro);
     }
+    // Filter subpixel highlights without blurring the underlying colour.
+    vec3 nx=dFdx(normal),ny=dFdy(normal);
+    float variance=min(.14,.16*(dot(nx,nx)+dot(ny,ny)));
+    roughnessFactor=sqrt(min(1.,roughnessFactor*roughnessFactor+variance));
+    float coatRim=pow(edge,3.)*closeUp;
+    totalEmissiveRadiance+=coatRim*${key==='marrow'?'vec3(.19,.027,.036)':key==='caravan'?'vec3(.065,.21,.23)':'vec3(.088,.137,.19)'};
     if(wounds>.01){
       float field=ridges(localPos*5.37)+.21*ridges(localPos*19.);
       float burnt=1.-smoothstep(.11+wounds*.38,.22+wounds*.38,field);

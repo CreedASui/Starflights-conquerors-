@@ -1,12 +1,14 @@
 'use strict';
 
-const defaults={quality:'auto', resolution:1, bloom:true, fpsCap:0, showFps:false, motion:'system', scroll:1, edge:true, volume:.32, music:.38};
+const defaults={quality:'auto', resolution:1, sharpness:.65, bloom:true, fpsCap:0, showFps:false, motion:'system', scroll:1, edge:true, volume:.32, music:.38};
 const settings={...defaults};
 const preferenceKey='starflight.settings.v1';
 try {
   const saved=JSON.parse(localStorage.getItem(preferenceKey)||'{}');
   for(const key in defaults)if(typeof saved[key]===typeof defaults[key])settings[key]=saved[key];
 } catch {} // Private browsing may restrict storage.
+if(![.5,.7,.85,1,1.25].includes(settings.resolution))settings.resolution=1;
+settings.sharpness=Math.min(1,Math.max(0,settings.sharpness));
 const systemMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 if(typeof QUALITY!=='undefined' && settings.quality!=='auto' && !QUALITY[settings.quality])settings.quality=defaults.quality;
 // Read by every animated ship each frame, so it is a plain value: applySettings keeps it current.
@@ -108,12 +110,13 @@ function initFrontMenu(){
       </select></label>
       <p id="gpuNote" role="status"></p>
       <label>Render resolution<select id="resolution">
-        <option value="1">Full</option><option value="0.85">85%</option><option value="0.7">70%</option><option value="0.5">50%</option>
+        <option value="1.25">125% · Fine</option><option value="1">100%</option><option value="0.85">85%</option><option value="0.7">70%</option><option value="0.5">50%</option>
       </select></label>
       <label>Motion<select id="motion"><option value="system">System</option><option value="full">Full</option><option value="reduced">Reduced</option></select></label>
       <button id="fullscreen">Enter fullscreen</button>
       </div>
       <div id="effectOptions" hidden>
+      <label>Sharpness<input type="range" id="sharpness" min="0" max="1" step=".05"><output for="sharpness"></output></label>
       <label>Light bloom<input id="bloom" type="checkbox"></label>
       <label>Frame rate limit<select id="fpsCap">
         <option value="0">Off</option><option value="30">30 fps</option><option value="60">60 fps</option><option value="120">120 fps</option><option value="144">144 fps</option>
@@ -202,6 +205,12 @@ function initFrontMenu(){
     const input=$(key);
     input.oninput=()=>{
       settings[key]=input.type==='checkbox'?input.checked:typeof defaults[key]==='number'?Number(input.value):input.value;
+      if(key==='sharpness'){
+        input.nextElementSibling.value=Math.round(settings.sharpness*100)+'%';
+        renderDirty=true;
+        $('saveStatus').textContent=saveSettings()?'Saved on this device':'Applies to this session only';
+        return;
+      }
       persist();
     };
   }

@@ -79,3 +79,32 @@ test('Marrow swim with individually posed lashes and never leave engine wakes',(
     env.reducedMotion.matches=false;
   }
 });
+
+test('hull filtering follows live preset changes, hardware limits and pending loads',()=>{
+  const env=vm.createContext({THREE,Q:{aniso:16},library:{titanium:new THREE.Texture()},
+    renderer:{capabilities:{getMaxAnisotropy:()=>8}}});
+  vm.runInContext(read('js/surfaces.js').toString(),env);
+  const layer=vm.runInContext('hullTiles.marrow={relief:{value:new THREE.Texture()},finish:{value:null},pigment:{value:new THREE.Texture()}}',env);
+  env.refreshFiltering();
+  for(const map of [layer.relief.value,layer.pigment.value,env.library.titanium]){
+    assert.equal(map.anisotropy,8);assert.equal(map.version,1);
+  }
+  env.refreshFiltering();
+  assert.equal(layer.relief.value.version,1);
+  layer.finish.value=new THREE.Texture();
+  env.Q.aniso=1;
+  env.refreshFiltering();
+  assert.equal(layer.relief.value.anisotropy,1);
+  assert.equal(layer.finish.value.anisotropy,1);
+});
+
+test('sharpness and fine resolution survive loading preferences within safe bounds',()=>{
+  const menu=read('js/menu.js').toString();
+  const load=values=>vm.runInNewContext(menu.slice(0,menu.indexOf('const systemMotion'))+'settings',
+    {localStorage:{getItem:()=>JSON.stringify(values)}});
+  assert.equal(load({}).sharpness,.65);
+  assert.equal(load({sharpness:0}).sharpness,0);
+  assert.equal(load({sharpness:5}).sharpness,1);
+  assert.equal(load({resolution:1.25}).resolution,1.25);
+  assert.equal(load({resolution:25}).resolution,1);
+});
