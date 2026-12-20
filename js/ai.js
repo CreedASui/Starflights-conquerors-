@@ -360,11 +360,11 @@ function aiBuildMarrow(p, c) {
   // what a Grub should grow next: [station, asteroid]
   const plan = () => {
     const can = t => canAfford(p, BUILDINGS[t].cost) && (!BUILDINGS[t].requires || hasBuilding(p.id, BUILDINGS[t].requires));
-    const spot = () => nearHive(null, 800) || nearHive(null, 1400);
+    const spot = () => nearHive('basalt', 525) || nearHive(null, 800) || nearHive(null, 1400);
     if (!hqs.length && !count('heartrock')) return can('heartrock') ? ['heartrock', free(home, 'ore', 3000)] : ['save'];
     if (cradles < 1 && bores >= 4 && spot()) return can('cradle') ? ['cradle', spot()] : ['save'];
     const low = sup.cap - sup.used <= 3 && sup.cap < MAX_SUPPLY;
-    const rock = (cradles && bores % 4 === 3 ? nearHive('crystal', 800) : null) || nearHive('ore', 800) || nearHive(null, 800) || (low ? nearHive(null, 1400) : null);
+    const rock = (cradles && bores % 4 === 3 ? nearHive('crystal', 800) : null) || nearHive('ore', 800) || nearHive('crystal', 800) || (low ? nearHive('ore', 1400) : null);
     if(cradles && bores>=5 && p.res.iridium<48 &&
        !blds.some(b=>b.type==='bore' && getEnt(b.host)?.type==='iridium') &&
        !workers.some(w=>getEnt(w.order?.host)?.type==='iridium')){

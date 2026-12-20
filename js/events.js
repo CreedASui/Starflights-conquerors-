@@ -65,7 +65,7 @@ const EVENT_IMPL = {
           if (d < C.pull) { const s = C.pullSpeed * (1 - d / C.pull) * dt; e.x += dx / d * s; e.y += dy / d * s; }
         } else if (e.kind === 'building') {
           if (d < C.burnR + e.r) damage(e, C.burn * dt / takenMult(e), null, true);   // gravity ignores shields
-        } else if (d < C.capture && !e.host && !e.held && !e.ember && e.type !== 'iridium') {      // a sun keeps its ember rocks; iridium veins stay put
+        } else if (d < C.capture && !e.host && !e.held && !e.ember && e.type !== 'basalt' && e.type !== 'iridium') {      // a sun keeps its ember rocks; iridium veins stay put
           if (e.amount < C.swallowBelow || e.type === 'wreck') { kill(e); addFx('ring', e.x, e.y, { size: 20, life: 0.4, color: '#c06bff', shrink: true }); }
           else { e.held = true; e.orbA = Math.atan2(e.y - ev.y, e.x - ev.x); ev.rocks.push(e.id); }
         }
@@ -282,14 +282,14 @@ const EVENT_IMPL = {
         const x = 300 + R() * (G.size - 600), y = 300 + R() * (G.size - 600);
         let best = null, bd = 900;
         for (const a of G.ents) {
-          if (a.kind !== 'asteroid' || a.held || a.type === 'iridium' || a.def.gives) continue;
+          if (a.kind !== 'asteroid' || a.held || a.type === 'basalt' || a.type === 'iridium' || a.def.gives) continue;
           const d = Math.hypot(a.x - x, a.y - y); if (d < bd) { bd = d; best = a; }
         }
         if (!best || !farFromStarts(best.x, best.y, 900)) continue;
         const score=near(best.x,best.y,EVENTS.surge.radius).reduce((n,e)=>{
           if(dist(best,e)>EVENTS.surge.radius)return n;
           if(e.type==='bore'||e.order?.type==='harvest')return n+10;
-          return n+(e.kind==='asteroid'&&!e.def.gives&&e.type!=='iridium'?1:0);
+          return n+(e.kind==='asteroid'&&!e.def.gives&&e.type!=='basalt'&&e.type!=='iridium'?1:0);
         },R()*4);
         if(score>high){high=score;ev.x=best.x;ev.y=best.y;}
       }
@@ -298,7 +298,7 @@ const EVENT_IMPL = {
     start(ev) {
       const C = EVENTS.surge;
       ev.t = C.dur;
-      for (const a of G.ents) if (a.kind === 'asteroid' && !a.def.gives && !a.held && a.type !== 'iridium' && Math.hypot(a.x - ev.x, a.y - ev.y) <= C.radius) a.surgeUntil = Math.max(a.surgeUntil||0,G.time+C.dur);
+      for (const a of G.ents) if (a.kind === 'asteroid' && !a.def.gives && !a.held && a.type !== 'basalt' && a.type !== 'iridium' && Math.hypot(a.x - ev.x, a.y - ev.y) <= C.radius) a.surgeUntil = Math.max(a.surgeUntil||0,G.time+C.dur);
     },
     tick() {},
   },

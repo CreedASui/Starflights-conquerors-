@@ -138,11 +138,47 @@ function newGame(opts) {
   seedIridium();
   rebuildGrid();
   if(typeof initFrontier==="function")initFrontier();
+  seedBasalt(val('basalt'));
   return G;
 }
 
+// Basalt shelves have a separate random stream. Keep home fields, the routes
+// from headquarters to deposits, and a capital-sized pass through each arc clear.
+function seedBasalt(density){
+  if(!density)return;
+  const R=makeRng(G.seed+93171),S=G.size,placed=[];
+  function add(x,y,r,home){
+    if(!inMap(x,y,120)||G.suns.some(s=>dist(s,{x,y})<SUN.ring+130))return;
+    if(G.starts.some(s=>s!==home&&dist(s,{x,y})<750))return;
+    if(near(x,y,210).some(a=>dist(a,{x,y})<a.r+r+(a.type==='basalt'?11:104)))return;
+    if(home&&near(home.x,home.y,800).some(a=>a.kind==='asteroid'&&
+      segDist(x,y,home.x,home.y,a.x,a.y)<r+72))return;
+    const a=spawn('asteroid','basalt',-1,x,y,R);
+    a.r=r;a.hp=a.maxHp=4*r;a.spin*=.14;placed.push(a);indexEntity(a);
+  }
+  for(const s of G.starts){
+    const start=placed.length,phase=R()*6.28;
+    for(let i=0;i<56&&placed.length-start<3;i++){
+      const t=phase+i*2.4,d=330+R()*165;
+      const x=s.x+d*Math.cos(t),y=s.y+d*Math.sin(t);
+      if(!placed.slice(start).some(a=>dist(a,{x,y})<215))add(x,y,31,s);
+    }
+  }
+  const count=Math.ceil(S*S*density/1550000);
+  for(let i=0;i<count;i++){
+    const x=460+R()*(S-920),y=460+R()*(S-920),angle=R()*Math.PI;
+    const bend=(R()-.5)*.0028,span=3+Math.floor(R()*3);
+    if(near(x,y,510).some(a=>a.type==='basalt'&&dist(a,{x,y})<510))continue;
+    for(let j=-span;j<=span;j++){
+      if(j===0||j===1)continue;
+      const u=j*100,v=bend*u*u+(R()-.5)*24;
+      add(x+u*Math.cos(angle)-v*Math.sin(angle),y+u*Math.sin(angle)+v*Math.cos(angle),27+Math.floor(R()*16));
+    }
+  }
+}
+
 // Reserve one small, visible seam per player. Richer seams are contested
-// expansion targets. This runs after terrain, research sites and initial orders.
+// expansion targets. This runs after terrain and initial orders.
 function seedIridium() {
   const rand=makeRng(G.seed+77077), placed=[];
   function clear(x,y){
@@ -188,19 +224,19 @@ function asteroidArc(cx, cy, facing, radius, nOre, nCrystal, R) {
   }
 }
 
-function spawn(kind, type, owner, x, y) {
+function spawn(kind, type, owner, x, y, random=G.rand) {
   const def = kind === 'unit' ? UNITS[type] : kind === 'building' ? BUILDINGS[type] : ASTEROIDS[type];
   const e = {
     id: G.nextId++, kind, type, owner, x, y, def, r: def.radius, hp: def.hp || 1, maxHp: def.hp || 1,
-    angle: G.rand() * 6.28, dead: false, cd: 0, lastHit: -99,
+    angle: random() * 6.28, dead: false, cd: 0, lastHit: -99,
     abReady: {}, offUntil: 0, hasteUntil: 0, guardUntil: 0, switchT: 0, powered: true,
   };
   if (kind === 'unit') {setUnitFields(e);if(def.supreme)e.launchedAt=G.time;}
   else if (kind === 'building') { setBuildingFields(e, false); G.drops = null; }
   else {
     e.amount = e.maxAmount = Math.round(def.amount * (G.rich || 1));
-    e.shape = []; for (let i = 0; i < 10; i++) e.shape.push(0.75 + G.rand() * 0.35);
-    e.spin = (G.rand() - 0.5) * 0.1;
+    e.shape = []; for (let i = 0; i < 10; i++) e.shape.push(0.75 + random() * 0.35);
+    e.spin = (random() - 0.5) * 0.1;
   }
   G.ents.push(e); G.byId.set(e.id, e);
   return e;
@@ -220,12 +256,13 @@ const GRID = 160;
 const gkey = (cx, cy) => (cx + 4) * 4096 + (cy + 4);
 function rebuildGrid() {
   for (const a of G.grid.values()) a.length = 0;      // keep the cell arrays: no garbage every step
-  for (const e of G.ents) {
-    if (e.dead) continue;
-    const k = gkey(Math.floor(e.x / GRID), Math.floor(e.y / GRID));
-    let a = G.grid.get(k); if (!a) G.grid.set(k, a = []);
-    a.push(e);
-  }
+  for(const e of G.ents)if(!e.dead)indexEntity(e);
+}
+function indexEntity(e){
+  const k=gkey(Math.floor(e.x/GRID),Math.floor(e.y/GRID));
+  let cell=G.grid.get(k);
+  if(!cell)G.grid.set(k,cell=[]);
+  cell.push(e);
 }
 // `out`: an optional scratch array to fill instead of a new one (only for callers that never call near() with the same
 // array again while they are still walking it)
@@ -267,8 +304,9 @@ function say(text) { G.messages.push({ text, time: G.time }); if (G.messages.len
 
 /* ---- asteroids: who may mine or burrow ---- */
 const isScrap = e => e.type === 'wreck' || e.type === 'hulk';
-const minable = a => !a.host && !a.held && !(a.coolUntil > G.time);
-const canHost = a => minable(a) && a.type !== 'wreck';
+const bareRock = a => a.type==='basalt' && !a.host && !a.dead;
+const minable = a => a.type!=='basalt' && !a.host && !a.held && !(a.coolUntil > G.time);
+const canHost = a => bareRock(a) || (minable(a) && a.type !== 'wreck');
 function hostAt(x, y) {                       // the free asteroid under a point, for burrowing
   let best = null, bd = Infinity;
   for (const a of near(x, y, 80)) {
@@ -313,6 +351,7 @@ function placeError(btype, x, y, pid, self) {   // self: the builder being order
   if (d.needsHost) {
     const a = hostAt(x, y);
     if (!a || (pid === G.human && !G.revealAll && !G.fog.explored[fogIndex(a.x, a.y)])) return 'Must be grown inside a free asteroid';
+    if (bareRock(a)&&d.yield)return 'Barren rock · choose a permanent station instead of a Bore';
     if (a.type==='iridium' && btype!=='bore') return 'Only a Bore can extract iridium';
     if (G.ents.some(e => e.kind === 'unit' && e !== self && !e.dead && e.order && e.order.type === 'build' && e.order.host === a.id)) return 'That asteroid is already claimed';
     if (d.needsSun) return sunError(btype, a.x, a.y, self);
@@ -855,7 +894,14 @@ function shieldFor(t) {
   return best;
 }
 function damage(t, amt, src, pierce, impact=src) {
-  if (t.dead || t.kind === 'asteroid') return;
+  if(t.dead)return;
+  if(t.kind==='asteroid'){
+    if(!bareRock(t))return;
+    t.hp-=amt;t.lastHit=G.time;
+    if(t.hp<=0)kill(t);
+    else addFx('spark',t.x,t.y,{life:.22,color:'#bed4ee'});
+    return;  // no lifesteal or kill credit from terrain
+  }
   const sh = pierce ? null : shieldFor(t);
   if (sh) {
     let layers=0;
@@ -896,6 +942,10 @@ function kill(e, mode) {
   if (e.dead) return;
   e.dead = true; G.byId.delete(e.id);
   if (e.kind === 'asteroid') {
+    if(e.type==='basalt'&&mode!=='quiet'){
+      addFx('explosion',e.x,e.y,{size:e.r,life:.55});
+      addFx('breakup',e.x,e.y,{size:e.r,life:1.35});
+    }
     const b = e.host && getEnt(e.host);
     if (b) { b.host = null; b.husk = true; }
     return;
@@ -942,6 +992,7 @@ function applyBlast(b) {
     if(a.kind==='asteroid'&&!a.host&&!a.ember&&dist(a,b)<b.r){b.origin.hp=Math.min(b.origin.maxHp,b.origin.hp+350);kill(a);}
   }
   for (const e of near(b.x, b.y, b.r + 80)) {
+    if(bareRock(e)&&b.owner>=0&&dist(e,b)<=b.r+e.r*.5)damage(e,b.dmg,null);
     if (e.kind === 'asteroid' || e.owner === b.owner) continue;
     if (dist(e, b) > b.r + e.r * 0.5) continue;
     damage(e, b.dmg * (e.kind === 'building' ? (b.vsStation || 1) : 1), null);
@@ -1016,7 +1067,7 @@ function updateUnit(u, dt) {
     }
     case 'attack': {
       const t = getEnt(o.target);
-      if (!t || !d.dmg || hiddenFrom(t, u)) { u.order = null; break; }       // a target that hides is lost
+      if (!t || !d.dmg || (t.type==='basalt'&&!bareRock(t)) || hiddenFrom(t, u)) { u.order = null; break; }       // a target that hides is lost
       if (o.auto && dist(u, t) - t.r > (u.braced ? rangeOf(u) : d.sight * 1.4)) { u.order = null; break; }
       if (u.braced && !o.auto && !o.dug && !d.braceOnly && dist(u, t) - t.r > rangeOf(u)) { cmdAbility([u], d.ambush ? 'burrow' : 'brace'); break; }   // ordered onto something out of reach: un-brace and go
       engage(u, t, dt);

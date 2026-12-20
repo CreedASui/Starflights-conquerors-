@@ -133,6 +133,10 @@ Grubs burrow into asteroids and grow into stations; the Grub is consumed. Bores 
 
 ## Suns, dust and debris
 
+**Barren ridges** adds curved shelves of blue-grey basalt with passages between them. Choose Off, Sparse, Normal or Dense in map setup. Right-click a free outcrop with armed ships or use attack-move directly on it to open a route. Ships ignore basalt when choosing targets automatically. Destroying it gives no resources or experience.
+
+As Marrow, select a Grub, choose a permanent station and click a free outcrop. This preserves mineral deposits for Bores. An occupied outcrop is protected until the station falls.
+
 - **Suns** sit in neutral space. A sun collector built in the band around a sun gives 1 crystal per second forever.
   Each sun has room for four collectors, shared by all players, so suns are worth fighting over. Ships inside the corona burn.
   - Meridian Charter: **Solar Array** (built by a Miner Drone, needs no power field).

@@ -158,7 +158,7 @@ function leftDown(ev) {
   }
   if (UI.mode && UI.mode.type === 'amove') {
     const t = entityAt(wx, wy), us = selUnits();
-    if (t && t.owner >= 0 && !mine(t)) cmdAttack(us, t); else cmdMove(us, wx, wy, true);
+    if (t && (bareRock(t)||t.owner >= 0 && !mine(t))) cmdAttack(us, t); else cmdMove(us, wx, wy, true);
     ping(wx, wy, '#ff5a4a'); UI.mode = null;
     return;
   }
@@ -192,7 +192,12 @@ function rightClick(wx, wy, fromMinimap) {
   const t = fromMinimap ? null : entityAt(wx, wy);
   if (us.length) {
     const grubs = us.filter(u => u.def.builder && !u.def.carry);
-    if (t && t.kind === 'asteroid' && grubs.length && canHost(t)) {          // Marrow: right-click a rock to grow a Bore in it
+    if(t&&bareRock(t)){
+      const guns=us.filter(u=>u.def.dmg);
+      if(guns.length){cmdAttack(guns,t);ping(t.x,t.y,'#ff9966');}
+      else say(grubs.length?'Choose a permanent building, then select this rock':'Barren rock · attack with armed ships to clear');
+    }
+    else if (t && t.kind === 'asteroid' && grubs.length && canHost(t)) {          // Marrow: right-click a rock to grow a Bore in it
       grubs.sort((a, b) => ((a.order && a.order.type === 'build') - (b.order && b.order.type === 'build')) || (dist(a, t) - dist(b, t)));
       const err = cmdBuild(grubs[0], 'bore', t.x, t.y), rest = us.filter(u => u !== grubs[0]);
       if (err) say(err); else ping(t.x, t.y, '#ffe27a');
@@ -204,7 +209,7 @@ function rightClick(wx, wy, fromMinimap) {
       for (const u of us) { if (u.carry) setOrder(u, { type: 'return' }); else setOrder(u, { type: 'move', x: wx, y: wy }); }
     } else { cmdMove(us, wx, wy, false); ping(wx, wy, '#5dff8a'); }
   } else if (bs.length) {
-    for (const b of bs) if (b.def.produces) b.rally = { x: wx, y: wy, target: t && t.kind === 'asteroid' ? t.id : null };
+    for (const b of bs) if (b.def.produces) b.rally = { x: wx, y: wy, target: t && t.kind === 'asteroid' && t.type!=='basalt' ? t.id : null };
     ping(wx, wy, '#7fd4ff');
   }
 }
@@ -294,7 +299,8 @@ function updateHUD() {
     html = `<div class="name" style="color:${owner ? owner.color : '#ddd'}">${e.def.name}</div>`;
     if (owner) html += `<div class="dim">${owner.name}</div><div>Hull ${Math.ceil(e.hp)} / ${e.maxHp}</div>`;
     if (e.kind === 'asteroid') {
-      html += `<div>${Math.ceil(e.amount)} ${e.def.gives || e.type} remaining</div>`;
+      if(e.type==='basalt')html+='<div>Hull '+Math.ceil(e.hp)+' / '+e.maxHp+'</div>';
+      else html += `<div>${Math.ceil(e.amount)} ${e.def.gives || e.type} remaining</div>`;
       if(e.type==='iridium')html+='<div style="color:#c4ff93">Heavy · 8 Ir &nbsp; Supreme · 32 Ir</div>';
       if (e.host && isVisible(getEnt(e.host)||e)) html += `<div class="dim">Occupied by a station</div>`;
       if (e.coolUntil > G.time) html += `<div class="dim">Too hot to mine for ${Math.ceil(e.coolUntil - G.time)} s</div>`;

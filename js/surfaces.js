@@ -194,6 +194,20 @@ function coatShader(s,key){
       `}
     }
     diffuseColor.rgb*=regionTint;
+    ${key==='marrow'?`
+      totalEmissiveRadiance*=.82;
+      diffuseColor.rgb*=vec3(.86,.82,.94);
+    `:`
+      diffuseColor.rgb*=vec3(.61,.66,.75);
+      if(useTiles&&detailTier>1.5&&closeUp>.12){
+        vec2 weave=panelUV*3.7+vec2(.31,.74);
+        float grit=texture2D(tFinish,weave).r;
+        vec2 etch=texture2D(tRelief,weave).ag-.5;
+        diffuseColor.rgb*=1.+(grit-.5)*.34*closeUp;
+        roughnessFactor=clamp(roughnessFactor+(grit-.5)*.19*closeUp,.16,.84);
+        normal=normalize(normal+vec3(etch,0.)*.16*closeUp);
+      }
+    `}
     if(wounds>.01){
       float field=ridges(localPos*5.37)+.21*ridges(localPos*19.);
       float burnt=1.-smoothstep(.11+wounds*.38,.22+wounds*.38,field);

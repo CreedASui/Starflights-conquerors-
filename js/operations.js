@@ -178,7 +178,7 @@ function stationKit(o,e){
   if(!tier&&!turret&&!e.fit&&!e.mega&&!e.job&&!e.titan&&!e.archive&&!o.userData.kit)return;
   if(!kitParts){
     kitParts={
-      tissue:new THREE.MeshStandardMaterial({color:0x983655,roughness:.31,metalness:.09}),
+      tissue:new THREE.MeshStandardMaterial({color:0x4b142e,roughness:.39,metalness:.09}),
       arc:new THREE.TorusGeometry(1,.042,5,20,.84),claw:new THREE.ConeGeometry(.5,1,9),
       spar:new THREE.BoxGeometry(1,1,1),rim:new THREE.TorusGeometry(1,.033,6,64),
       orb:new THREE.SphereGeometry(1,24,16),hub:new THREE.CylinderGeometry(1,1,.65,12),
@@ -242,7 +242,7 @@ function stationKit(o,e){
       part(pivot,'hub','core',0,0,0,r*.24,r*.22,r*.24);
       group.userData.plates=[];
       for(const side of [-1,1]){
-        const plate=part(group,tint==='charter'?'spar':'orb',tint==='marrow'?'tissue':'alloy',-.14*r,.2*r,side*.39*r,.44*r,.10*r,.13*r);
+        const plate=part(group,tint==='charter'?'spar':'orb',tint==='marrow'?'tissue':'alloy',-.14*r,.2*r,side*.39*r,.36*r,.075*r,.105*r);
         plate.rotation.y=side*.17;group.userData.plates.push(plate);
       }
       for(const side of [-1,1]){

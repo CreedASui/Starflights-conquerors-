@@ -596,8 +596,81 @@ function loadSky() {
 // One of everything a match can draw (every loaded model, every effect material), kept out of the scene. Putting it
 // in for a single frame compiles all shaders against the lights, shadows and targets in use, so nothing compiles mid-match.
 let warmGroup = null;
+// Tapered, ribbed appendages. Each base stays pinned to the carapace while
+// a traveling bend moves down the shaft. One shared mesh for each side.
+const tendrilMeshes=new Map();
+function tendrilMesh(side){
+  if(tendrilMeshes.has(side))return tendrilMeshes.get(side);
+  const pos=[],uv=[],idx=[],rings=32,sides=8;
+  for(let i=0;i<=rings;i++){
+    const u=i/rings,r=(.092*(1-u)**.87+.004)*(1+.12*Math.cos(i*Math.PI));
+    for(let j=0;j<=sides;j++){
+      const a=j*Math.PI*2/sides;
+      pos.push(-u,r*Math.sin(a),r*Math.cos(a));
+      uv.push(u,j/sides);
+      if(i&&j){
+        const k=i*(sides+1)+j,b=k-sides-1;
+        idx.push(b-1,b,k,b-1,k,k-1);
+      }
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();
+  const mat=new THREE.MeshStandardMaterial({color:0x641c39,roughness:.25,metalness:.07,side:THREE.DoubleSide});
+  mat.customProgramCacheKey=()=> 'marrowLash'+side;
+  mat.onBeforeCompile=s=>{
+    s.uniforms.lashClock=marrowClock;
+    s.vertexShader='uniform float lashClock; varying vec2 organUV; varying float flow;\n'+s.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      organUV=uv;
+      float u=uv.x, side=${side.toFixed(1)};
+      float beat=2.8*lashClock+side*1.7;
+      float wave=beat-u*8.;
+      flow=pow(.5+.5*sin(beat*1.55-14.*u),5.);
+      transformed.yz*=1.+.22*flow;
+      transformed.y+=u*(.105*sin(wave*.71)+.08*u);
+      transformed.z+=side*u*(.24+.23*sin(wave)+.08*sin(2.*wave)*u);
+    `);
+    s.fragmentShader='varying vec2 organUV; varying float flow;\n'+s.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      float seam=pow(.5+.5*cos(organUV.y*18.85+sin(organUV.x*17.)),8.);
+      diffuseColor.rgb*=.6+.5*seam+.16*cos(organUV.x*100.);
+      totalEmissiveRadiance+=vec3(.68,.035,.065)*seam*(.13+flow);
+    `);
+  };
+  const mesh=new THREE.Mesh(g,mat);tendrilMeshes.set(side,mesh);return mesh;
+}
+function lashPose(o,e,t,screenRadius){
+  const state=o.userData;
+  if(screenRadius<9){if(state.lashes)for(const arm of state.lashes)arm.visible=false;return;}
+  if(!state.lashes){
+    state.lashes=[];
+    const count=e.def.supreme?4:e.r>=14?3:2;
+    for(let i=0;i<count;i++)for(const side of [-1,1]){
+      const arm=tendrilMesh(side).clone();
+      arm.position.set(-.39*e.r,(.12-.12*i)*e.r,side*e.r*(.16+.104*i));
+      arm.userData={i,side};o.add(arm);state.lashes.push(arm);
+    }
+  }
+  const motion=!reducedMotion.matches,time=motion?t:0,travel=motion&&e.moving;
+  const strike=motion&&e.firedAt!=null?Math.exp(-7*(t-e.firedAt)):0;
+  for(const arm of state.lashes){
+    const {i,side}=arm.userData,phase=e.id*2.4+i*1.94+side*.4;
+    arm.visible=true;
+    const length=e.r*(1.62-.19*i+.11*Math.sin(phase))*(travel?1.13:1);
+    arm.scale.set(length*(1-.17*strike),e.r,e.r);
+    arm.rotation.y=side*(.17*i+(travel?-.06:.1)+.13*Math.sin(time*2.1+phase)+.29*strike);
+    arm.rotation.z=.12*Math.cos(time*1.8+phase);
+  }
+}
+
 function buildWarmGroup() {
   const test = new THREE.Group();
+  for(const side of [-1,1]){
+    const arm=tendrilMesh(side);
+    test.add(new THREE.InstancedMesh(arm.geometry,arm.material,1));
+  }
   // Use the same lights, shadow settings, shaders and vertex formats as a match.
   // Ships, stations and rocks from model files are only ever drawn instanced (part batches, rock batches).
   for (const [type,m] of Object.entries(loadedModels)) {
@@ -643,8 +716,8 @@ function compileWarm(draw=true) {
   scene.add(warmGroup);
   for(const faction of ['charter','caravan','marrow'])weaponBatch(faction).visible=true;   // the munition meshes compile too
   try {
-    for (const key of ['ore_1','crystal_1']) {
-      if(loadedModels[key])for(const {mesh} of rockBatch(key))if(!mesh.count||!mesh.visible){woken.push([mesh,mesh.count,mesh.visible]);mesh.count=1;mesh.visible=true;}
+    for (const key of ['ore_1','crystal_1','basalt_1']) {
+      if(loadedModels[key]||key==='basalt_1')for(const {mesh} of rockBatch(key))if(!mesh.count||!mesh.visible){woken.push([mesh,mesh.count,mesh.visible]);mesh.count=1;mesh.visible=true;}
     }
     // Compile against the live target so HDR and direct rendering use their own shader keys.
     const oldTone=renderer.toneMapping;
@@ -939,7 +1012,14 @@ function finishSurface(mesh, rock, living, caravan) {
       normal=normalize(normal-vec3(dFdx(ridge),dFdy(ridge),0.)*.54);
       float slime=pow(max(0.,dot(normal,normalize(vec3(-.36,.56,.84)))),28.);
       totalEmissiveRadiance*=.49+.31*cells;
-      diffuseColor.rgb*=.79+.18*cells;
+      // Lacquered shell over wine-dark tissue. Fine channels fade before
+      // their width drops below a pixel to prevent shimmer while zooming.
+      float groove=abs(cells-.53+.13*sin(22.*localPos.x+7.*tissue));
+      float vessel=(1.-smoothstep(.004,.028,groove))*(1.-smoothstep(.03,.11,fwidth(groove)));
+      diffuseColor.rgb*=mix(vec3(.69,.67,.72),vec3(.53,.31,.44),flesh)*(.73+.38*cells);
+      diffuseColor.rgb*=1.-.5*vessel;
+      roughnessFactor=mix(roughnessFactor,.14,vessel);
+      totalEmissiveRadiance+=vec3(.31,.008,.045)*vessel*(.12+pulse*pulse);
       totalEmissiveRadiance+=vec3(.3,.017,.007)*flesh*vein*(.3+.7*pulse);
       totalEmissiveRadiance+=vec3(.38,.25,.19)*slime*(.2+flesh);
     `:caravan?`
@@ -1168,12 +1248,27 @@ const flyH = e => e.kind === 'unit' ? 16 + e.r * 0.25 : 0;      // ships hover a
 // Batch the visible transforms by variant, leaving unique wrecks and stations interactive.
 const rockBatches = new Map();
 const rockPose = typeof THREE !== 'undefined' ? new THREE.Object3D() : null;
+// Fractured blue-grey stone with no luminous mineral deposits.
+function basaltModel(key){
+  const phase=Number(key.slice(-1))*2.38;
+  const g=new THREE.IcosahedronGeometry(1,3),v=g.attributes.position;
+  for(let i=0;i<v.count;i++){
+    const x=v.getX(i),y=v.getY(i),z=v.getZ(i);
+    const scale=.92+.095*Math.sin(4*x+phase)*Math.sin(5*z-3*y)+.081*Math.cos(6*y+3*z+phase);
+    v.setXYZ(i,x*scale,.82*y*scale,z*scale*(.93+.08*Math.cos(phase)));
+  }
+  g.computeVertexNormals();
+  const mesh=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0x637186}));
+  finishSurface(mesh,true,false,false);
+  return mesh;
+}
 function rockBatch(key) {
   let group = rockBatches.get(key);
   if (!group) {
     group = [];
-    loadedModels[key].updateMatrixWorld();
-    loadedModels[key].traverse(n => {
+    const model=key.startsWith('basalt_')?basaltModel(key):loadedModels[key];
+    model.updateMatrixWorld();
+    model.traverse(n => {
       if (!n.isMesh) return;
       const mesh = new THREE.InstancedMesh(n.geometry,n.material,256);
       mesh.count=0;
@@ -1196,7 +1291,7 @@ function rootDepth(e){
 function submitRock(e,key){
   const group=rockBatch(key);
   if(!group.length || group[0].mesh.count>=256)return false;
-  const r=e.r*(.6+.4*e.amount/(e.maxAmount||1))*modelScale(e);
+  const r=e.type==='basalt'?e.r:e.r*(.6+.4*e.amount/(e.maxAmount||1))*modelScale(e);
   const depth=rootDepth(e);
   rockPose.position.set(e.x,-depth*r*.41,e.y);
   rockPose.rotation.y=e.held?-(e.orbA||0):e.id*1.7+e.spin*G.time*1.2;
@@ -1256,6 +1351,7 @@ function syncEntities() {
     const view=projectTo(_p,e.x,e.y,flyH(e));
     const pad=(e.r+80)*view.s+40;
     const show=!!view.s&&view.x>=-pad&&view.x<=VW+pad&&view.y>=-pad&&view.y<=VH+pad&&inSight(e);
+    if(show&&e.type==='basalt'&&submitRock(e,'basalt_'+(1+e.id%6)))continue;
     if (show && (e.type==='ore'||e.type==='crystal') && loadedModels[variant(e)] && submitRock(e,variant(e))) continue;
     let o = objs.get(e.id);
     if (o && o.userData.type !== e.type) { if (o.parent) scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
@@ -1325,6 +1421,7 @@ function syncEntities() {
     if(u.legs){u.legs.scale.z=.32+.68*(e.braced?1-change:change);u.legs.visible=e.braced||change>0;}
     for(const n of [u.sails,u.booms]) if(n)n.scale.z=e.kind==='building'?1-.7*change:1+.65*change;
     if(e.kind==='unit') articulate(o,e,t);
+    if(living&&e.kind==='unit')lashPose(o,e,t,view.s*e.r);
     if(u.core && e.armT>0) u.core.scale.multiplyScalar(1.3+.36*Math.sin(t*37));
     if(u.core && e.boostUntil>t)u.core.scale.multiplyScalar(1.32);
     if(u.carry && !e.carry) bursts.push({x:e.x,y:e.y,t,size:22,label:u.carry});
@@ -1546,7 +1643,7 @@ function drawFx(f) {
 }
 
 function drawBars(e, selected) {
-  if (e.kind === 'asteroid') return;
+  if (e.kind === 'asteroid'&&!bareRock(e)) return;
   const p = worldToScreen(e.x, e.y, flyH(e) + e.r * 0.9 + 14); if (!p.s) return;
   const w = clamp(e.r * 2 * p.s, 26, e.def.supreme ? 116 : 84), x = p.x - w / 2;
   let y = p.y - 8;
@@ -2586,7 +2683,7 @@ function setUpFlightDeck() {
     data.style.setProperty('--owner',info.firstElementChild?.style.color || '#84dfff');
     if(e && portrait.dataset.key!==e.type){
       portrait.dataset.key=e.type;
-      portrait.style.backgroundImage='url(assets/icons/'+e.type+'.png)';
+      portrait.style.backgroundImage='url(assets/icons/'+e.type+(e.type==='basalt'?'.svg)':'.png)');
     }
   };
   new MutationObserver(modify).observe(info,{childList:true});
