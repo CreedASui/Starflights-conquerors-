@@ -986,6 +986,7 @@ function syncEntities() {
     }
     o.visible = true;
     updateHullDetail(o,e,view.s*e.r);
+    if(G.front)stationKit(o,e);
     const u = o.userData, t = G.time;
     o.position.set(e.x, e.def.ambush && e.braced ? 4 : flyH(e), e.y);
     if (e.def.ambush) o.scale.y = e.braced ? 0.35 : 1;                                       // a burrowed Lurk lies flat
@@ -1098,7 +1099,8 @@ function syncEffects() {
     const restart=G.fx.find(f=>f.type==='ring' && !f.shrink && f.size===S.radius && f.x===s.x && f.y===s.y);
     uniforms.power.value=up?(.35+.65*f)*(restart?restart.t/restart.life:1):0;
     o.visible=up;
-    if(flash){
+    if(flash&&s.impact)uniforms.hit.value.set(s.impact[0],0,s.impact[1]);
+    else if(flash){
       const impact=G.fx.find(a=>a.type==='spark' && a.color==='#7fd4ff' && Math.abs(Math.hypot(a.x-s.x,a.y-s.y)-S.radius)<2);
       if(impact)uniforms.hit.value.set((impact.x-s.x)/S.radius,0,(impact.y-s.y)/S.radius);
     }
@@ -1375,6 +1377,7 @@ function render() {
       fieldGrid(s,dark); ctx.setLineDash([6, 8]); ctx.stroke(); ctx.setLineDash([]);
     }
   }
+  if(G.front)drawOperations(vis);
   // selection rings, rally lines, weapon ranges
   for (const e of vis) {
     if (!selSet.has(e.id)) continue;
@@ -1442,6 +1445,7 @@ function render() {
 function renderMinimap() {
   const S = mmCv.width, k = S / G.size, c = mmCtx, t = G.time;
   c.fillStyle = '#08131f'; c.fillRect(0, 0, S, S);
+  if(G.front?.hazard){const a=G.front.hazard;c.strokeStyle=a.nova?'#ff934f':'#80caff';c.beginPath();c.arc(a.x*k,a.y*k,a.r*k,0,Math.PI*2);c.stroke();}
   c.strokeStyle='#83bada29'; c.lineWidth=1;
   c.beginPath();
   for(let i=1;i<5;i++){

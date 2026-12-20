@@ -523,3 +523,23 @@ option {background:#0d1a29}
   .cmd:has(.buildTime:not(:empty)) {padding-left:23px;padding-right:3px}
   .cmd .sub .c+.c {margin-left:3px}
 }
+
+/* Fleet operations */
+#opsOpen,#opsPanel{position:fixed;right:20px;top:76px;z-index:12;color:#e8f5ff;border:1px solid #5282a2;background:#08182aee;border-radius:12px;pointer-events:auto;box-shadow:0 8px 24px #0006}
+#opsOpen{padding:10px 15px;font-weight:600}
+#opsOpen.warning{border-color:#ffad62;color:#ffcd88}
+#opsPanel{width:min(340px,94vw);display:flex;flex-direction:column;max-height:calc(100dvh - 100px);overflow:hidden;backdrop-filter:blur(14px)}
+#opsPanel[hidden]{display:none}
+#opsPanel header,#opsPanel nav{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;gap:6px;font-size:17px}
+#opsPanel nav{padding:0 12px 10px;border-bottom:1px solid #385470}
+#opsPanel button{background:#14283c;border:1px solid #37516a;color:#e5f3ff;padding:8px 10px;border-radius:7px;font:600 13px system-ui;text-align:left;flex:1}
+#opsPanel header button{flex:none;font-size:18px;padding:1px 9px}
+#opsPanel button.active,#opsPanel button:hover:enabled{background:#17405a;border-color:#64d7ff;color:#a4edff}
+#opsPanel button:disabled:not(.active){opacity:.66}
+#opsList{overflow:auto;padding:12px;overscroll-behavior:contain}
+#opsList button{display:block;width:100%;margin-bottom:6px}
+#opsList small,#opsList p{display:block;color:#b6cce0;font:12px/1.5 system-ui;margin:4px 0}
+#opsList h4{color:#78deff;margin:10px 0;font-size:13px}
+#opsList .c{margin-right:10px}
+#opsList .ico{display:inline-block;margin-left:4px;width:12px;height:12px}
+@media(max-width:900px){#opsPanel,#opsOpen{right:10px;top:96px}#opsPanel{max-height:calc(100dvh - 105px)}#opsOpen{padding:6px 9px;font-size:11px}}

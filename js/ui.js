@@ -20,7 +20,7 @@ for (const k of ['iridium', 'relic', ...Object.values(BLUEPRINTS).flat(), ...BLU
 
 function initUI() {
   initResearchUI();
-  initProductionUI();
+  initProductionUI();initOperations();
   // Cycle explored seams without changing selection, so a worker can mine immediately.
   let previousVein=null;
   $('findIr').addEventListener('click',()=>{
@@ -37,7 +37,7 @@ function initUI() {
   });
   const cvs = $('game');
   window.addEventListener('mousemove', ev => {
-    UI.mouse.control = !!ev.target.closest?.('button,#minimap,#workshop,input,select,[role="button"]');
+    UI.mouse.control = !!ev.target.closest?.('button,#minimap,#opsPanel,#workshop,input,select,[role="button"]');
     UI.mouse.x = ev.clientX; UI.mouse.y = ev.clientY; UI.mouse.inWindow = true;
     if (G) { const w = screenToWorld(ev.clientX, ev.clientY); UI.mouse.wx = w.x; UI.mouse.wy = w.y; }
     if (UI.drag && Math.hypot(ev.clientX - UI.drag.sx, ev.clientY - UI.drag.sy) > 6) UI.drag.active = true;
@@ -112,6 +112,7 @@ function ping(x, y, color) { addFx('ring', x, y, { size: 22, life: 0.35, color, 
 
 function leftDown(ev) {
   const wx = UI.mouse.wx, wy = UI.mouse.wy;
+  if(UI.mode?.type==='operation'){targetOperation(wx,wy);return;}
   if (UI.mode && UI.mode.type === 'place') {
     const miners = selUnits().filter(u => u.def.builder);
     if (!miners.length) { UI.mode = null; return; }
@@ -244,7 +245,7 @@ function getCard(available) {
 
 function updateHUD() {
   const p = G.players[G.human], s = supply(G.human);
-  updateResearchUI(p);
+  updateResearchUI(p);updateOperations();
   $('ore').textContent = Math.floor(p.res.ore);
   $('iridium').textContent = Math.floor(p.res.iridium||0);
   $('crystal').textContent = Math.floor(p.res.crystal);
@@ -369,6 +370,8 @@ function onKey(ev) {
   UI.keys[ev.key] = true;
   if (!G || ev.repeat && !ev.key.startsWith('Arrow')) return;
   const k = ev.key.toLowerCase();
+  if(k==='f2'){ev.preventDefault();toggleOps();return;}
+  if(k==='escape'&&!$('opsPanel').hidden){toggleOps();return;}
   if (k === 'escape') { if (UI.mode) UI.mode = null; else if(UI.sel.length) UI.sel = []; else pauseMenu(); return; }
   if (k === 'p') { UI.paused = !UI.paused; $('paused').style.display = UI.paused ? 'flex' : 'none'; return; }
   if (k === ' ') {

@@ -1,0 +1,348 @@
+'use strict';
+
+function initOperations(){
+  $('hud').insertAdjacentHTML('beforeend',`
+    <button id="opsOpen" aria-expanded="false" aria-controls="opsPanel">Operations <kbd>F2</kbd></button>
+    <aside id="opsPanel" hidden aria-label="Operations">
+      <header><strong>Operations</strong><button id="opsClose" aria-label="Close operations">×</button></header>
+      <nav><button data-tab="orders">Orders</button><button data-tab="projects">Projects</button><button data-tab="sector">Sector</button></nav>
+      <div id="opsList"></div>
+    </aside>`);
+  $('opsOpen').onclick=$('opsClose').onclick=toggleOps;
+  $('opsPanel').onclick=ev=>{
+    const btn=ev.target.closest('button');
+    if(!btn||!G)return;
+    if(btn.dataset.tab){UI.opsTab=btn.dataset.tab;$('opsList').scrollTop=0;}
+    if(btn.dataset.action){
+      const error=runOperation(btn.dataset.action);
+      if(error)say(error);
+    }
+    updateOperations(true);
+  };
+}
+function toggleOps(){
+  const panel=$('opsPanel');panel.hidden=!panel.hidden;
+  $('opsOpen').setAttribute('aria-expanded',String(!panel.hidden));updateOperations(true);
+}
+function targetOperation(x,y){
+  const mode=UI.mode.action,us=selUnits(),p=G.players[G.human];
+  let error;UI.mode=null;
+  if(!us.length||G.over||!inMap(x,y,0))return;
+  if(mode==='jump'){
+    if(p.jumpAt>G.time||Math.hypot(x-us[0].x,y-us[0].y)>900)return say('Out of range or charging');
+    jumpFleet(us,x-us[0].x,y-us[0].y);p.jumpAt=G.time+65;
+  }else if(mode==='fire'){
+    const u=us.find(u=>u.titan);
+    if(u)error=superweapon(u,x,y);
+  }else routeFleet(us,x,y,mode==='guard');
+  if(error)say(error);else ping(x,y,p.color);
+}
+function runOperation(action){
+  const p=G.players[G.human],b=selBuildings()[0],us=selUnits();
+  const [key,value]=action.split(':');
+  if(G.over&&key!=='locate'&&key!=='zoom')return 'Match complete';
+  if(key==='locate'){
+    const a=value==='hazard'?G.front.hazard:getEnt(+value);
+    if(a){centerCam(a.x,a.y);ping(a.x,a.y,'#ffc977');toggleOps();}
+    return;
+  }
+  if(key==='zoom'){cam.zoom=cam.zoom>.4?.28:1;aimCamera();return;}
+  if(key==='redirect'){p.redirect=!p.redirect;return;}
+  if(key==='shape'){p.pattern=value;return;}
+  if(us.length){
+    if(key==='range'){for(const u of us)u.engageRange=+value;return;}
+    if(key==='evolve')return evolveFleet(p,us);
+    if(key==='restore')return recoverSite(us[0],getEnt(+value));
+    if(['guard','patrol','jump','fire'].includes(key)){
+      UI.mode={type:'operation',action:key};toggleOps();say('Choose a point on the map · right-click to cancel');return;
+    }
+  }
+  if(!b||b.dead)return;
+  if(key==='fit')return fitStation(b,value);
+  if(key==='start')return beginProject(b,value);
+  if(key==='cancel'&&b.job){pay(p,b.job.cost,-1);b.job=null;}
+  if(key==='gate')return useGate(b);
+  if(key==='refine')b.converterOff=!b.converterOff;
+  if(key==='save'&&b.queue.length)p.templates[b.type]=b.queue.slice();
+  if(key==='load')for(const type of p.templates[b.type]||[]){
+    const err=cmdTrain(b,type);if(err)return err;
+  }
+  if(key==='loop')b.loop=b.loop?null:b.queue.length?b.queue.slice():null;
+}
+function updateOperations(force=false){
+  if(!G.front)return;
+  if(UI.opsMatch!==G){
+    UI.opsMatch=G;UI.opsTab='orders';$('opsPanel').hidden=true;
+    $('opsOpen').setAttribute('aria-expanded','false');
+  }
+  const h=G.front.hazard;
+  const label=h?h.name+' · '+buildClock(h.at>G.time?h.at-G.time:h.at+24-G.time):'Operations <kbd>F2</kbd>';
+  const trigger=$('opsOpen');
+  if(trigger.dataset.label!==label){trigger.dataset.label=label;trigger.innerHTML=label;trigger.classList.toggle('warning',!!h);}
+  if($('opsPanel').hidden)return;
+  const p=G.players[G.human],b=selBuildings()[0],us=selUnits(),tab=UI.opsTab,d=doctrines[p.faction];
+  const stamp=[tab,b?.id,us[0]?.id,us.length,Math.floor(G.time*4)].join('/');
+  if(!force&&stamp===UI.opsStamp)return;UI.opsStamp=stamp;
+  for(const btn of $('opsPanel').querySelectorAll('[data-tab]'))btn.classList.toggle('active',btn.dataset.tab===tab);
+  let html='';
+  function note(text){html+='<p>'+text+'</p>';}
+  function heading(text){html+='<h4>'+text+'</h4>';}
+  function option(key,name,desc='',active=false,locked=false){
+    html+='<button data-action="'+key+'" class="'+(active?'active':'')+'" '+(locked?'disabled':'')+'>'+name+(desc?'<small>'+desc+'</small>':'')+'</button>';
+  }
+  if(h)option('locate:hazard',h.name+' · locate',h.nova?'Evacuate the marked radius':'Shields and sensors disrupted');
+  if(tab==='sector'){
+    heading('Sector intelligence');
+    option('zoom','Strategic zoom','Toggle tactical identification markers');
+    note('Dust hides silent ships. Radar reveals them. Capture an archive with a nearby station for 45 seconds to gain +5% damage. Archives secured · '+(p.archives||0));
+    note(G.players.filter(q=>q.isAI).map(q=>FACTIONS[q.faction].name+' · '+q.ai.personality).join('<br>'));
+    heading('Known sites');
+    for(const a of G.front.sites.filter(a=>!a.dead&&isVisible(a)).sort((a,c)=>dist(a,cam)-dist(c,cam)).slice(0,12))
+      option('locate:'+a.id,a.archive?'Ancient archive':'Derelict fleet',a.archive?(a.claimed?'Decoded':Math.floor(a.study||0)+' / 45s'):'Approach within 165 to restore');
+  }else if(tab==='projects'){
+    heading(b?b.def.name:'Megastructures');
+    note('Select a completed station. Projects permanently anchor the host and pause without power.');
+    if(!p.tech.has('network'))note('Unlock '+researchTree(p).at(-1).name+' in Research first.');
+    if(b?.job){
+      note(projects[b.job.key][0]+' · '+(stationOnline(b)?buildClock(b.job.left):'Paused'));
+      option('cancel','Cancel project','Full resource refund');
+    }else for(const [key,[name,ore,crystal,iridium,time,desc]] of Object.entries(projects)){
+      if(b?.mega&&(key!=='titan'||b.mega!=='forge'))continue;
+      const err=b?projectError(b,key):'Select a station';
+      option('start:'+key,(key==='titan'?d[0]:name)+' · '+buildClock(time),desc+'<br>'+costHTML({ore,crystal,iridium})+(err?'<br>'+err:''),false,!!err);
+    }
+    heading('Active projects');
+    for(const e of G.ents)if(mine(e)&&(e.job||e.mega))option('locate:'+e.id,e.def.name+' · '+projects[e.job?.key||e.mega][0],e.job?buildClock(e.job.left):'Operational');
+  }else{
+    if(b){
+      heading(b.def.name);
+      if(b.mega)note(projects[b.mega][0]+' · '+projects[b.mega][5]);
+      if(b.mega==='gate')option('gate','Transfer nearby ships',b.gateAt>G.time?buildClock(b.gateAt-G.time):'Radius 165 · next online gate');
+      if(b.mega==='converter')option('refine',b.converterOff?'Resume conversion':'Suspend conversion');
+      if(b.def.produces){
+        option('loop',b.loop?'Stop repeating':'Repeat current queue','Pays for each order as room opens',!!b.loop,!b.loop&&!b.queue.length);
+        option('save','Save template','Store this queue for '+b.def.name,false,!b.queue.length);
+        if(p.templates[b.type])option('load','Append template',p.templates[b.type].map(orderName).join(' · '));
+      }
+      if(b.type==='bore')note('Bores are temporary hosts. Fit a permanent station instead.');
+      else heading('One attachment · '+costHTML(fittingCost));
+      for(const [key,[name,desc]] of Object.entries(fittings)){
+        if(b.type==='bore'||key==='industry'&&p.faction!=='charter'||key==='assembly'&&!b.def.produces)continue;
+        option('fit:'+key,name,desc,b.fit===key,b.fit===key||!stationOnline(b)||!canAfford(p,fittingCost));
+      }
+    }else if(us.length){
+      const u=us[0],t=us.find(e=>e.titan);
+      heading(us.length===1?u.def.name:us.length+' ships');
+      note('Lead ship · '+(u.kills||0)+' kills · rank '+(u.rank||0)+' / 3 · +6% damage per rank');
+      if(t)option('fire',d[1],t.specialAt>G.time?buildClock(t.specialAt-G.time):'Range 1250 · 90s recharge',false,t.specialAt>G.time);
+      const w=near(u.x,u.y,165).find(o=>o.restore&&!o.dead&&dist(u,o)<165);
+      if(w)option('restore:'+w.id,'Restore derelict','35 crystal · recover a damaged '+UNITS[FACTIONS[p.faction].roles.mid].name);
+      option('patrol','Patrol route','Sweep between here and a destination');
+      option('guard','Guard position','Intercept nearby enemies and return');
+      heading('Engagement distance');
+      for(const n of [180,340,520])option('range:'+n,n+' units','',u.engageRange===n);
+    }else note('Select a station for attachments and production orders, or ships for patrols, recovery and tactics.');
+    heading('Formation');
+    for(const shape of ['Box','Line','Wedge'])option('shape:'+shape,shape,'',shape===p.pattern);
+    heading('Faction doctrine');
+    note({charter:'Overlapping shields reinforce each other. Overloaded reactors can set off a chain reaction.',caravan:'Mobile stations skim nearby ore. Veils slow hostile projectiles.',marrow:'Injured warships consume wrecks to heal. Carapaces regenerate faster.'}[p.faction]);
+    if(p.faction==='charter')option('redirect',p.redirect?'Restore balanced grid':d[2],d[3],p.redirect);
+    if(p.faction==='caravan')option('jump',d[2],p.jumpAt>G.time?buildClock(p.jumpAt-G.time):d[3],false,!us.length||p.jumpAt>G.time);
+    if(p.faction==='marrow')option('evolve',d[2],d[3],false,!us.length);
+    option('zoom','Strategic zoom');
+  }
+  const list=$('opsList');
+  if(list._html!==html){list.innerHTML=html;list._html=html;}
+}
+
+// Shared geometry and materials stay resident when a station changes fittings.
+let kitParts;
+function stationKit(o,e){
+  if(!e.fit&&!e.mega&&!e.job&&!e.titan&&!e.archive&&!o.userData.kit)return;
+  if(!kitParts){
+    kitParts={
+      spar:new THREE.BoxGeometry(1,1,1),rim:new THREE.TorusGeometry(1,.033,6,64),
+      orb:new THREE.SphereGeometry(1,24,16),hub:new THREE.CylinderGeometry(1,1,.65,12),
+      alloy:new THREE.MeshStandardMaterial({color:0xb1bdd2,map:library.titanium||null,metalness:.55,roughness:.34}),
+      planet:new THREE.MeshStandardMaterial({map:library.planet_3||null,roughness:.93}),
+      core:new THREE.MeshStandardMaterial({color:0x536782,map:library.titanium||null,metalness:.42,roughness:.47}),
+      charter:new THREE.MeshBasicMaterial({color:0xffb568}),
+      caravan:new THREE.MeshBasicMaterial({color:0x65ffea}),
+      marrow:new THREE.MeshBasicMaterial({color:0xe76baf})
+    };
+  }
+  const old=o.userData.kit,mega=e.mega||e.job?.key,fit=e.kind==='building'?e.fit:null;
+  if(!fit&&!mega&&!e.titan&&!e.archive){if(old){o.remove(old);delete o.userData.kit;}return;}
+  const key=[fit,mega,e.titan].join('/');
+  const t=reducedMotion.matches?0:G.time,r=e.r;
+  let group=old;
+  if(old?.name!==key){
+    if(old)o.remove(old);
+    group=new THREE.Group();group.name=key;o.add(group);o.userData.kit=group;
+    const tint=e.def.faction||'caravan';
+    function part(parent,geo,mat,x,y,z,w,h=w,d=w){
+      const m=new THREE.Mesh(kitParts[geo],kitParts[mat]);
+      m.position.set(x,y,z);m.scale.set(w,h,d);parent.add(m);return m;
+    }
+    function mount(parent,type,x,y,z,size,angle){
+      if(!loadedModels[type])return;
+      const detail=loadedModels[type].clone(true);
+      detail.scale.setScalar(size);detail.position.set(x,y,z);detail.rotation.y=angle;
+      detail.traverse(n=>{if(n.name.toLowerCase()==='flame')n.visible=false;});
+      parent.add(detail);
+    }
+    if(e.titan){
+      const flank={charter:'lancer',caravan:'cutter',marrow:'maw'}[tint];
+      for(const side of [-1,1]){
+        const z=side*r*.88;
+        mount(group,flank,.11*r,.08*r,z,r*.81,side*.12);
+        part(group,'spar','alloy',-.2*r,0,z*.62,r*.24,r*.12,r*.59);
+      }
+    }
+    function gun(name,z){
+      const pivot=new THREE.Group();group.add(pivot);pivot.position.set(0,r*.57,z);
+      group.userData[name]=pivot;
+      part(pivot,'hub','core',0,0,0,r*.23);
+      for(const s of [-1,1]){
+        part(pivot,'spar','alloy',r*.22,r*.07,s*r*.09,r*.54,r*.09,r*.08);
+        part(pivot,'spar',tint,r*.47,r*.07,s*r*.09,r*.05,r*.1,r*.09);
+      }
+    }
+    if(e.titan||['rail','flak','salvo'].includes(fit))gun('gun',-.42*r);
+    if(e.titan||mega==='fort')gun('heavyGun',.42*r);
+    if(fit&&!group.userData.gun){
+      const pod=new THREE.Group();group.add(pod);
+      part(pod,'spar','alloy',0,0,r*.76,r*.27,r*.23,r*.78);
+      part(pod,'hub','core',0,0,r*1.13,r*.33);
+      part(pod,'hub',tint,0,.1*r,r*1.13,r*.24);
+      if(fit==='radar'||fit==='jam')part(pod,'rim','alloy',0,.37*r,r*1.13,r*.34).rotation.y=.78;
+    }
+    if(mega||e.titan||e.archive){
+      const ring=new THREE.Group();group.add(ring);group.userData.ring=ring;
+      const radius=r*(e.titan?1.04:e.archive?1.45:1.92);
+      ring.scale.setScalar(radius);
+      if(mega==='fort')part(ring,'orb','planet',0,-.48,0,.78);
+      const n=mega==='swarm'?16:mega==='forge'?6:e.titan?4:8;
+      part(ring,'rim','alloy',0,0,0,1).rotation.x=Math.PI/2;
+      part(ring,'rim',tint,0,.015,0,.952,.952,.21).rotation.x=Math.PI/2;
+      if(mega==='converter'||mega==='gate')part(ring,'rim',tint,0,0,0,.82).rotation.x=.72;
+      for(let i=0;i<n;i++){
+        const pivot=new THREE.Group();ring.add(pivot);pivot.rotation.y=i*2*Math.PI/n;
+        part(pivot,'spar','alloy',.68,0,0,.68,.045,.055);
+        if(mega==='forge'||mega==='fort'||e.archive){
+          part(pivot,'hub','alloy',1,0,0,.145,.31,.145);
+          part(pivot,'hub',tint,1,.087,0,.15,.028,.15);
+          mount(pivot,FACTIONS[tint].roles.turret,1,.107,0,.185,0);
+        }else{
+          part(pivot,tint==='marrow'?'orb':'spar','core',1,0,0,.21,.12,mega==='swarm'?.29:.17);
+          part(pivot,'spar',tint,1.01,.065,0,.145,.024,.038);
+        }
+      }
+    }
+  }
+  for(const slot of ['gun','heavyGun']){
+    const gun=group.userData[slot];if(!gun)continue;
+    const target=getEnt(e[slot+'Aim']);
+    gun.rotation.y=target?e.angle-Math.atan2(target.y-e.y,target.x-e.x):.35*Math.sin(t+gun.position.z);
+  }
+  const ring=group.userData.ring;
+  if(ring){
+    ring.rotation.y=t*(mega==='swarm'?.23:.065);
+    ring.rotation.z=mega==='gate'?1.2:e.titan?.32:.09;
+    if(e.job&&!e.mega)ring.scale.setScalar(r*1.92*(.32+.68*(1-e.job.left/e.job.duration)));
+    else if(mega)ring.scale.setScalar(r*1.92);
+  }
+}
+function drawOperations(vis){
+  ctx.save();
+  const t=reducedMotion.matches?0:G.time,h=G.front.hazard;
+  if(h){
+    ctx.strokeStyle=h.nova?'#ffad61':'#79bbff';ctx.lineWidth=2;
+    ctx.setLineDash([12,6]);gCircle(h.x,h.y,h.r);ctx.stroke();ctx.setLineDash([]);
+    if(G.time>=h.at){ctx.fillStyle='#418aff22';ctx.fill();}
+  }
+  for(const star of G.suns){
+    const collectors=G.front.swarms?.get(star);
+    if(!collectors?.length||!onScreen(star.x,star.y,300))continue;
+    for(const source of collectors){
+      if(!isVisible(source)||!stationOnline(source))continue;
+      ctx.strokeStyle='#ffcc7577';gCircle(star.x,star.y,225);ctx.stroke();
+      for(let j=0;j<24;j++){
+        const a=j*Math.PI/12+t*.1;
+        const pad=worldToScreen(star.x+225*Math.cos(a),star.y+225*Math.sin(a),36+52*Math.sin(a));
+        if(!pad.s)continue;
+        ctx.save();ctx.translate(pad.x,pad.y);ctx.rotate(a);ctx.scale(pad.s,pad.s);
+        ctx.fillStyle='#233751';ctx.strokeStyle='#ffdf8c';ctx.fillRect(-7,-14,14,28);ctx.strokeRect(-7,-14,14,28);
+        ctx.fillStyle='#ffd589';ctx.fillRect(-9,-1,18,2);ctx.restore();
+      }
+    }
+  }
+  for(const v of G.front.gravity){
+    ctx.strokeStyle='#ba91ff';for(let i=0;i<9;i++){gCircle(v.x,v.y,25+i*37,t*2+i,t*2+i+3);ctx.stroke();}
+  }
+  if(UI.mode?.type==='operation'){
+    const u=UI.mode.action==='fire'?selUnits().find(e=>e.titan):selUnits()[0];ctx.strokeStyle='#62e8ff';ctx.setLineDash([6,6]);
+    if(u) {
+      gLine(u.x,u.y,UI.mouse.wx,UI.mouse.wy);ctx.stroke();
+      if(['fire','jump'].includes(UI.mode.action)){gCircle(u.x,u.y,UI.mode.action==='fire'?1250:900);ctx.stroke();}
+    }
+    gCircle(UI.mouse.wx,UI.mouse.wy,UI.mode.action==='fire'?(u?.def.faction==='charter'?210:310):70);ctx.stroke();ctx.setLineDash([]);
+  }
+  ctx.font='bold 11px system-ui';ctx.textAlign='center';
+  for(const e of vis){
+    const p=worldToScreen(e.x,e.y,flyH(e)),r=p.s*e.r;
+    if(!p.s)continue;
+    if(cam.zoom<.42&&e.owner>=0){
+      ctx.save();ctx.translate(p.x,p.y);ctx.fillStyle=G.players[e.owner].color;
+      ctx.strokeStyle='#020914';ctx.lineWidth=2;
+      if(e.kind==='building'){ctx.fillRect(-5,-5,10,10);ctx.strokeRect(-5,-5,10,10);}
+      else{ctx.rotate(e.angle);ctx.beginPath();ctx.moveTo(6,0);ctx.lineTo(-4,4);ctx.lineTo(-4,-4);ctx.closePath();ctx.fill();ctx.stroke();}
+      ctx.restore();continue;
+    }
+    if(e.route&&UI.sel.includes(e)){
+      const {from,to}=e.route;
+      ctx.strokeStyle='#78d9ff99';gLine(from.x,from.y,to.x,to.y);ctx.stroke();gCircle(to.x,to.y,28);ctx.stroke();
+    }
+    if(e.restore||e.archive||e.job||e.titan||e.rank){
+      ctx.fillStyle='#96edff';
+      ctx.fillText(e.restore?'Salvage':e.archive?(e.claimed?'Archive':'Archive · '+Math.floor(e.study||0)+'/45'):e.job?projects[e.job.key][0]+' · '+buildClock(e.job.left):e.titan?e.def.name:'◆'.repeat(e.rank),p.x,p.y-r-15);
+    }
+    if(e.kind==='asteroid'||r<5)continue;
+    if(e.job||e.built===false){
+      const progress=e.job?1-e.job.left/e.job.duration:e.progress;
+      ctx.strokeStyle='#75edffaa';ctx.lineWidth=1.4;
+      const rad=e.r*(e.job?2:1.17);
+      for(let i=0;i<3;i++){
+        const a=t*.9+2.094*i;gCircle(e.x,e.y,rad,a,a+1.5);ctx.stroke();
+        const spot=worldToScreen(e.x+rad*Math.cos(a),e.y+rad*Math.sin(a),e.r*progress*.6);
+        if(spot.s){beam(spot,p,'#7cdfff',1,.6);halo(spot,8,'#ffeeab',.8);}
+      }
+    }
+    const repair=getEnt(e.drone);
+    if(repair&&stationOnline(e)&&e.fit==='repair'){
+      const u=.44+.37*Math.sin(2*t),q=worldToScreen(repair.x,repair.y,flyH(repair));
+      const drone=worldToScreen(e.x+(repair.x-e.x)*u,e.y+(repair.y-e.y)*u,28);
+      if(drone.s&&q.s){beam(drone,q,'#63ffd4',1.6,.7);halo(drone,9,'#78ffdc',.85);ctx.fillStyle='#f0ffff';ctx.fillRect(drone.x-3,drone.y-2,6,4);}
+    }
+    if(e.hp<e.maxHp*.68&&e.wound!==undefined&&r>9){
+      ctx.save();ctx.translate(p.x,p.y);ctx.rotate(e.wound+e.angle);
+      ctx.fillStyle='#090d17';ctx.fillRect(.22*r,-r*.12,r*.38,r*.24);
+      ctx.fillStyle='#ff9647';
+      for(let i=0;i<4;i++)ctx.fillRect((.25+i*.085)*r,-r*.09,r*.037,r*.18);
+      ctx.restore();
+    }
+    if(e.hotAt&&G.time-e.hotAt<3)halo(p,r*.7,'#ff6f22',.24*Math.max(0,e.heat-(G.time-e.hotAt)*.34));
+  }
+  if(!reducedMotion.matches)for(const f of G.fx){
+    if(f.type!=='breakup'||!seen(f.x,f.y))continue;
+    const age=f.t/f.life;
+    for(let j=0;j<18;j++){
+      const pod=j%4===0,a=j*2.4,d=f.size*(pod?6:3)*Math.sqrt(age)*(.52+j%5*.12);
+      const p=worldToScreen(f.x+d*Math.cos(a),f.y+d*Math.sin(a),20+j%3*9);if(!p.s)continue;
+      ctx.save();ctx.translate(p.x,p.y);ctx.rotate(a+(pod?0:age*11));ctx.globalAlpha=1-age;
+      ctx.fillStyle=pod?'#b1eaff':'#786c62';ctx.fillRect(-4,-1.5,8,3);
+      ctx.fillStyle=pod?'#36bcff':'#ff994a';ctx.fillRect(-5,-1,3,2);ctx.restore();
+    }
+  }
+  ctx.restore();
+}

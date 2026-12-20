@@ -137,6 +137,7 @@ function newGame(opts) {
   initResearch();
   seedIridium();
   rebuildGrid();
+  if(typeof initFrontier==="function")initFrontier();
   return G;
 }
 
@@ -245,7 +246,8 @@ function supply(pid) {
     if (e.owner !== pid || e.dead) continue;
     if (e.kind === 'unit') { used += e.def.supply; cap += e.def.supplyGive || 0; }   // station-ships under way still give supply
     else if (e.kind === 'building') {
-      if (e.built) cap += e.def.supplyGive || 0;
+      if (e.built) cap += (e.def.supplyGive || 0)+(e.mega==='swarm'&&e.powered?20:0);
+      if(e.job?.key==='titan')used+=14;
       for (const q of e.queue) used += UNITS[q].supply * (UNITS[q].count || 1);
     }
   }
@@ -334,14 +336,17 @@ function roomFor(btype, x, y) {               // no station or asteroid in the w
 
 function setOrder(u, o) {
   if (u.order && u.order.type === 'build') pay(G.players[u.owner], BUILDINGS[u.order.btype].cost, -1); // refund
-  u.order = o; u.aim = null;
+  u.route=null;u.order = o; u.aim = null;
 }
 
 function formation(units, x, y) {
   const n = units.length; if (n === 1) return [{ x, y }];
   let maxR = 0; for (const u of units) maxR = Math.max(maxR, u.r);
   const sp = maxR * 2 + 10, cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols), out = [];
+  const shape=G.players[units[0]?.owner]?.pattern;
   for (let i = 0; i < n; i++) {
+    if(shape==='Line'){out.push({x:x+(i-(n-1)/2)*sp,y});continue;}
+    if(shape==='Wedge'){const row=Math.ceil(i/2);out.push({x:x+(i%2?-1:1)*row*sp,y:y+(row-n/4)*sp});continue;}
     out.push({ x: x + ((i % cols) - (cols - 1) / 2) * sp, y: y + (Math.floor(i / cols) - (rows - 1) / 2) * sp });
   }
   return out;
@@ -423,7 +428,7 @@ function stationRate(b) {
   return (b.boost ? 1.2 : 1) * (b.oc ? ABILITIES.overcharge.rate : 1);
 }
 function productionRate(b) {
-  return stationRate(b) * (b.def.factory || 1) * (b.linked ? 1 + productionBonus(G.players[b.owner]) : 1);
+  return (b.fit==='assembly'?1.25:1)*(b.mega==='forge'?1.35:1)*(b.linked&&G.players[b.owner].redirect?1.3:1)*stationRate(b) * (b.def.factory || 1) * (b.linked ? 1 + productionBonus(G.players[b.owner]) : 1);
 }
 
 /* ---------------- abilities ---------------- */
@@ -465,7 +470,8 @@ function cmdAbility(ents, key, target) {
           const sunErr = sunError(e.def.deploysTo, e.x, e.y, e); if (sunErr) { err = sunErr; continue; }
           setOrder(e, null); e.switchT = A.anchorTime;
         } else {
-          while (e.queue.length) cmdCancelLast(e);
+          if(e.job||e.mega){err='A megastructure requires a permanent anchor';continue;}
+          e.loop=null;while (e.queue.length) cmdCancelLast(e);
           e.switchT = A.weighTime;
         }
         e.switchKind = 'anchor'; e.switchTotal = e.switchT;
@@ -580,6 +586,7 @@ function nearestDropoff(u) {
   return best;
 }
 function acquire(e, range) {
+  if(e.jammed)range*=.55;
   let best = null, bs = Infinity;
   for (const o of near(e.x, e.y, range + 60)) {
     if (o.owner < 0 || o.owner === e.owner || o.dead || hiddenFrom(o, e)) continue;
@@ -647,13 +654,15 @@ function separate(u) {
 const isWorker = e => e.kind === 'unit' && (e.def.carry || e.def.builder);
 function fire(src, t, rate) {
   const d = src.def;
-  src.firedAt=G.time;
+  const concealed=hidden(src);src.firedAt=G.time;src.revealUntil=G.time+HIDE.shown;
+  src.heat=Math.min(1.6,Math.max(0,(src.heat||0)-(G.time-(src.hotAt||0))*.34)+.27);src.hotAt=G.time;
   src.cd = d.cooldown / (rate || 1); src.aim = t.id;
+  if(src.heat>1.25)src.cd*=1.28;
   if (d.weapon === 'fuse') { if (!src.armT) src.armT = d.armTime; return; }
   if (src.frenzyUntil > G.time) src.cd /= ABILITIES.broadside.rate;
-  const amb = d.ambush && hidden(src) ? d.ambush : 1;                  // first volley from hiding
-  if (d.ambush) src.revealUntil = G.time + HIDE.shown;
-  const hitDmg = o => d.dmg * amb * (d.vsWorker && isWorker(o) ? d.vsWorker : 1) * (d.vsStation && o.kind === 'building' ? d.vsStation : 1) * (d.vsHeavy && o.kind === 'unit' && o.def.supply >= 4 ? d.vsHeavy : 1);
+  const amb = d.ambush && concealed ? d.ambush : 1;                  // first volley from hiding
+
+  const hitDmg = o => d.dmg * (1+.06*(src.rank||0)+.05*(G.players[src.owner].archives||0)) * amb * (d.vsWorker && isWorker(o) ? d.vsWorker : 1) * (d.vsStation && o.kind === 'building' ? d.vsStation : 1) * (d.vsHeavy && o.kind === 'unit' && o.def.supply >= 4 ? d.vsHeavy : 1);
   const dmg = hitDmg(t);
   if (d.weapon === 'laser') {
     const targets = [t];
@@ -672,7 +681,7 @@ function fire(src, t, rate) {
   }
 }
 /* ---- shield generators: a bubble soaks up damage for everything of its owner inside, then collapses and reboots ---- */
-const shieldUp = s => s.built && !s.dead && s.powered && !(s.switchT > 0) && s.shieldHp > 0;
+const shieldUp = s => s.built && !s.dead && s.powered && !(s.switchT > 0) && !s.ion && s.shieldHp > 0;
 function updateShields(dt) {
   G.shields = G.ents.filter(e => e.kind === 'building' && e.def.shield && !e.dead);
   for (const s of G.shields) {
@@ -681,7 +690,7 @@ function updateShields(dt) {
     if (!s.built) continue;
     if (!s.wasBuilt) { s.wasBuilt = true; s.shieldHp = S.hp; }          // comes online at full strength
     if (s.shieldHp <= 0) { if (G.time >= s.shieldDownUntil && s.powered) { s.shieldHp = S.hp * 0.5; addFx('ring', s.x, s.y, { size: S.radius, life: 0.6, color: '#7fd4ff' }); } }
-    else if (G.time - s.shieldHit > S.delay) s.shieldHp = Math.min(S.hp, s.shieldHp + S.regen * dt);
+    else if (G.time - s.shieldHit > S.delay) s.shieldHp = Math.min(S.hp, s.shieldHp + S.regen * dt*(G.players[s.owner].redirect?.55:s.def.faction==="marrow"?1.3:1));
   }
 }
 function shieldFor(t) {
@@ -692,10 +701,17 @@ function shieldFor(t) {
   }
   return best;
 }
-function damage(t, amt, src, pierce) {
+function damage(t, amt, src, pierce, impact=src) {
   if (t.dead || t.kind === 'asteroid') return;
   const sh = pierce ? null : shieldFor(t);
   if (sh) {
+    let layers=0;
+    for(const s of G.shields)if(s!==sh&&s.owner===sh.owner&&shieldUp(s)&&dist(s,t)<=s.def.shield.radius)layers++;
+    amt*=1-(sh.def.faction==='charter'?.38:.26)*layers/(layers+1);
+    const dx=(impact?.x??t.x)-t.x,dy=(impact?.y??t.y)-t.y,d=Math.hypot(dx,dy);
+    const vx=d?dx/d:1,vy=d?dy/d:0,px=t.x-sh.x,py=t.y-sh.y,k=px*vx+py*vy;
+    const radius=sh.def.shield.radius,run=Math.sqrt(Math.max(0,k*k+radius*radius-px*px-py*py))-k;
+    sh.impact=[(px+vx*run)/radius,(py+vy*run)/radius];
     const soak = Math.min(sh.shieldHp, amt);
     sh.shieldHp -= soak; sh.shieldHit = G.time; amt -= soak;
     if (sh.shieldHp <= 0) {
@@ -704,11 +720,12 @@ function damage(t, amt, src, pierce) {
       if (sh.owner === G.human) say('A shield has collapsed!');
     }
     if (amt <= 0) {
-      const a = Math.atan2(t.y - sh.y, t.x - sh.x);
+      const a = Math.atan2(sh.impact[1],sh.impact[0]);
       if (G.rand() < 0.5) addFx('spark', sh.x + Math.cos(a) * sh.def.shield.radius, sh.y + Math.sin(a) * sh.def.shield.radius, { life: 0.3, color: '#7fd4ff' });
       return;
     }
   }
+  if(impact)t.wound=Math.atan2(impact.y-t.y,impact.x-t.x)-t.angle;
   const dealt = Math.min(t.hp, amt * takenMult(t));
   t.hp -= amt * takenMult(t); t.lastHit = G.time;
   addFx('hit', t.x + (G.rand() - 0.5) * t.r, t.y + (G.rand() - 0.5) * t.r, { life: 0.25 });
@@ -717,8 +734,8 @@ function damage(t, amt, src, pierce) {
     if (p.id === G.human && (!p.alert || G.time - p.alert.time > 12)) say('Your forces are under attack!');
     p.alert = { x: t.x, y: t.y, time: G.time };
   }
-  if (t.hp <= 0) { kill(t); return dealt; }
-  if (src && !src.dead && t.kind === 'unit' && t.def.dmg && t.def.weapon !== 'fuse' && !t.order && !t.braced) t.order = { type: 'attack', target: src.id, auto: true };
+  if (t.hp <= 0) { if(src?.kind==="unit"&&src.owner!==t.owner){src.kills=(src.kills||0)+1;src.rank=Math.min(3,Math.floor(src.kills/3));} kill(t); return dealt; }
+  if (src && !src.dead && t.kind === 'unit' && t.def.dmg && t.def.weapon !== 'fuse' && !t.order && !t.route && !t.braced) t.order = { type: 'attack', target: src.id, auto: true };
   return dealt;
 }
 // mode: undefined = explode and leave a wreck, 'nowreck' = explode only, 'quiet' = just vanish
@@ -732,11 +749,14 @@ function kill(e, mode) {
   }
   if (e.kind === 'building' && e.host) { const a = getEnt(e.host); if (a) a.host = null; }
   if (mode === 'quiet') return;
+  if(e.type==='reactor'&&(e.boostUntil>G.time||e.oc))addBlast({x:e.x,y:e.y,r:205,t:1.25,dmg:600,owner:-1,kind:'meteor'});
+  if(e.def.supreme||e.mega||e.def.supply>=4)addFx('breakup',e.x,e.y,{size:e.r,life:4.5,capital:!!e.def.supreme});
   addFx('explosion', e.x, e.y, { size: e.r, life: 0.5 + e.r / 60 });
   if (e.def.deathBlast && mode !== 'nowreck') addBlast({ x: e.x, y: e.y, r: e.def.deathBlast.r, dmg: e.def.deathBlast.dmg, owner: e.owner, t: 1.5, kind: 'meteor' });
   const ore = ((e.def.cost || {}).ore || 0) / (e.def.count || 1);
   if (mode !== 'nowreck' && ore >= 100 && !e.def.needsHost) {
     const w = spawn('asteroid', 'wreck', -1, e.x, e.y);
+    w.restore=!!e.def.dmg;w.from=e.type;
     w.amount = w.maxAmount = Math.round(ore * WRECK_VALUE); w.decayAt = G.time + WRECK_LIFE;
   }
 }
@@ -764,6 +784,10 @@ function engage(u, t, dt) {
 /* delayed area blasts: Fuses, Slingstones and meteors. owner -1 hurts everyone. */
 function addBlast(b) { b.total = b.t; G.blasts.push(b); }
 function applyBlast(b) {
+  if(b.weapon==='charter')addFx('laser',b.origin.x,b.origin.y,{x2:b.x,y2:b.y,color:'#adeaff',life:.85,wide:true});
+  if(b.weapon==='marrow'&&!b.origin.dead)for(const a of near(b.x,b.y,b.r)){
+    if(a.kind==='asteroid'&&!a.host&&!a.ember&&a.type!=='relic'&&dist(a,b)<b.r){b.origin.hp=Math.min(b.origin.maxHp,b.origin.hp+350);kill(a);}
+  }
   for (const e of near(b.x, b.y, b.r + 80)) {
     if (e.kind === 'asteroid' || e.owner === b.owner) continue;
     if (dist(e, b) > b.r + e.r * 0.5) continue;
@@ -773,7 +797,12 @@ function applyBlast(b) {
   addFx('ring', b.x, b.y, { size: b.r, life: 0.5, color: '#ffd27a' });
 }
 function updateBlasts(dt) {
-  for (const b of G.blasts) if ((b.t -= dt) <= 0) { b.done = true; applyBlast(b); }
+  // A reactor chain gets a fresh warning interval at each hop.
+  const count=G.blasts.length;
+  for(let i=0;i<count;i++){
+    const b=G.blasts[i];
+    if ((b.t -= dt) <= 0) { b.done = true; applyBlast(b); }
+  }
   G.blasts = G.blasts.filter(b => !b.done);
 }
 
@@ -792,10 +821,11 @@ function updateUnit(u, dt) {
   }
   if (u.switchT > 0) { if ((u.switchT -= dt) <= 0) finishSwitch(u); return; }
   const o = u.order;
+  if (!o&&u.route)return;
   if (!o) {
     if (d.dmg && d.weapon !== 'fuse' && (u.acqT -= dt) <= 0) {
       u.acqT = 0.3;
-      const t = acquire(u, u.braced ? rangeOf(u) : d.sight * 0.85);
+      const t = acquire(u, u.braced ? rangeOf(u) : (u.engageRange||d.sight * 0.85));
       if (t) u.order = { type: 'attack', target: t.id, auto: true, hx: u.x, hy: u.y };
     }
     return;
@@ -816,9 +846,9 @@ function updateUnit(u, dt) {
         if (!o.hold && moveTo(u, o.x, o.y, dt)) u.order = null;
         break;
       }
-      if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; const t = acquire(u, u.braced ? rangeOf(u) : d.sight * 0.85); o.tid = t ? t.id : 0; }
+      if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; const t = acquire(u, u.braced ? rangeOf(u) : (u.engageRange||d.sight * 0.85)); o.tid = t ? t.id : 0; }
       const t = o.tid && getEnt(o.tid);
-      if (t) engage(u, t, dt);
+      if(t&&!hiddenFrom(t,u)&&(!u.route||segDist(t.x,t.y,u.route.from.x,u.route.from.y,u.route.to.x,u.route.to.y)<(u.engageRange||d.sight)))engage(u,t,dt);
       else if (u.braced && d.braceOnly) cmdAbility([u], 'brace');            // artillery packs up by itself
       else if (u.braced && d.ambush) cmdAbility([u], 'burrow');
       else if (!u.braced && moveTo(u, o.x, o.y, dt)) u.order = null;
@@ -976,14 +1006,15 @@ function updateBuilding(b, dt) {
 
 function updateShots(dt) {
   for (const s of G.shots) {
+    if(s.done||G.front&&intercept(s)){s.done=true;continue;}
     const t = getEnt(s.tid);
     if (t) { s.tx = t.x; s.ty = t.y; }
-    const dx = s.tx - s.x, dy = s.ty - s.y, d = Math.hypot(dx, dy), step = s.speed * dt;
+    const dx = s.tx - s.x, dy = s.ty - s.y, d = Math.hypot(dx, dy), step = s.speed * dt*(G.shields?.some(b=>b.def.faction==='caravan'&&b.owner!==s.owner&&shieldUp(b)&&dist(s,b)<b.def.shield.radius)?.55:1);
     s.angle = Math.atan2(dy, dx);
     if (d <= step + (t ? t.r * 0.5 : 0)) {
       s.done = true;
       if (t) {
-        damage(t, s.dmg, getEnt(s.srcId));
+        damage(t, s.dmg, getEnt(s.srcId),false,s);
         if (s.splash) for (const o of near(s.tx, s.ty, s.splash + 60)) {
           if (o !== t && o.owner >= 0 && o.owner !== s.owner && Math.hypot(o.x - s.tx, o.y - s.ty) <= s.splash + o.r) damage(o, s.dmg * 0.5, null);
         }
@@ -1012,7 +1043,7 @@ function updateFog() {
   f.visible.fill(0);
   for (const e of G.ents) {
     if (e.owner !== G.human || e.dead) continue;
-    const s = e.def.sight, r = s / FOG_CELL;
+    const s = e.def.sight*(e.jammed?.35:e.fit==='radar'&&stationOnline(e)?2:1), r = s / FOG_CELL;
     const cx = e.x / FOG_CELL, cy = e.y / FOG_CELL;
     const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(w - 1, Math.floor(cx + r));
     const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(w - 1, Math.floor(cy + r));
@@ -1037,6 +1068,7 @@ function stepGame(dt) {
   rebuildGrid();
   if ((G.powerT -= dt) <= 0) { G.powerT = 0.5; updatePower(); refreshNetwork(); }
   updateResearch(dt);
+  if(G.front)frontierTick(dt);
   updateShields(dt);
   for (const e of G.ents) {
     if (e.dead) continue;
