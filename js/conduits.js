@@ -12,11 +12,11 @@ function marrowPulse(t) {
 
 // Find a port on an actual triangle of the deployed hull. Keep away from
 // moving turrets, spinning rings, light sprites and articulated accessories.
-function linkPort(e,dx,dz,d,model){
-  const fallback=Math.min(e.r*.33,d*.38);
+function linkPort(e,dx,dz,model){
+  const fallback=e.r*.33;
   if(!model)return new THREE.Vector3(fallback,0,0);
   const size=e.def.radius*modelScale(e);
-  const reach=Math.min(e.r*1.35,d*.43)/size;
+  const reach=e.r*1.35/size;
   const target=new THREE.Vector3(dx*reach,0,dz*reach);
   const tri=new THREE.Triangle(),p=new THREE.Vector3(),best=new THREE.Vector3();
   let score=Infinity;
@@ -35,15 +35,108 @@ function linkPort(e,dx,dz,d,model){
       tri.b.fromBufferAttribute(v,ix[j+1]).applyMatrix4(mesh.matrixWorld);
       tri.c.fromBufferAttribute(v,ix[j+2]).applyMatrix4(mesh.matrixWorld);
       tri.closestPointToPoint(target,p);
-      const along=p.x*dx+p.z*dz;
-      const cost=p.distanceToSquared(target)+.6*p.y*p.y+1.25*(dx*p.z-dz*p.x)**2+
-        15*Math.max(0,along-.435*d/size)**2;
+      const cost=p.distanceToSquared(target)+.6*p.y*p.y+1.25*(dx*p.z-dz*p.x)**2;
       if(cost<score){score=cost;best.copy(p);}
     }
   });
   if(!Number.isFinite(score))return new THREE.Vector3(fallback,0,0);
   // Inset the end slightly so that the flared foot intersects the hull.
   return new THREE.Vector3((dx*best.x+dz*best.z)*size-.85,best.y*size,(dx*best.z-dz*best.x)*size);
+}
+
+// Each deployed station has a permanent set of sockets. Build the entire rack
+// once per template in building coordinates, independent of its neighbours.
+const anchorLayouts=new Map();
+let anchorPaint;
+function stationAnchors(e,model){
+  const cached=anchorLayouts.get(e.type);
+  if(cached&&cached.model===model&&cached.r===e.r)return cached;
+  const bio=e.def?.faction==='marrow',alien=e.def?.faction==='caravan';
+  const count=['command','heartrock','ark'].includes(e.type)?6:4;
+  const radius=Math.min(5.8,Math.max(3.65,e.r*.166));
+  const ports=[],positions=[],colors=[],normals=[],lights=[];
+  const pose=new THREE.Object3D(),part=new THREE.Object3D();
+  function add(g,color,x,y,z,turn=0,lit=0){
+    part.position.set(x,y,z);part.rotation.z=turn;part.updateMatrix();
+    g.applyMatrix4(part.matrix).applyMatrix4(pose.matrix);
+    const rgb=new THREE.Color(color),v=g.attributes.position,n=g.attributes.normal;
+    for(let i=0;i<(g.index?.count??v.count);i++){
+      const j=g.index?g.index.getX(i):i;
+      positions.push(v.getX(j),v.getY(j),v.getZ(j));
+      normals.push(n.getX(j),n.getY(j),n.getZ(j));
+      colors.push(rgb.r,rgb.g,rgb.b);lights.push(lit);
+    }
+  }
+  const drum=(top,bottom,h,sides=8)=>new THREE.CylinderGeometry(top,bottom,h,sides);
+  const oval=(x,y,z)=>new THREE.SphereGeometry(1,8,5).scale(x,y,z);
+  for(let i=0;i<count;i++){
+    const angle=i*2*Math.PI/count,dx=Math.cos(angle),dz=Math.sin(angle);
+    const seat=linkPort(e,dx,dz,model);
+    const base=new THREE.Vector3(dx*seat.x-dz*seat.z,seat.y,dz*seat.x+dx*seat.z);
+    // The back of the shoe is buried in the static shell. The swivel centre
+    // doubles as the exact start of the cable, including on off-centre decks.
+    const center=base.clone().addScaledVector(new THREE.Vector3(dx,.32,dz),radius*.86);
+    if(ports.some(p=>p.distanceTo(center)<1.65*radius))continue;
+    ports.push(center);
+    pose.position.copy(center);pose.rotation.y=-angle;pose.scale.setScalar(radius);pose.updateMatrix();
+    if(bio){
+      add(oval(1.58,.95,1.15),'#712337',-.57,-.18,0);
+      add(drum(.96,1.17,.52,10),'#be5b44',0,.28,0);
+      add(oval(.77,.44,.77),'#4a1024',0,.55,0);
+      add(oval(.5,.38,.5),'#ff6e22',0,.7,0,0,.8);
+      for(const s of [-1,1])add(drum(.04,.34,1.26,5),'#f2c886',-.18,.68,s*.83,-.38);
+    }else if(alien){
+      add(oval(1.57,.74,.93),'#946134',-.55,-.19,0);
+      add(drum(.94,1.12,.55,12),'#124454',0,.14,0);
+      add(new THREE.TorusGeometry(.78,.165,5,14).rotateX(Math.PI/2),'#ffda8e',0,.51,0);
+      add(oval(.54,.6,.54),'#2cead5',0,.52,0,0,1.1);
+      for(const s of [-1,1])add(oval(1.28,.26,.2),'#ffe4a6',-.19,.32,s*.93,.29);
+    }else{
+      add(new THREE.BoxGeometry(1.94,1.16,1.86),'#394961',-.68,-.26,0);
+      add(drum(1.11,1.21,.87),'#172c40',0,.02,0);
+      add(drum(.99,1.07,.31),'#d5e4e9',0,.54,0);
+      add(drum(.76,.76,.22),'#102035',0,.73,0);
+      add(drum(.46,.46,.13),'#69dfff',0,.86,0,0,1.25);
+      for(const s of [-1,1]){
+        add(new THREE.BoxGeometry(1.59,.56,.36),'#df6b29',-.43,.23,s*.96);
+        add(drum(.16,.16,.15,6),'#d0dfea',-.81,.56,s*.96);
+      }
+    }
+  }
+  const geometry=new THREE.BufferGeometry();
+  for(const [name,values] of [['position',positions],['normal',normals],['color',colors],['lamp',lights]])
+    geometry.setAttribute(name,new THREE.Float32BufferAttribute(values,name==='lamp'?1:3));
+  if(!anchorPaint){
+    anchorPaint=new THREE.MeshStandardMaterial({vertexColors:true,metalness:.34,roughness:.36});
+    anchorPaint.onBeforeCompile=s=>{
+      s.vertexShader='attribute float lamp; varying float powerLamp;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n powerLamp=lamp;');
+      s.fragmentShader='varying float powerLamp;\n'+s.fragmentShader.replace('#include <emissivemap_fragment>','totalEmissiveRadiance+=powerLamp*vColor.rgb;');
+    };
+  }
+  const layout={model,r:e.r,ports,geometry};
+  anchorLayouts.set(e.type,layout);
+  return layout;
+}
+function attachStationAnchors(o,e,model){
+  const rack=new THREE.Mesh(stationAnchors(e,model).geometry,anchorPaint);
+  rack.name='stationSockets';rack.receiveShadow=true;
+  o.add(rack);
+}
+function selectAnchor(e,other,model,used){
+  const ports=stationAnchors(e,model).ports;
+  const dx=other.x-e.x,dz=other.y-e.y,dist=Math.hypot(dx,dz);
+  let best,bestScore=Infinity;
+  for(const p of ports){
+    const along=(p.x*dx+p.z*dz)/dist;
+    const lateral=(p.z*dx-p.x*dz)/dist;
+    // Prefer a socket facing the destination. Fan out to adjacent free
+    // sockets on crowded junctions, never reroute an existing connection.
+    const score=Math.hypot(dist-along,lateral)+.49*Math.abs(lateral)+
+      (used.has(p)?e.r*1.45:0)+4*Math.max(0,along-dist*.48);
+    if(score<bestScore){bestScore=score;best=p;}
+  }
+  used.add(best);
+  return best;
 }
 
 // Two halves per strand. Their free ends advance towards the splice without
@@ -75,16 +168,16 @@ function conduitMaterial(faction,uniforms){
         float strand=mod(position.z,3.);
         float side=step(3.,position.z);
         float span=length(instanceMatrix[0].xyz);
-        float gap=max(.1,span-portA.x-portB.x);
+        float gap=span-portA.x-portB.x;
         float seed=instanceColor.g;
         float age=(seconds-instanceColor.b)/(.52+min(.54,gap*.0028));
         float grow=mix(1.,smoothstep(0.,1.,age),motion);
         float x=.5*position.x*grow;
         float u=mix(x,1.-x,side);
-        float lengthwise=gap*u;
-        float end=min(u,1.-u)*gap;
+        float lengthwise=abs(gap)*u;
+        float end=min(u,1.-u)*abs(gap);
         float envelope=4.*u*(1.-u);
-        float socket=1.-smoothstep(1.,min(9.,gap*.32)+1.,end);
+        float socket=1.-smoothstep(1.,min(9.,abs(gap)*.32)+1.,end);
         float t=seconds*motion;
         float opening=(1.-smoothstep(.82,1.,age))*motion;
         float tip=smoothstep(.86,1.,position.x)*opening;
@@ -93,7 +186,7 @@ function conduitMaterial(faction,uniforms){
         vec2 dir=vec2(cos(position.y),sin(position.y));
         vec2 axis=mix(portA.yz,portB.yz,smoothstep(0.,1.,u));
         float wave=sin(6.283185*u+seed);
-        float flex=min(1.,gap/54.);
+        float flex=min(1.,abs(gap)/54.);
         float pulse=0.,radius=1.;
         float travel=fract((lengthwise-t*76.)/65.+seed);
         pulse=exp(-pow(abs(travel-.5)*11.,2.))*motion;
@@ -127,7 +220,7 @@ function conduitMaterial(faction,uniforms){
         #endif
         // Close the growing tips into buds, then blend out the taper at contact.
         float taper=smoothstep(.91,1.,position.x)*opening;
-        radius*=fade*mix(.63,1.,flex)*(1.-taper);
+        radius*=fade*mix(.63,1.,flex)*(1.-taper)*(1.-.46*socket);
         vec3 local=vec3(mix(portA.x,span-portB.x,u)/span,axis+radius*dir);
         vec4 mv=modelViewMatrix*instanceMatrix*vec4(local,1.);
         surface=normalMatrix*mat3(instanceMatrix)*vec3(0.,dir);
@@ -217,8 +310,15 @@ function initConduits(){
     const links=G.links.filter(({a,b})=>stationOnline(a)&&stationOnline(b)&&isVisible(a)&&isVisible(b));
     snapshot=links.map(({a,b})=>({a,b,x:a.x,y:a.y,u:b.x,v:b.y,r:a.r,s:b.r,ma:model(a),mb:model(b)}));
     delays.clear();
-    const graph=new Map(),counts=new Map(),next=new Map();
+    const graph=new Map(),counts=new Map(),next=new Map(),occupied=new Map();
+    const edgeKey=(a,b)=>a.id<b.id?tag(a)+'/'+tag(b):tag(b)+'/'+tag(a);
+    function taken(e){
+      if(!occupied.has(e))occupied.set(e,new Set());
+      return occupied.get(e);
+    }
     for(const {a,b} of links){
+      const old=previous.get(edgeKey(a,b));
+      if(old)for(const e of [a,b])taken(e).add(old.ports.get(e.id));
       const faction=G.players[a.owner].faction;
       counts.set(faction,(counts.get(faction)||0)+1);
       if(!graph.has(a))graph.set(a,[]);
@@ -239,19 +339,19 @@ function initConduits(){
           if(d<.001)continue;
           delays.set(b.id,delay+d/BLOOD_SPEED);queue.push(b);
           const mesh=batches.get(G.players[a.owner].faction);
-          const key=a.id<b.id?tag(a)+'/'+tag(b):tag(b)+'/'+tag(a);
+          const key=edgeKey(a,b);
           let edge=previous.get(key);
           if(!edge){
             const ports=new Map();
-            ports.set(a.id,linkPort(a,dx/d,dz/d,d,model(a)));
-            ports.set(b.id,linkPort(b,-dx/d,-dz/d,d,model(b)));
+            ports.set(a.id,selectAnchor(a,b,model(a),taken(a)));
+            ports.set(b.id,selectAnchor(b,a,model(b),taken(b)));
             edge={ports,start:reducedMotion.matches?G.time-2:G.time};
           }
           next.set(key,edge);
           const first=edge.ports.get(a.id),last=edge.ports.get(b.id);
           const attrs=mesh.geometry.attributes;
-          attrs.portA.setXYZ(mesh.count,first.x,first.y,first.z);
-          attrs.portB.setXYZ(mesh.count,last.x,last.y,-last.z);
+          attrs.portA.setXYZ(mesh.count,(first.x*dx+first.z*dz)/d,first.y,(first.z*dx-first.x*dz)/d);
+          attrs.portB.setXYZ(mesh.count,-(last.x*dx+last.z*dz)/d,last.y,(last.z*dx-last.x*dz)/d);
           matrix.makeRotationY(-Math.atan2(dz,dx));
           matrix.elements[0]=dx;matrix.elements[2]=dz;
           matrix.setPosition(a.x,0,a.y);

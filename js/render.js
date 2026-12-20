@@ -404,7 +404,16 @@ async function warmScene() {
   for(const faction of ["charter","caravan","marrow"]) weaponBatch(faction).visible=true;
   try {
     // Use the same lights, shadow settings, shaders and vertex formats as a match.
-    for (const m of Object.values(loadedModels)) {
+    for (const [type,m] of Object.entries(loadedModels)) {
+      const def=BUILDINGS[type];
+      if(def){
+        const layout=stationAnchors({type,def,r:def.radius,kind:'building'},m);
+        // Bake socket locations during loading and warm their shared shader once.
+        if(type==='command'){
+          const sample=new THREE.Mesh(layout.geometry,anchorPaint);
+          sample.scale.setScalar(.01);sample.receiveShadow=true;test.add(sample);
+        }
+      }
       const clone=m.clone();
       clone.traverse(n=>{if(n.isMesh){n.receiveShadow=true;n.castShadow=true;}});
       test.add(clone);
@@ -962,6 +971,7 @@ function syncEntities() {
     if (!o) {
       if (loadedModels[variant(e)]) o = useModelFile(e);
       else o = buildModel(e);
+      if(e.kind==='building')attachStationAnchors(o,e,loadedModels[variant(e)]);
       o.userData.type = e.type;
       scene.add(o); objs.set(e.id, o);
     }

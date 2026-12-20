@@ -22,7 +22,8 @@ function setup(){
 test('ports seat inside offset hulls and ignore rotating weapons',()=>{
   const {batch,b,G,net}=setup();
   const {portA,portB}=batch.geometry.attributes;
-  assert.ok(Math.abs(portA.getX(0)-9.15)<.001);
+  // The shoe sits .85 inside the pad and projects .86 socket radii.
+  for(const port of [portA,portB])assert.ok(Math.abs(port.getX(0)-(10-.85+.86*3.65))<.001);
   for(const port of [portA,portB])assert.ok(Math.abs(port.getZ(0)-2)<.001);
   assert.equal(batch.instanceColor.getZ(0),2);
   b.y=95;G.time=4;net.sync();
@@ -42,4 +43,53 @@ test('new links start once, preserve existing joins and reconnect after shutdown
   a.hidden=true;net.sync();assert.equal(batch.count,1);
   ctx.reducedMotion.matches=true;net.sync();assert.equal(batch.material.uniforms.motion.value,0);
   net.reset();assert.equal(batch.count,0);
+});
+
+test('permanent anchors survive shutdown and diagonal links use the actual socket centres',()=>{
+  const {ctx,batch,net,G,a,b,station}=setup();
+  const pad=ctx.loadedModels.command,building=new THREE.Group();
+  ctx.attachStationAnchors(building,a,pad);
+  const rack=building.getObjectByName('stationSockets');
+  assert.ok(rack?.isMesh);
+  const layout=ctx.stationAnchors(a,pad);
+  assert.equal(rack.geometry,layout.geometry);
+  const c=station(3,45);c.y=133;
+  G.links.unshift({a,b:c});net.sync();
+  const {portA,portB}=batch.geometry.attributes;
+  const endpoints=[];
+  for(let i=0;i<2;i++){
+    const m=new THREE.Matrix4();batch.getMatrixAt(i,m);
+    const d=Math.hypot(m.elements[0],m.elements[2]);
+    for(const [attr,finish] of [[portA,false],[portB,true]]){
+      const v=new THREE.Vector3().fromBufferAttribute(attr,i);
+      v.x=finish?1-v.x/d:v.x/d;
+      v.applyMatrix4(m);
+      if(finish)v.sub(new THREE.Vector3(m.elements[0],0,m.elements[2]));
+      else endpoints.push(v);
+      assert.ok(layout.ports.some(p=>p.distanceTo(v)<.001));
+    }
+  }
+  assert.ok(endpoints[0].distanceTo(endpoints[1])>1);
+  a.online=false;net.sync();
+  assert.equal(batch.count,0);
+  assert.ok(rack.visible&&rack.parent===building);
+  assert.equal(ctx.stationAnchors(a,pad),layout);
+});
+
+test('each deployed building has sockets on its own GLB template',async()=>{
+  const ctx=vm.createContext({THREE,console,TextDecoder,ArrayBuffer,Uint8Array,URL,Blob,performance});
+  const read=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8');
+  vm.runInContext(read('js/config.js')+'\nconst modelScale=e=>MODEL_SCALE[e.type]||MODEL_SCALE.building;',ctx);
+  vm.runInContext(read('lib/GLTFLoader.js'),ctx);
+  vm.runInContext(source,ctx);
+  const buildings=vm.runInContext('BUILDINGS',ctx);
+  for(const [type,def] of Object.entries(buildings)){
+    const bytes=fs.readFileSync(path.join(__dirname,'../assets/models',type+'.glb'));
+    const file=await new THREE.GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length),'');
+    const e={type,def,r:def.radius,kind:'building'};
+    const {ports,geometry}=ctx.stationAnchors(e,file.scene);
+    assert.ok(ports.length>=3,type+' has '+ports.length+' sockets');
+    assert.ok(geometry.attributes.position.array.every(Number.isFinite),type);
+    assert.ok(ports.every(p=>p.length()<2.2*e.r),type);
+  }
 });
