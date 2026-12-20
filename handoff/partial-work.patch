@@ -1,0 +1,2173 @@
+diff --git a/desktop/main.js b/desktop/main.js
+index 6b1fe16..18c95d7 100644
+--- a/desktop/main.js
++++ b/desktop/main.js
+@@ -6,6 +6,13 @@ const path = require('path');
+ const { pathToFileURL } = require('url');
+ 
+ const ROOT = path.join(__dirname, '..');
++
++// Graphics: on laptops with two graphics chips, ask for the fast one (Chromium otherwise starts on the power-saving
++// chip). Vertical sync stays on; the frame-rate limit and the quality presets are in the game's own Settings.
++// The game also asks WebGL for 'high-performance' itself and stops drawing while the window is hidden, which is
++// why backgroundThrottling can stay off below (a match keeps running when the window is minimised).
++// (No other Chromium switches: the remaining candidates are either already the default or can crash old drivers.)
++app.commandLine.appendSwitch('force_high_performance_gpu');
+ protocol.registerSchemesAsPrivileged([{ scheme: 'game', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+ 
+ let win = null;
+diff --git a/js/ai.js b/js/ai.js
+index 08c28b5..7b53d21 100644
+--- a/js/ai.js
++++ b/js/ai.js
+@@ -53,7 +53,15 @@ function aiThink(p) {
+     }
+   }
+   const onCrystal = harvesters.filter(m => m.order && m.order.rtype === 'crystal').length;
+-  let wantCrystal = count(role.yard) > 0 ? Math.floor(harvesters.length / 4) - onCrystal : 0;
++  // crystal piling up while the ore runs dry: everyone back on ore until the bank is spent down
++  const glut = p.res.crystal > 400 && p.res.ore < 200;
++  let wantCrystal = count(role.yard) > 0 && !glut ? Math.floor(harvesters.length / 4) - onCrystal : 0;
++  if (glut) for (const m of harvesters) {
++    if (!m.order || m.order.type !== 'harvest' || m.order.rtype !== 'crystal' || m.carry) continue;
++    let a = null; for (const d of dropoffs) { a = nearestAsteroid(d, 'ore', 700); if (a) break; }
++    if (!a) break;
++    cmdHarvest([m], a);
++  }
+   if (wantCrystal > 0) {                 // nobody is idle: move a few ore harvesters over to crystal
+     for (const m of harvesters) {
+       if (wantCrystal <= 0) break;
+diff --git a/js/config.js b/js/config.js
+index a0ea72c..825b774 100644
+--- a/js/config.js
++++ b/js/config.js
+@@ -47,6 +47,8 @@ const PLAYER_NAMES = ['You', 'Crimson Fleet', 'Verdant Pact', 'Solar Union', 'Vi
+ 
+ const MAX_SUPPLY = 100;
+ const MAX_QUEUE = 5;
++const SUPREME_UNLOCK = 600;     // seconds of play before any supreme unit can be ordered
++const RELIEF_ORE = 2;           // ore per second for a headquarters whose owner has no harvester and cannot afford one
+ const FOG_CELL = 100;
+ 
+ /* ------------------------------------------------------------------
+@@ -111,7 +113,7 @@ const UNITS = {
+     name: 'Sovereign', key: 'v', cost: { ore: 1500, crystal: 900, iridium: 32 }, supply: 10, hp: 6500, speed: 46, radius: 56,
+     buildTime: 120, sight: 560, dmg: 170, range: 430, cooldown: 2.4, weapon: 'plasma', shotSpeed: 340, splash: 110,
+     requires: 'lab', supreme: true, ability: ['barrage'],
+-    desc: 'SUPREME UNIT. Dreadnought with a siege cannon and an orbital Barrage. Requires a Research Lab.',
++    desc: 'SUPREME UNIT. Dreadnought with a siege cannon and an orbital Barrage. Requires a Research Lab. Cannot be ordered before 10:00.',
+   },
+   lancer: {
+     name: 'Lancer', key: 'n', cost: { ore: 200, crystal: 100 }, supply: 3, hp: 220, speed: 80, radius: 16,
+@@ -155,7 +157,7 @@ const UNITS = {
+     name: 'Leviathan', key: 'l', cost: { ore: 1400, crystal: 850, iridium: 32 }, supply: 10, hp: 6000, speed: 72, radius: 54,
+     buildTime: 115, sight: 600, dmg: 15, range: 310, cooldown: 0.4, weapon: 'laser', salvo: 6, moveFire: true,
+     requires: 'chartroom', supreme: true, ability: ['broadside'],
+-    desc: 'SUPREME UNIT. Gunship that fires six beams at once, even while moving. Requires a Chartroom.',
++    desc: 'SUPREME UNIT. Gunship that fires six beams at once, even while moving. Requires a Chartroom. Cannot be ordered before 10:00.',
+   },
+   sower: {
+     name: 'Sower', key: 'o', cost: { ore: 130, crystal: 40 }, supply: 2, hp: 130, speed: 160, radius: 12,
+@@ -229,7 +231,7 @@ const UNITS = {
+     name: 'Worldeater', key: 'e', cost: { ore: 1300, crystal: 800, iridium: 32 }, supply: 10, hp: 8500, speed: 42, radius: 58,
+     buildTime: 125, sight: 520, dmg: 95, range: 190, cooldown: 0.6, weapon: 'laser', vsStation: 1.5,
+     requires: 'deepvein', supreme: true, ability: ['devour'], deathBlast: { r: 230, dmg: 320 },
+-    desc: 'SUPREME UNIT. A living moon that chews through stations, eats asteroids to heal, and erupts when it dies. Requires a Deepvein.',
++    desc: 'SUPREME UNIT. A living moon that chews through stations, eats asteroids to heal, and erupts when it dies. Requires a Deepvein. Cannot be ordered before 10:00.',
+   },
+ };
+ 
+@@ -259,7 +261,7 @@ const BUILDINGS = {
+   lab: {
+     name: 'Research Lab', key: 'l', cost: { ore: 150, crystal: 100 }, hp: 800, radius: 30, buildTime: 30, sight: 320,
+     requires: 'shipyard', needsField: true,
+-    desc: 'Unlocks Battlecruisers. +1 RP/s, or +1.5 when linked. Requires a Shipyard.',
++    desc: 'Unlocks Battlecruisers. +1 RP/s, or +1.5 when linked; further labs add 0.25 each. Requires a Shipyard.',
+   },
+   turret: {
+     name: 'Defense Turret', key: 't', cost: { ore: 125 }, hp: 650, radius: 18, buildTime: 16, sight: 380,
+@@ -297,7 +299,7 @@ const BUILDINGS = {
+   chartroom: {
+     name: 'Chartroom', key: 'c', cost: { ore: 150, crystal: 100 }, hp: 600, radius: 28, buildTime: 30, sight: 320,
+     requires: 'foundry', mobile: { speed: 55, radius: 18 }, ability: ['anchor'],
+-    desc: 'Unlocks Windjammers while anchored. +1 RP/s, or +1.5 when linked. Requires a Foundry.',
++    desc: 'Unlocks Windjammers while anchored. +1 RP/s, or +1.5 when linked; further Chartrooms add 0.25 each. Requires a Foundry.',
+   },
+   gunraft: {
+     name: 'Gun Raft', key: 'g', cost: { ore: 125 }, hp: 500, radius: 18, buildTime: 16, sight: 380,
+@@ -334,7 +336,7 @@ const BUILDINGS = {
+   deepvein: {
+     name: 'Deepvein', key: 'd', cost: { ore: 150, crystal: 100 }, hp: 700, radius: 26, buildTime: 30, sight: 320,
+     supplyGive: 4, needsHost: true, requires: 'cradle',
+-    desc: 'Unlocks the Maw. +4 supply and +1 RP/s, or +1.5 when linked. Requires a Cradle.',
++    desc: 'Unlocks the Maw. +4 supply and +1 RP/s, or +1.5 when linked; further Deepveins add 0.25 each. Requires a Cradle.',
+   },
+   spine: {
+     name: 'Spine', key: 'n', cost: { ore: 100 }, hp: 550, radius: 18, buildTime: 16, sight: 380,
+@@ -511,6 +513,37 @@ const LIGHTING = {
+   fov: 40, camDistance: 1140, camTilt: 0.97,                         // camera: field of view, distance at zoom 1, tilt in radians (1.57 = straight down)
+ };
+ 
++/* ------------------------------------------------------------------
++   GRAPHICS QUALITY presets (Settings > Display > Graphics quality).
++   Looks and speed only: the simulation never reads this table.
++   "Auto" starts from `QUALITY_AUTO.start` and lowers the render scale by
++   itself while the frame rate is below target (see render.js).
++     scale        share of the window resolution the 3D scene is drawn at
++     maxW, maxH   the 3D scene is never drawn larger than this
++     msaa         anti-aliasing samples (0 = off)
++     bloom        glow around bright things; bloomScale = its size compared
++                  with the scene, bloomMips = how many blur steps (3 to 5)
++     shadows      shadow map size (0 = no shadows); shadowSoft = soft edges;
++                  shadowEvery = redraw the shadows every n-th game tick
++     lights       [explosion flashes, event lights, sun lights] lit at once
++     sky          0 = planet and gas only, 1 = + deep-sky objects and fog haze
++     stars        share of the background stars that are drawn
++     fx           0 = no wakes / station lights / rock sparkles, 1 = short
++                  wakes, 2 = paired wake segments, 3 = everything
++     maxFx        most hit / spark / beam effects drawn per frame
++     links        0 = plain station links, 1 = full detail
++     aniso        texture sharpness at a slant
++     overlayDpr   most device pixels per CSS pixel for rings, bars and beams
++------------------------------------------------------------------- */
++const QUALITY = {
++  low:    { label: 'Low',    scale: 0.6, maxW: 1920, maxH: 1200, msaa: 0, bloom: false, bloomScale: 0.5, bloomMips: 3, shadows: 0,    shadowSoft: false, shadowEvery: 2, lights: [2, 1, 1], sky: 0, stars: 0.5, fx: 0, maxFx: 60,  links: 0, aniso: 1,  overlayDpr: 1 },
++  medium: { label: 'Medium', scale: 0.8, maxW: 1920, maxH: 1200, msaa: 2, bloom: true,  bloomScale: 0.5, bloomMips: 3, shadows: 1024, shadowSoft: false, shadowEvery: 2, lights: [4, 2, 2], sky: 1, stars: 1,   fx: 1, maxFx: 160, links: 1, aniso: 4,  overlayDpr: 1.5 },
++  high:   { label: 'High',   scale: 1,   maxW: 1920, maxH: 1200, msaa: 4, bloom: true,  bloomScale: 1,   bloomMips: 5, shadows: 2048, shadowSoft: true,  shadowEvery: 1, lights: [8, 6, 3], sky: 1, stars: 1,   fx: 2, maxFx: 400, links: 1, aniso: 8,  overlayDpr: 1.5 },
++  ultra:  { label: 'Ultra',  scale: 1,   maxW: 2560, maxH: 1440, msaa: 4, bloom: true,  bloomScale: 1,   bloomMips: 5, shadows: 4096, shadowSoft: true,  shadowEvery: 1, lights: [8, 6, 3], sky: 1, stars: 1,   fx: 3, maxFx: 999, links: 1, aniso: 16, overlayDpr: 2 },
++};
++// Auto: where it starts, how far the render scale may drop (share of the window), and how patient it is (seconds).
++const QUALITY_AUTO = { start: 'medium', software: 'low', floor: 0.5, step: 0.1, rise: 0.05, slowFor: 1.2, calmFor: 4, dropAfter: 6 };
++
+ /* ------------------------------------------------------------------
+    ART HOOK: to replace a placeholder with a real 3D model, add an entry
+    here, e.g.  fighter: 'assets/models/fighter.glb'
+diff --git a/js/events.js b/js/events.js
+index acf6375..89c48b7 100644
+--- a/js/events.js
++++ b/js/events.js
+@@ -65,7 +65,7 @@ const EVENT_IMPL = {
+           if (d < C.pull) { const s = C.pullSpeed * (1 - d / C.pull) * dt; e.x += dx / d * s; e.y += dy / d * s; }
+         } else if (e.kind === 'building') {
+           if (d < C.burnR + e.r) damage(e, C.burn * dt / takenMult(e), null, true);   // gravity ignores shields
+-        } else if (d < C.capture && !e.host && !e.held && !e.ember && e.type !== 'relic') {      // a sun keeps its ember rocks
++        } else if (d < C.capture && !e.host && !e.held && !e.ember && e.type !== 'relic' && e.type !== 'iridium') {      // a sun keeps its ember rocks; research sites and iridium veins stay put
+           if (e.amount < C.swallowBelow || e.type === 'wreck') { kill(e); addFx('ring', e.x, e.y, { size: 20, life: 0.4, color: '#c06bff', shrink: true }); }
+           else { e.held = true; e.orbA = Math.atan2(e.y - ev.y, e.x - ev.x); ev.rocks.push(e.id); }
+         }
+@@ -240,7 +240,7 @@ const EVENT_IMPL = {
+         const x = 300 + R() * (G.size - 600), y = 300 + R() * (G.size - 600);
+         let best = null, bd = 900;
+         for (const a of G.ents) {
+-          if (a.kind !== 'asteroid' || a.held || a.type === 'relic' || a.def.gives) continue;
++          if (a.kind !== 'asteroid' || a.held || a.type === 'relic' || a.type === 'iridium' || a.def.gives) continue;
+           const d = Math.hypot(a.x - x, a.y - y); if (d < bd) { bd = d; best = a; }
+         }
+         if (!best || !farFromStarts(best.x, best.y, 900)) continue;
+@@ -252,7 +252,7 @@ const EVENT_IMPL = {
+     start(ev) {
+       const C = EVENTS.surge;
+       ev.t = C.dur;
+-      for (const a of G.ents) if (a.kind === 'asteroid' && a.type !== 'relic' && Math.hypot(a.x - ev.x, a.y - ev.y) <= C.radius) a.surgeUntil = G.time + C.dur;
++      for (const a of G.ents) if (a.kind === 'asteroid' && a.type !== 'relic' && a.type !== 'iridium' && Math.hypot(a.x - ev.x, a.y - ev.y) <= C.radius) a.surgeUntil = G.time + C.dur;
+     },
+     tick() {},
+   },
+diff --git a/js/game.js b/js/game.js
+index 0597e5d..c003b4d 100644
+--- a/js/game.js
++++ b/js/game.js
+@@ -386,6 +386,7 @@ function cmdBuild(u, btype, x, y) {
+ function cmdTrain(b, utype) {
+   const d = UNITS[utype], p = G.players[b.owner], n = d.count || 1;
+   if (!b.def.produces?.includes(utype)) return 'Cannot train that here';
++  const lock = trainLock(utype); if (lock) return lock;
+   if (d.deploysTo && BUILDINGS[d.deploysTo].tech && !p.tech.has(d.deploysTo)) return 'Research ' + BUILDINGS[d.deploysTo].name + ' first';
+   if (d.deploysTo) { const capErr = incomeError(b.owner, d.deploysTo); if (capErr) return capErr; }
+   if (!b.built) return 'Still under construction';
+@@ -395,12 +396,22 @@ function cmdTrain(b, utype) {
+   if (d.requires && !hasBuilding(b.owner, d.requires)) return 'Requires ' + BUILDINGS[d.requires].name;
+   if (d.cost.iridium > (p.res.iridium||0)) return 'Need ' + Math.ceil(d.cost.iridium-(p.res.iridium||0)) + ' more iridium · find a lime Ir vein';
+   if (!canAfford(p, d.cost)) return 'Not enough resources';
+-  const s = supply(b.owner);
+-  if (s.used + d.supply * n > s.cap) return s.cap >= MAX_SUPPLY ? 'Supply limit reached' : 'Not enough supply - ' + FACTIONS[p.faction].supplyHint;
++  // station-ships cost no supply, and a player with no worker at all may always order one, so being over the cap is never a dead end
++  const s = supply(b.owner), lifeline = utype === FACTIONS[p.faction].worker && !hasUnit(b.owner, utype);
++  if (d.supply * n > 0 && !lifeline && s.used + d.supply * n > s.cap) return s.cap >= MAX_SUPPLY ? 'Supply limit reached' : 'Not enough supply - ' + FACTIONS[p.faction].supplyHint;
+   pay(p, d.cost);
+   b.queue.push(utype);
+   return null;
+ }
++// supreme units cannot be ordered in the opening minutes (SUPREME_UNLOCK in config.js). Returns the reason, or null.
++function trainLock(utype) {
++  if (!UNITS[utype].supreme || G.time >= SUPREME_UNLOCK) return null;
++  return 'Supreme units unlock at ' + Math.floor(SUPREME_UNLOCK / 60) + ':' + String(SUPREME_UNLOCK % 60).padStart(2, '0');
++}
++// does the player have this unit type, alive or on order?
++function hasUnit(pid, utype) {
++  return G.ents.some(e => e.owner === pid && !e.dead && (e.kind === 'unit' ? e.type === utype : e.kind === 'building' && e.queue.includes(utype)));
++}
+ function cmdCancelLast(b) {
+   if (!b.queue.length) return;
+   const t = b.queue.pop();
+@@ -438,6 +449,7 @@ function cmdAbility(ents, key, target) {
+     switch (key) {
+       case 'brace': case 'burrow':
+         if (!e.braced && e.order && (e.order.type === 'move' || (key === 'burrow' && e.order.type === 'amove'))) e.order = null;   // digging in ends the trip
++        if (!e.braced && e.order) e.order.dug = true;      // braced on purpose under this order: hold until told otherwise
+         e.switchT = A.switchTime; e.switchKind = 'brace'; e.moving = false;
+         break;
+       case 'anchor':
+@@ -481,7 +493,7 @@ function cmdAbility(ents, key, target) {
+         break;
+       case 'devour': {
+         let best = null, bd = A.range + e.r;
+-        for (const a of near(e.x, e.y, A.range + e.r + 60)) { if (a.kind !== 'asteroid' || a.type === 'relic' || a.host || a.held) continue; const dd = dist(a, e); if (dd < bd) { bd = dd; best = a; } }
++        for (const a of near(e.x, e.y, A.range + e.r + 60)) { if (a.kind !== 'asteroid' || a.type === 'relic' || a.type === 'iridium' || a.host || a.held) continue; const dd = dist(a, e); if (dd < bd) { bd = dd; best = a; } }
+         if (!best) { err = 'No free asteroid in reach'; continue; }
+         addFx('laser', e.x, e.y, { x2: best.x, y2: best.y, color: '#78ffdc', life: 0.4, wide: true });
+         kill(best); e.hp = Math.min(e.maxHp, e.hp + A.heal);
+@@ -579,16 +591,47 @@ function turnTo(u, a, dt) {
+   const d = ((a - u.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI, rate = (u.braced ? 4.5 : 9) * dt;
+   u.angle += clamp(d, -rate, rate);
+ }
++// Unstick rule. A ship that makes no headway for a second and a half picks one side and follows the edge of whatever is
++// in its way (two touching rocks, a station beside a rock, a whole arc of them) until it has a clear run at its goal
++// again and is closer to it than where it got stuck (m.hit); if that side is a dead end it tries the other. u.mv.jam counts the times it got stuck since it last got closer.
++function detourSide(u, x, y, d) {
++  let m = u.mv;
++  if (!m) m = u.mv = { tx: x, ty: y, best: d, since: G.time, cx: u.x, cy: u.y, ct: G.time, last: G.time, slow: 0, jam: 0, side: 0, hit: 0, pref: u.id & 1 ? 1 : -1 };
++  else if (G.time - m.last > 0.25) { m.tx = x; m.ty = y; m.best = d; m.since = m.ct = G.time; m.cx = u.x; m.cy = u.y; m.slow = 0; m.jam = 0; m.side = 0; }
++  else if (Math.abs(x - m.tx) + Math.abs(y - m.ty) > 80) { m.tx = x; m.ty = y; m.best = m.hit = d; m.since = G.time; m.jam = 0; }       // new goal, or the target moved on
++  m.last = G.time;
++  if (d < m.best - 30) { m.best = d; m.since = G.time; m.jam = 0; }
++  if (G.time - m.ct >= 0.75) {
++    m.slow = Math.hypot(u.x - m.cx, u.y - m.cy) < speedOf(u) * 0.22 ? m.slow + 1 : 0;
++    m.cx = u.x; m.cy = u.y; m.ct = G.time;
++    if (m.slow >= 2) { m.slow = 0; m.jam++; if (m.side) m.pref = -m.pref; else m.hit = d; m.side = m.pref; }
++  }
++  return m.side;
++}
++// a move order ends where the ship cannot get any closer: blocked right beside its spot, boxed in, or after a long way round that led nowhere
++function jammed(u, o) {
++  const m = u.mv;
++  if (!m || m.last !== G.time || !m.jam) return false;
++  return m.jam >= 6 || (m.jam >= 2 && Math.hypot(o.x - u.x, o.y - u.y) < u.r + 100) || (G.time - m.since) * u.def.speed > 3200;
++}
++const WALL = { x: [], y: [], c: [] };          // scratch: the obstacles a detouring ship is touching
+ // returns true once the unit is within `stop` of the point
+ function moveTo(u, x, y, dt, stop, ignoreId) {
+   let dx = x - u.x, dy = y - u.y;
+   const d = Math.hypot(dx, dy);
+   if (d <= (stop || 3)) { u.moving = false; return true; }
+   dx /= d; dy /= d;
++  const side = detourSide(u, x, y, d), gx = dx, gy = dy;
++  let nw = 0, blocked = false;
+   // steer around stations and asteroids
+-  for (const ob of near(u.x, u.y, 140)) {
++  for (const ob of near(u.x, u.y, side ? 240 : 140)) {
+     if (ob.kind === 'unit' || ob.id === ignoreId) continue;
+     const ox = ob.x - u.x, oy = ob.y - u.y, od = Math.hypot(ox, oy) || 1, clear = od - ob.r - u.r;
++    if (side) {
++      if (clear < 34) { WALL.x[nw] = ox / od; WALL.y[nw] = oy / od; WALL.c[nw++] = clear; }
++      const al = ox * gx + oy * gy;              // is it on the straight run toward the goal?
++      if (al > 0 && al < Math.min(d, 200) + ob.r && Math.abs(ox * gy - oy * gx) < ob.r + u.r + 2 && Math.hypot(x - ob.x, y - ob.y) >= ob.r + u.r + 8) blocked = true;
++    }
+     if (clear > 26 || ox * dx + oy * dy <= 0) continue;
+     if (Math.hypot(x - ob.x, y - ob.y) < ob.r + u.r + 8) {      // destination is inside the obstacle
+       if (clear < 6) { u.moving = false; return true; }
+@@ -600,6 +643,22 @@ function moveTo(u, x, y, dt, stop, ignoreId) {
+     dx = dx * (1 - w) + tx * w; dy = dy * (1 - w) + ty * w;
+     const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+   }
++  if (side && !blocked && d < u.mv.hit - 10) u.mv.side = 0;             // a clear run at the goal from closer than before: the detour is over
++  else if (side && nw) {
++    // follow the edge of the nearest obstacle on the chosen side; where that leads into another one it touches, follow that one
++    let k = 0;
++    for (let i = 1; i < nw; i++) if (WALL.c[i] < WALL.c[k]) k = i;
++    for (let n = 0; n < 3; n++) {
++      const tx = -WALL.y[k] * side, ty = WALL.x[k] * side;
++      let into = -1, most = 0.15;
++      for (let i = 0; i < nw; i++) { if (i === k || WALL.c[i] > 6) continue; const a = tx * WALL.x[i] + ty * WALL.y[i]; if (a > most) { most = a; into = i; } }
++      if (into < 0) break;
++      k = into;
++    }
++    const out = clamp((8 - WALL.c[k]) / 8, -1, 1) * 0.6;       // keep a few px off it
++    dx = -WALL.y[k] * side - WALL.x[k] * out; dy = WALL.x[k] * side - WALL.y[k] * out;
++    const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
++  }
+   const step = Math.min(speedOf(u) * dt, d);
+   u.x += dx * step; u.y += dy * step; u.moving = true;
+   turnTo(u, Math.atan2(dy, dx), dt);
+@@ -791,26 +850,26 @@ function updateUnit(u, dt) {
+         const t = o.tid && getEnt(o.tid);
+         if (t && u.cd <= 0 && dist(u, t) - t.r <= d.range) fire(u, t);
+       }
+-      if (moveTo(u, o.x, o.y, dt)) u.order = null;
++      if (moveTo(u, o.x, o.y, dt) || jammed(u, o)) u.order = null;
+       break;
+     case 'amove': {
+       if (!d.dmg) {                                 // unarmed support ships stay just behind the fighting
+         if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; o.hold = !!acquire(u, 320); }
+-        if (!o.hold && moveTo(u, o.x, o.y, dt)) u.order = null;
++        if (!o.hold && (moveTo(u, o.x, o.y, dt) || jammed(u, o))) u.order = null;
+         break;
+       }
+       if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; const t = acquire(u, u.braced ? rangeOf(u) : d.sight * 0.85); o.tid = t ? t.id : 0; }
+       const t = o.tid && getEnt(o.tid);
+       if (t) engage(u, t, dt);
+-      else if (u.braced && d.braceOnly) cmdAbility([u], 'brace');            // artillery packs up by itself
+-      else if (u.braced && d.ambush) cmdAbility([u], 'burrow');
+-      else if (!u.braced && moveTo(u, o.x, o.y, dt)) u.order = null;
++      else if (u.braced && (d.braceOnly || d.ambush || !o.dug)) cmdAbility([u], d.ambush ? 'burrow' : 'brace');      // artillery and Lurks pack up by themselves; others when the order came after they braced
++      else if (!u.braced && (moveTo(u, o.x, o.y, dt) || jammed(u, o))) u.order = null;
+       break;
+     }
+     case 'attack': {
+       const t = getEnt(o.target);
+       if (!t || !d.dmg || hiddenFrom(t, u)) { u.order = null; break; }       // a target that hides is lost
+       if (o.auto && dist(u, t) - t.r > (u.braced ? rangeOf(u) : d.sight * 1.4)) { u.order = null; break; }
++      if (u.braced && !o.auto && !o.dug && !d.braceOnly && dist(u, t) - t.r > rangeOf(u)) { cmdAbility([u], d.ambush ? 'burrow' : 'brace'); break; }   // ordered onto something out of reach: un-brace and go
+       engage(u, t, dt);
+       break;
+     }
+@@ -847,7 +906,7 @@ function updateUnit(u, dt) {
+         const salvage = a.def.gives && d.salvage ? d.salvage : 1;
+         if (o.t >= (a.def.mineTime || d.mineTime) / salvage) {
+           const amt = Math.min(a.def.load || d.carry, a.amount);
+-          a.amount -= amt; u.carry = amt; u.carryType = a.def.gives || a.type; u.carryMult = a.surgeUntil > G.time ? 2 : 1;
++          a.amount -= amt; u.carry = amt; u.carryType = a.def.gives || a.type; u.carryMult = a.surgeUntil > G.time && a.type !== 'iridium' ? 2 : 1;
+           if (a.amount <= 0) kill(a);
+           u.order = { type: 'return', back: a.id, rtype: a.type, x: a.x, y: a.y };
+         }
+@@ -923,7 +982,7 @@ function updateBuilding(b, dt) {
+     const a = getEnt(b.host);
+     if (a) {
+       const amt = Math.min(a.amount, (a.def.boreRate || d.yield) * (b.gorgeUntil > G.time ? ABILITIES.gorge.mult : 1) * dt);
+-      a.amount -= amt; p.res[a.def.gives || a.type] += amt * p.gather * (a.surgeUntil > G.time ? 2 : 1);
++      a.amount -= amt; p.res[a.def.gives || a.type] += amt * p.gather * (a.surgeUntil > G.time && a.type !== 'iridium' ? 2 : 1);
+       if(a.type==='iridium' && Math.abs(p.res.iridium-Math.round(p.res.iridium))<1e-8) p.res.iridium=Math.round(p.res.iridium);
+       if (a.amount <= 0.001) kill(a);
+     }
+@@ -1045,11 +1104,19 @@ function stepGame(dt) {
+ }
+ 
+ // a player lives while they own any station, or any station-ship that could still anchor
+-const isBase = e => e.kind === 'building' || (e.kind === 'unit' && e.def.deploysTo);
++// (a spent Bore whose rock is gone is only a husk: it does not keep its owner in the match)
++// A headquarters whose owner has no harvester left and cannot pay for one scrapes together the ore for it
++// (RELIEF_ORE per second), so losing every worker while broke is a setback and not the end of the match.
++function reliefOre(p) {
++  const w = FACTIONS[p.faction].worker, cost = UNITS[w].cost.ore || 0;
++  if (!UNITS[w].carry || p.res.ore >= cost || hasUnit(p.id, w) || !hasBuilding(p.id, FACTIONS[p.faction].hq)) return;
++  p.res.ore = Math.min(cost, p.res.ore + RELIEF_ORE);
++}
++const isBase = e => (e.kind === 'building' && !e.husk) || (e.kind === 'unit' && !!e.def.deploysTo);
+ function checkVictory() {
+   for (const p of G.players) {
+     if (!p.alive) continue;
+-    if (G.ents.some(e => e.owner === p.id && !e.dead && isBase(e))) continue;
++    if (G.ents.some(e => e.owner === p.id && !e.dead && isBase(e))) { reliefOre(p); continue; }
+     p.alive = false;
+     for (const e of G.ents) if (e.owner === p.id) kill(e, 'nowreck');
+     if (p.id !== G.human) say(p.name + ' has been eliminated');
+diff --git a/js/main.js b/js/main.js
+index 24cca80..0c73b47 100644
+--- a/js/main.js
++++ b/js/main.js
+@@ -1,26 +1,129 @@
+ 'use strict';
+-/* Boot, menu and the main loop. */
++/* Boot, menu, match loading screen and the main loop. */
+ 
+ const STEP = 1 / 30;
+-let acc = 0, last = 0, frame = 0, endShown = false;
++let acc = 0, last = 0, endShown = false;
++let matchMap = 'medium';                          // size key of the map being played
++let matchLoading = false;                         // true while the loading screen covers a starting match, 'fade' while it clears
+ 
+-function startGame() {
+-  closeResearch();
++// Shown one per match on the loading screen (and swapped if loading takes long).
++const TIPS = [
++  'Stations within 360 of each other link up. Linked stations build ships 10% faster.',
++  'Violet asteroids give research points to the only player with a station next to them.',
++  'Click the Iridium counter to find a vein. Heavy ships cost 8 iridium, supreme units 32.',
++  'Double-click a ship to select every ship of that type on screen.',
++  'Ctrl+1 to 9 saves a control group. Press the number twice to jump to it.',
++  'Space jumps back to your main base. Tab opens the tech tree and pauses the match.',
++  'A sun collector gives 1 crystal per second forever. Each sun has room for four.',
++  'Ships inside a dust cloud take 30% less damage.',
++  'Warning chips at the top announce space events. Click one to see where it will hit.',
++  'Wrecks left by destroyed ships can be salvaged for ore.',
++  'A drained shield collapses and needs 20 seconds to restart. Pull back or protect it.',
++  'Press A, then click, to attack-move: the fleet fights everything on its way.',
++  'Hold Shift while placing a station to place another one straight away.',
++  'Press F3 to show the frame rate. Graphics quality is under Settings.',
++];
++let tipIndex = Math.floor(Math.random() * TIPS.length);
++
++// What the skirmish setup page currently asks for.
++function matchOptions() {
+   const map = document.querySelector('input[name=map]:checked').value;
+   const gen = {}; for (const k in MAP_OPTIONS) gen[k] = $('opt_' + k).value;
+   const seedText = $('seed').value.trim();
+   let seed = 0;                                   // blank = new random map; text is hashed so any word works
+   if (/^\d+$/.test(seedText)) seed = +seedText % 2147483647;
+   else for (const ch of seedText) seed = (seed * 31 + ch.charCodeAt(0)) % 2147483647;
+-  newGame({ map, ai: +$('aiCount').value, difficulty: $('difficulty').value, gen, seed, faction: $('faction').value, aiFaction: $('aiFaction').value });
++  return { map, ai: +$('aiCount').value, difficulty: $('difficulty').value, gen, seed, faction: $('faction').value, aiFaction: $('aiFaction').value };
++}
++// Builds the match and puts the camera on the player's base. Nothing is shown yet.
++function beginMatch(o) {
++  closeResearch();
++  newGame(o);
+   resetRender();
+-  UI.sel = []; UI.mode = null; UI.groups = {}; UI.cardSig = '?'; UI.paused = false; endShown = false;
++  UI.sel = []; UI.mode = null; UI.groups = {}; UI.cardSig = '?'; UI.paused = false; UI.keys = {}; UI.drag = null; endShown = false;
+   cam.zoom = 1;
+   const p = G.players[G.human]; centerCam(p.start.x, p.start.y);
++  matchMap = o.map;
++}
++// Swaps the menu for the match HUD.
++function enterMatch() {
++  const p = G.players[G.human];
+   $('menu').style.display = 'none'; $('end').style.display = 'none'; $('paused').style.display = 'none';
+-  $('hud').style.display = 'block';syncMusic();
+-  say('You command ' + FACTIONS[p.faction].name + '. ' + MAP_SIZES[map].label + ' sector, ' + (G.players.length - 1) + ' rival fleet(s) · map seed ' + G.seed);
++  $('hud').style.display = 'block'; $('hud').inert = false; syncMusic();
++  say('You command ' + FACTIONS[p.faction].name + '. ' + MAP_SIZES[matchMap].label + ' sector, ' + (G.players.length - 1) + ' rival fleet(s) · map seed ' + G.seed);
+   $('seedLabel').textContent = 'Seed ' + G.seed;
++  acc = 0; last = performance.now();
++}
++// Starts a match at once, with no loading screen and no waiting: for tests and scripts.
++// (The Launch button uses startGame, which does the same work in stages behind the loading screen and returns a promise.)
++function startGameNow(options) {
++  beginMatch(options || matchOptions());
++  tuneQualityForMatch();
++  enterMatch();
++}
++const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
++const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
++// Starts a match behind the loading screen. The work is done in stages between animation frames, so the bar
++// moves and the window never looks frozen; the simulation and all input wait until the screen has cleared.
++async function startGame(options) {
++  if (matchLoading) return;
++  const o = options && options.map ? options : matchOptions();
++  const bay = $('matchBay'), shown = performance.now();
++  const stage = (p, text) => {
++    bay.querySelector('.track i').style.width = p + '%';
++    bay.querySelector('[role=status] b').textContent = p + '%';
++    bay.querySelector('[role=status] span').textContent = text;
++  };
++  const names = () => {
++    const f = G ? G.players[G.human].faction : o.faction, rivals = G ? G.players.length - 1 : Math.min(o.ai, MAP_SIZES[o.map].maxAI);
++    bay.querySelector('h1').textContent = FACTIONS[f] ? FACTIONS[f].name : 'Random faction';
++    bay.dataset.faction = FACTIONS[f] ? f : 'random';
++    bay.querySelector('strong').textContent = MAP_SIZES[o.map].label + ' sector · ' + rivals + (rivals > 1 ? ' rival fleets' : ' rival fleet');
++  };
++  const tip = () => { bay.querySelector('.tip span').textContent = TIPS[tipIndex++ % TIPS.length]; };
++  matchLoading = true;
++  UI.keys = {}; UI.drag = null; UI.mmDrag = false;
++  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
++  G = null;                                       // the old match (if any) stops being drawn behind the screen
++  names(); tip(); stage(0, 'Charting the sector');
++  bay.classList.remove('out'); bay.hidden = false;
++  const tips = setInterval(tip, 5000);
++  try {
++    await nextFrame(); await nextFrame();         // let the screen paint before any work starts
++    stage(10, 'Generating the map');
++    await nextFrame();
++    beginMatch(o);
++    names(); enterMatch(); $('hud').inert = true;
++    stage(35, 'Building fleets and stations');
++    await nextFrame();
++    // One hidden frame of the whole map with everything revealed: every model in this match is built and
++    // sent to the graphics card now, not when it first comes on screen.
++    const view = { x: cam.x, y: cam.y, zoom: cam.zoom, reveal: G.revealAll };
++    G.revealAll = true; cam.zoom = 0.2; cam.x = G.size / 2; cam.y = G.size / 2; clampCam();
++    try { drawScene(); } finally { G.revealAll = view.reveal; cam.x = view.x; cam.y = view.y; cam.zoom = view.zoom; clampCam(); }
++    stage(60, 'Warming up shaders');
++    await nextFrame();
++    tuneQualityForMatch();                        // applies the graphics preset; compiles shaders if it changed
++    await nextFrame();
++    stage(80, 'Lighting the first frame');
++    render(); renderMinimap(); updateHUD();
++    await gpuIdle(6000);
++    stage(100, 'Ready');
++    await nextFrame();
++    const left = 900 - (performance.now() - shown);
++    if (left > 0) await wait(left);               // long enough to be read, never a flicker
++    render();
++    matchLoading = 'fade'; bay.classList.add('out');
++    await wait(reducedMotion.matches ? 60 : 420);
++  } catch (err) {
++    console.error('Match start failed behind the loading screen; starting directly', err);
++    if (!G) startGameNow(o);
++  } finally {
++    clearInterval(tips);
++    bay.hidden = true; bay.classList.remove('out');
++    matchLoading = false;
++    if (G) { $('hud').inert = false; acc = 0; last = performance.now(); UI.keys = {}; }
++  }
+ }
+ function showMenu() { closeResearch(); $('hud').inert=false; $('paused').style.display='none'; G = null; $('menu').style.display = 'flex'; menuPage('home'); $('end').style.display = 'none'; $('hud').style.display = 'none'; }
+ 
+@@ -32,21 +135,46 @@ function syncAiOptions() {
+   sel.value = cur;
+ }
+ 
++// Frame pacing: when the picture was last drawn, the display's own frame interval (measured while a menu is open),
++// and the numbers behind the optional frame-rate readout.
++const pace = { drawn: 0, refresh: 1000 / 60, mapAt: 0, hudAt: 0, frames: 0, work: 0, since: 0 };
+ function loop(now) {
+   requestAnimationFrame(loop);
+-  const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
+-  if (!G || menuOpen() || researchOpen()) return;
++  const raw = now - last, dt = Math.min(0.1, raw / 1000 || 0); last = now;
++  if (!G || menuOpen() || researchOpen() || matchLoading || contextLost) {
++    if (!document.hidden && raw > 3 && raw < 40) pace.refresh += (raw - pace.refresh) * 0.05;
++    if (G && matchLoading === 'fade') renderFrame(now);       // the first frame of the match shows through the fading screen
++    pace.drawn = now; pace.since = now; pace.frames = 0; pace.work = 0;
++    return;
++  }
++  const began = performance.now();
+   updateCamera(dt);
+   if (!UI.paused) { acc += dt; let n = 0; while (acc >= STEP && n++ < 4) { stepGame(STEP); acc -= STEP; } if (acc > STEP) acc = 0; }
+-  render();
+-  if (frame++ % 3 === 0) renderMinimap();
+-  updateHUD();
+   if (G.over && !endShown) {
+     endShown = true;
+     $('endTitle').textContent = G.over.win ? 'Victory' : 'Defeat';
+     $('endTitle').className = G.over.win ? 'win' : 'lose';
+     $('endText').textContent = G.over.win ? 'Every rival fleet has been destroyed. The sector is yours.' : 'Your last station has fallen.';
+     $('end').style.display = 'flex';
++    UI.mode = null; UI.drag = null; UI.keys = {};
++  }
++  // Nothing is drawn while the window is hidden (the match itself goes on). A window in the background draws
++  // 30 times a second; otherwise the optional limit from Settings applies. The simulation above is not affected.
++  if (document.hidden) { pace.drawn = now; return; }
++  const cap = document.hasFocus() ? settings.fpsCap : 30, gap = cap ? 1000 / cap : 0, since = now - pace.drawn;
++  if (gap && since < gap - 3) return;
++  pace.drawn = gap && since < gap * 2 ? pace.drawn + gap : now;
++  renderFrame(now);
++  if (now - pace.mapAt >= 100) { pace.mapAt = now; renderMinimap(); }
++  if (now - pace.hudAt >= 30) { pace.hudAt = now; updateHUD(); }
++  if (document.hasFocus()) tuneQuality(since / 1000, Math.max(pace.refresh, gap) / 1000);
++  pace.frames++; pace.work += performance.now() - began;
++  if (now - pace.since >= 500) {
++    if (settings.showFps) {
++      $('fps').textContent = Math.round(pace.frames * 1000 / (now - pace.since));
++      $('fpsMs').textContent = (pace.work / Math.max(1, pace.frames)).toFixed(1) + ' ms' + (pipeW ? ' · ' + pipeH + 'p' : '');
++    }
++    pace.since = now; pace.frames = 0; pace.work = 0;
+   }
+ }
+ 
+@@ -73,7 +201,21 @@ window.addEventListener('load', () => {
+     for (const k in MAP_OPTIONS) { if (k === 'startRes' || k === 'events') continue; const ks = Object.keys(MAP_OPTIONS[k].choices); $('opt_' + k).value = ks[Math.floor(Math.random() * ks.length)]; }
+     $('seed').value = '';
+   });
+-  $('start').addEventListener('click', startGame);
++  // The match loading screen: the same look as the launch splash, centred, with the faction, the map and a tip.
++  const bay = document.createElement('div');
++  bay.id = 'matchBay'; bay.hidden = true; bay.setAttribute('aria-live', 'polite');
++  bay.innerHTML = `<section><span class="brief">Skirmish</span><h1></h1><strong></strong>
++    <div class="track"><i></i></div><div role="status"><span></span><b>0%</b></div>
++    <p class="tip"><b>Tip</b><span></span></p></section>`;
++  document.body.append(bay);
++  // Optional frame-rate readout beside the clock (Settings, or F3).
++  const fps = document.createElement('span');
++  fps.className = 'res'; fps.id = 'fpsBox'; fps.hidden = !settings.showFps;
++  fps.title = 'Frames per second · time the game spends on one frame · height the 3D scene is drawn at';
++  fps.innerHTML = '<b id="fps">–</b> fps <small id="fpsMs"></small>';
++  $('quit').before(fps);
++  window.addEventListener('keydown', ev => { if (ev.key === 'F3') { ev.preventDefault(); if (!ev.repeat) toggleFps(); } });
++  $('start').addEventListener('click', () => startGame());
+   $('toMenu').addEventListener('click', showMenu);
+   $('quit').addEventListener('click', pauseMenu);
+   initFrontMenu();
+diff --git a/js/menu.js b/js/menu.js
+index 80745ab..296bd5b 100644
+--- a/js/menu.js
++++ b/js/menu.js
+@@ -1,6 +1,6 @@
+ 'use strict';
+ 
+-const defaults={resolution:1, bloom:true, motion:'system', scroll:1, edge:true, volume:.32, music:.38};
++const defaults={quality:'auto', resolution:1, bloom:true, fpsCap:0, showFps:false, motion:'system', scroll:1, edge:true, volume:.32, music:.38};
+ const settings={...defaults};
+ const preferenceKey='starflight.settings.v1';
+ try {
+@@ -8,18 +8,39 @@ try {
+   for(const key in defaults)if(typeof saved[key]===typeof defaults[key])settings[key]=saved[key];
+ } catch {} // Private browsing may restrict storage.
+ const systemMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+-const reducedMotion={get matches(){
+-  return settings.motion==='reduced'||(settings.motion==='system'&&systemMotion.matches);
+-}};
++if(typeof QUALITY!=='undefined' && settings.quality!=='auto' && !QUALITY[settings.quality])settings.quality=defaults.quality;
++// Read by every animated ship each frame, so it is a plain value: applySettings keeps it current.
++const reducedMotion={matches:false};
++function syncMotion(){
++  reducedMotion.matches=settings.motion==='reduced'||(settings.motion==='system'&&systemMotion.matches);
++}
++syncMotion();
+ 
+ function applySettings(){
+-  syncMusic();
++  syncMusic();syncMotion();
+   document.body.classList.toggle('still',reducedMotion.matches);
+-  if(composer)composer.passes[1].enabled=settings.bloom;
+-  if(renderer)scalePipeline();
++  if(renderer)applyQuality();
++  const box=$('fpsBox'); if(box)box.hidden=!settings.showFps;
++  describeGraphics();
++}
++// One quiet line under the display settings: what Auto chose, and a warning when there is no graphics card behind the game.
++function describeGraphics(){
++  const note=$('gpuNote'); if(!note||typeof graphicsSummary!=='function')return;
++  note.textContent=graphicsSummary();
++  note.classList.toggle('warn',softwareGL);
++  const home=$('gpuWarn'); if(home)home.hidden=!softwareGL;
++}
++function saveSettings(){
++  try{localStorage.setItem(preferenceKey,JSON.stringify(settings));return true;}catch{return false;}
++}
++function toggleFps(){
++  settings.showFps=!settings.showFps;
++  const input=$('showFps'); if(input)input.checked=settings.showFps;
++  applySettings();saveSettings();
+ }
+ function menuOpen(){return $('menu').style.display!=='none';}
+ function menuPage(page){
++  if(page==='leave'&&G&&G.over){showMenu();return;}     // nothing left to lose once the match is decided
+   syncMusic();silenceSpace();
+   const panel=$('menu').querySelector('.panel');
+   panel.dataset.page=page;
+@@ -28,16 +49,17 @@ function menuPage(page){
+   panel.querySelectorAll('.setup').forEach(el=>el.hidden=true);
+   if(setup)panel.querySelector('nav button').click();
+   if(page==='controls')$('setup-2').hidden=false;
++  if(page==='options')describeGraphics();
+   $('start').hidden=!setup;
+   for(const id of ['home','options','breakMenu','leave'])$(id).hidden=page!==id;
+   $('back').hidden=['home','breakMenu','leave'].includes(page);
+-  $('pageTitle').textContent=({options:'Settings',controls:'Controls',breakMenu:'Paused',leave:'Leave this match?'})[page]||'';
++  $('pageTitle').textContent=({options:'Settings',controls:'Controls',breakMenu:G&&G.over?'Match over':'Paused',leave:'Leave this match?'})[page]||'';
+   $('pageTitle').hidden=!$('pageTitle').textContent;
+   panel.scrollTop=0;
+   if(document.activeElement instanceof HTMLElement)document.activeElement.blur();
+ }
+ function pauseMenu(){
+-  if(!G||researchOpen())return;
++  if(!G||researchOpen()||matchLoading||$('end').style.display==='flex')return;
+   UI.keys={};UI.drag=null;UI.mmDrag=false;UI.mouse.inWindow=false;
+   $('menu').style.display='flex';$('hud').inert=true;
+   menuPage('breakMenu');
+@@ -54,6 +76,7 @@ function initFrontMenu(){
+       <button id="play" class="primary">Play skirmish <span>→</span></button>
+       <button data-page="options">Settings <span>›</span></button>
+       <button data-page="controls">Controls <span>›</span></button>
++      <p id="gpuWarn" role="note" hidden>Running without hardware acceleration: update your graphics driver.</p>
+     </div>
+     <div id="breakMenu" class="menuActions" hidden>
+       <button id="resume" class="primary">Resume <span>→</span></button>
+@@ -68,10 +91,18 @@ function initFrontMenu(){
+     </div>
+     <section id="options" hidden>
+       <h3>Display</h3>
++      <label>Graphics quality<select id="quality">
++        <option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option>
++      </select></label>
++      <p id="gpuNote" role="status"></p>
+       <label>Render resolution<select id="resolution">
+-        <option value="1">Full</option><option value="0.85">85%</option><option value="0.7">70%</option>
++        <option value="1">Full</option><option value="0.85">85%</option><option value="0.7">70%</option><option value="0.5">50%</option>
+       </select></label>
+       <label>Light bloom<input id="bloom" type="checkbox"></label>
++      <label>Frame rate limit<select id="fpsCap">
++        <option value="0">Off</option><option value="30">30 fps</option><option value="60">60 fps</option><option value="120">120 fps</option><option value="144">144 fps</option>
++      </select></label>
++      <label>Show frame rate <kbd>F3</kbd><input id="showFps" type="checkbox"></label>
+       <label>Motion<select id="motion"><option value="system">System</option><option value="full">Full</option><option value="reduced">Reduced</option></select></label>
+       <button id="fullscreen">Enter fullscreen</button>
+       <h3>Camera</h3>
+@@ -103,6 +134,11 @@ function initFrontMenu(){
+   full.hidden=!document.fullscreenEnabled;
+   document.addEventListener('fullscreenchange',()=>{
+     full.textContent=document.fullscreenElement?'Exit fullscreen':'Enter fullscreen';
++    // In page fullscreen the browser keeps Esc for itself; the game needs it (cancel, clear selection, menu).
++    try{
++      if(document.fullscreenElement)navigator.keyboard?.lock?.(['Escape'])?.catch?.(()=>{});
++      else navigator.keyboard?.unlock?.();
++    }catch{}
+   });
+   full.onclick=async()=>{
+     try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}
+@@ -118,8 +154,7 @@ function initFrontMenu(){
+   }
+   function persist(){
+     reflect();
+-    try{localStorage.setItem(preferenceKey,JSON.stringify(settings));$('saveStatus').textContent='Saved on this device';}
+-    catch{$('saveStatus').textContent='Applies to this session only';}
++    $('saveStatus').textContent=saveSettings()?'Saved on this device':'Applies to this session only';
+   }
+   for(const key in defaults){
+     const input=$(key);
+diff --git a/js/render.js b/js/render.js
+index a8aa345..1e782b8 100644
+--- a/js/render.js
++++ b/js/render.js
+@@ -9,7 +9,10 @@
+ ------------------------------------------------------------------- */
+ 
+ const cam = { x: 0, y: 0, zoom: 1 };           // x, y = the point on the map the camera looks at
+-let cv, ctx, glCv, mmCv, mmCtx, fogCv, fogCtx, fogImg, VW = 0, VH = 0, DPR = 1;
++let cv, ctx, glCv, mmCv, mmCtx, fogCv, fogCtx, fogImg, VW = 0, VH = 0, DPR = 1;   // DPR = device pixels per CSS pixel of the 2D overlay
++// Graphics quality: Q is the preset in use (QUALITY in config.js). pipeW x pipeH is the size the 3D scene is drawn at.
++let Q = QUALITY.high, qualityName = '', softwareGL = false, gpuName = '', pipeW = 0, pipeH = 0, bloomPass = null, contextLost = false;
++let renderDirty = true;                          // set whenever the picture must be redrawn although neither the clock nor the camera moved
+ let renderer, scene, camera3, sun, fogTex, fogPlane, starField, border, flashLights = [], evLights = [];
+ const objs = new Map();                          // entity id -> THREE.Group
+ const evObjs = new Map();                        // event -> THREE.Group
+@@ -40,7 +43,19 @@ function startRender() {
+   fogCv = document.createElement('canvas'); fogCtx = fogCv.getContext('2d');
+   const L = LIGHTING;
+   THREE.ColorManagement.legacyMode = false;
+-  renderer = new THREE.WebGLRenderer({ canvas: glCv, antialias: true });
++  // With WebGL 2 the scene is drawn into its own targets and only one finished quad reaches the canvas,
++  // so the canvas itself needs no anti-aliasing, depth or stencil memory. WebGL 1 draws straight to it.
++  let gl2 = false;
++  try { const probe = document.createElement('canvas').getContext('webgl2'); gl2 = !!probe; probe?.getExtension('WEBGL_lose_context')?.loseContext(); } catch (err) {}
++  renderer = new THREE.WebGLRenderer(gl2 ? { canvas: glCv, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }
++    : { canvas: glCv, antialias: true, powerPreference: 'high-performance' });
++  try {
++    const gl = renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
++    gpuName = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
++    softwareGL = /swiftshader|llvmpipe|softpipe|basic render|software/i.test(gpuName);
++  } catch (err) {}
++  qualityName = activeQuality(); Q = QUALITY[qualityName];
++  watchContext();
+   renderer.outputEncoding = THREE.sRGBEncoding;
+   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = L.exposure;
+   scene = new THREE.Scene(); scene.background = new THREE.Color(L.background);
+@@ -48,16 +63,16 @@ function startRender() {
+   scene.add(new THREE.HemisphereLight(L.skyColor, L.groundColor, L.ambient));
+   sun = new THREE.DirectionalLight(L.sunColor, L.sun); sun.position.set(...L.sunDir).multiplyScalar(2100); scene.add(sun);
+   const rim = new THREE.DirectionalLight(L.rimColor, L.rim); rim.position.set(-L.sunDir[0], L.sunDir[1] * 0.5, -L.sunDir[2]); scene.add(rim);
+-  for (let i = 0; i < 8; i++) { const p = new THREE.PointLight(L.explosionColor, 0, 700, 2); scene.add(p); flashLights.push(p); }
+-  // a fixed pool for black holes / wormholes / comets: the light count never changes, so shaders are not recompiled
+-  for (let i = 0; i < 6; i++) { const p = new THREE.PointLight('#ffffff', 0, 800, 2); scene.add(p); evLights.push(p); }
+-  renderer.shadowMap.enabled = L.shadows;
+-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+-  sun.castShadow = L.shadows;
++  // Fixed pools: explosion flashes, and black holes / wormholes / comets. How many of each are in the scene is set
++  // by the quality preset and stays the same for a whole match, so shaders are not recompiled while playing.
++  for (let i = 0; i < 8; i++) flashLights.push(new THREE.PointLight(L.explosionColor, 0, 700, 2));
++  for (let i = 0; i < 6; i++) evLights.push(new THREE.PointLight('#ffffff', 0, 800, 2));
+   scene.add(sun.target);
+-  sun.shadow.mapSize.set(2048,2048); sun.shadow.normalBias = .55;
++  sun.shadow.normalBias = .55;
+   Object.assign(sun.shadow.camera,{near:10,far:6800,left:-1350,right:1350,top:1350,bottom:-1350});
+   sun.shadow.camera.updateProjectionMatrix();
++  renderer.shadowMap.autoUpdate = false;           // redrawn only when the game clock or the camera moved (render())
++  setLightPools(); setShadows();
+   initModelLib();
+   // distant stars: a shell of points that follows the camera
+   const R = makeRng(7), pos = [], colr = [];
+@@ -74,11 +89,151 @@ function startRender() {
+   resize(); window.addEventListener('resize', resize);
+ }
+ function resize() {
+-  DPR = Math.min(window.devicePixelRatio || 1, 2); VW = window.innerWidth; VH = window.innerHeight;
+-  cv.width = VW * DPR; cv.height = VH * DPR;
+-  renderer.setPixelRatio(DPR); renderer.setSize(VW, VH, false);
++  DPR = Math.min(window.devicePixelRatio || 1, Q.overlayDpr); VW = Math.max(1, window.innerWidth); VH = Math.max(1, window.innerHeight);
++  cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR);
++  if (!composer && !plain) { renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); renderer.setSize(VW, VH, false); }
+   camera3.aspect = VW / VH; camera3.updateProjectionMatrix();
+-  aimCamera(); scalePipeline();
++  aimCamera(); scalePipeline(true); renderDirty = true;
++}
++
++/* ---------------- graphics quality ---------------- */
++
++const AUTO_KEY = 'starflight.auto.v1', QUALITY_ORDER = ['low', 'medium', 'high', 'ultra'];
++// Auto: `level` is the preset it settled on (remembered between sessions), `scale` the extra render-scale factor it applies.
++const autoState = { level: null, scale: 1, minScale: 1, slow: 0, calm: 0, atFloor: 0, wait: QUALITY_AUTO.calmFor, raisedAt: -99, hold: 0, ema: 0, played: 0 };
++function activeQuality() {
++  if (settings.quality !== 'auto') return QUALITY[settings.quality] ? settings.quality : 'high';
++  if (!autoState.level) {
++    let saved = null; try { saved = localStorage.getItem(AUTO_KEY); } catch (err) {}
++    autoState.level = softwareGL ? QUALITY_AUTO.software : QUALITY[saved] ? saved : QUALITY_AUTO.start;
++  }
++  return autoState.level;
++}
++function setAutoLevel(name) {
++  autoState.level = name; try { localStorage.setItem(AUTO_KEY, name); } catch (err) {}
++}
++// For tests and the console: setQuality('low' | 'medium' | 'high' | 'ultra' | 'auto').
++function setQuality(name) { settings.quality = name; applySettings(); }
++function graphicsSummary() {
++  const share = Math.round(100 * pipeW / Math.max(1, VW * (window.devicePixelRatio || 1)));
++  let text = settings.quality === 'auto' ? 'Auto is using ' + Q.label + (pipeW ? ' at ' + pipeW + ' × ' + pipeH : '') + ' and lowers the resolution by itself when the frame rate drops.'
++    : Q.label + (pipeW ? ' · drawn at ' + pipeW + ' × ' + pipeH + ' (' + share + '% of the screen)' : '');
++  if (softwareGL) text = 'Running without hardware acceleration: update your graphics driver. ' + text;
++  return text;
++}
++function setLightPools() {
++  const sync = (pool, n) => pool.forEach((l, i) => {
++    if (i < n) { if (!l.parent) scene.add(l); } else { l.intensity = 0; if (l.parent) scene.remove(l); }
++  });
++  sync(flashLights, Q.lights[0]); sync(evLights, Q.lights[1]); sync(sunLights, Q.lights[2]);
++}
++function setShadows() {
++  const on = !!LIGHTING.shadows && Q.shadows > 0, size = Math.min(Q.shadows || 1024, renderer.capabilities.maxTextureSize);
++  const type = Q.shadowSoft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
++  const changed = renderer.shadowMap.enabled !== on || renderer.shadowMap.type !== type;
++  renderer.shadowMap.enabled = on; renderer.shadowMap.type = type; sun.castShadow = on;
++  if (sun.shadow.map && (!on || sun.shadow.mapSize.x !== size)) { sun.shadow.map.dispose(); sun.shadow.map = null; }
++  sun.shadow.mapSize.set(size, size);
++  renderer.shadowMap.needsUpdate = true; shadowStamp.time = -1;
++  return changed;
++}
++// Every material that can be drawn in a match: the scene, the warm-up samples, loaded models and their team liveries.
++function touchMaterials() {
++  const mark = o => o.traverse(n => { const m = n.material; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
++  mark(scene); if (warmGroup) mark(warmGroup);
++  for (const m of Object.values(loadedModels)) mark(m);
++  for (const [, o] of objs) mark(o);
++  for (const m of livery.values()) m.needsUpdate = true;
++}
++// Applies the chosen preset to the running game. Cheap when nothing changed; a preset change rebuilds the render targets
++// and compiles the shaders for the new light count once, behind the menu or the loading screen.
++function applyQuality() {
++  if (!renderer || !scene) return;
++  const name = activeQuality(), fresh = name !== qualityName;
++  Q = QUALITY[name]; qualityName = name;
++  if (fresh) {
++    autoState.scale = autoState.minScale = 1; autoState.atFloor = autoState.slow = autoState.calm = 0;
++    setLightPools();
++    if (setShadows()) touchMaterials();
++    setSmooth(); setSky(); setHaze();
++    if (library.titanium) { library.titanium.anisotropy = Math.min(Q.aniso, renderer.capabilities.getMaxAnisotropy()); library.titanium.needsUpdate = true; }
++    if (conduits && typeof G !== 'undefined' && G) conduits.reset();
++    resize();                                      // overlay pixel ratio and render targets
++    compileWarm();
++  }
++  setBloom(); scalePipeline();
++  renderDirty = true;
++}
++// The fog haze and the deep-sky objects are left out of the Low preset.
++function setHaze() {
++  if (!fogPlane) return;
++  const m = fogPlane.material, want = Q.sky > 0 ? 'haze' : 'flat';
++  if (m.userData.fog === want) return;
++  m.userData.fog = want; m.onBeforeCompile = Q.sky > 0 ? fogShader : () => {}; m.customProgramCacheKey = () => want; m.needsUpdate = true;
++}
++function setSky() {
++  if (seedSky && seedSky.mesh) seedSky.mesh.visible = Q.sky > 0;
++  if (pinlights) pinlights.geometry.setDrawRange(0, Q.stars >= 1 ? Infinity : Math.round(2040 * Q.stars));
++}
++function setBloom() {
++  if (!bloomPass) return;
++  const on = settings.bloom && Q.bloom;
++  if (bloomPass.enabled !== on) { bloomPass.enabled = on; pipeW = 0; }
++  if (bloomPass.nMips !== Q.bloomMips) pipeW = 0;                // sized (and the unused blur steps emptied) by scalePipeline
++}
++// Auto only: called once per drawn frame with the time since the previous one (seconds). Lowers the render scale when
++// frames keep arriving late, and tries a little more again after a calm stretch. Each failed try doubles the wait
++// before the next one, so the picture never pumps between two sizes.
++function tuneQuality(dt, target) {
++  const a = autoState, A = QUALITY_AUTO;
++  if (settings.quality !== 'auto' || !G || UI.paused || G.over || dt > 0.25 || pipeW === 0) return;
++  if (a.hold > 0) { a.hold -= dt; a.ema = 0; return; }
++  a.ema = a.ema ? a.ema + (dt - a.ema) * 0.08 : dt; a.played += dt;
++  const floor = Math.min(1, A.floor / (Q.scale * settings.resolution));
++  if (a.ema > target * 1.15) { a.slow += dt; a.calm = 0; } else { a.slow = 0; a.atFloor = 0; if (a.ema < target * 1.06) a.calm += dt; else a.calm = 0; }
++  if (a.slow >= A.slowFor) {
++    a.slow = 0;
++    if (a.scale > floor + 0.001) {
++      if (a.played - a.raisedAt < 12) a.wait = Math.min(a.wait * 2, 90);          // the last increase did not hold
++      a.scale = Math.max(floor, Math.round((a.scale - A.step) * 100) / 100); a.minScale = Math.min(a.minScale, a.scale);
++      a.hold = 0.6; scalePipeline();
++    } else if ((a.atFloor += A.slowFor) >= A.dropAfter) {
++      const i = QUALITY_ORDER.indexOf(qualityName);
++      a.atFloor = 0;
++      if (i > 0) { setAutoLevel(QUALITY_ORDER[i - 1]); a.hold = 1.5; applyQuality(); a.minScale = 0; }
++    }
++  } else if (a.calm >= a.wait && a.scale < 1) {
++    a.calm = 0; a.raisedAt = a.played; a.scale = Math.min(1, Math.round((a.scale + A.rise) * 100) / 100); a.hold = 0.6; scalePipeline();
++  }
++}
++// Called when a match starts. A preset is never raised while playing; it may go up one step here, and only after
++// a whole match in which the render scale never had to drop.
++function tuneQualityForMatch() {
++  const a = autoState;
++  if (settings.quality === 'auto' && !softwareGL && a.played > 90 && a.minScale >= 1) {
++    const i = QUALITY_ORDER.indexOf(qualityName), top = QUALITY_ORDER.indexOf(QUALITY_AUTO.start);
++    if (i >= 0 && i < top) setAutoLevel(QUALITY_ORDER[i + 1]);
++  }
++  a.scale = a.minScale = 1; a.slow = a.calm = a.atFloor = a.played = a.ema = 0; a.raisedAt = -99; a.wait = QUALITY_AUTO.calmFor; a.hold = 1;
++  applyQuality(); scalePipeline(true);
++}
++// A lost graphics context (driver reset, sleep, GPU process restart) freezes the match instead of leaving the
++// player with a black field and a running fight. three.js rebuilds its resources when the context comes back.
++function watchContext() {
++  let timer = 0;
++  const note = document.createElement('div');
++  note.id = 'gfxNotice'; note.setAttribute('role', 'alert'); note.hidden = true; document.body.append(note);
++  glCv.addEventListener('webglcontextlost', ev => {
++    ev.preventDefault(); contextLost = true;
++    note.textContent = 'Graphics were reset. Restoring the picture…'; note.hidden = false;
++    clearTimeout(timer);
++    timer = setTimeout(() => { note.textContent = 'The graphics driver did not recover. Please restart the game.'; }, 10000);
++  });
++  glCv.addEventListener('webglcontextrestored', () => {
++    clearTimeout(timer); contextLost = false; note.hidden = true;
++    shadowStamp.time = -1; if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
++    scalePipeline(true); renderDirty = true;
++  });
+ }
+ 
+ // Resource loading stays outside the simulation. The menu is inert until the first GPU frame.
+@@ -140,26 +295,34 @@ async function initBloom() {
+   const L = LIGHTING;
+   const target = new THREE.WebGLRenderTarget(128, 96, {type: THREE.HalfFloatType, samples: 0});
+   const pipeline = new THREE.EffectComposer(renderer, target);
++  pipeline.setPixelRatio(1);                                   // sizes are given in real pixels by scalePipeline
+   const scenePass = new THREE.RenderPass(scene, camera3);
+-  // Anti-aliasing: draw the scene into its own 4-sample target and copy the resolved image into the bloom chain.
+-  // (The composer's own buffers stay single-sample: bloom blends into them after they were resolved.)
+-  const msaa = makeSmoothTarget();
+-  if (msaa) {
+-    const draw = scenePass.render.bind(scenePass), copy = new THREE.ShaderPass(THREE.CopyShader);
+-    scenePass.render = (r, write, read) => { draw(r, write, msaa); copy.render(r, read, msaa); };
+-  }
++  // Anti-aliasing: draw the scene into its own multi-sample target and copy the resolved image into the bloom chain.
++  // (The composer's own buffer stays single-sample: bloom blends into it after it was resolved.)
++  // With anti-aliasing off (Low) the scene is drawn straight into the composer's buffer.
++  const draw = scenePass.render.bind(scenePass), copy = new THREE.ShaderPass(THREE.CopyShader);
++  scenePass.render = (r, write, read) => { if (smooth) { draw(r, write, smooth); copy.render(r, read, smooth); } else draw(r, write, read); };
+   pipeline.addPass(scenePass);
+-  pipeline.addPass(new THREE.UnrealBloomPass(new THREE.Vector2(128,96), L.bloomStrength, L.bloomRadius, L.bloomThreshold));
++  bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(128,96), L.bloomStrength, L.bloomRadius, L.bloomThreshold);
++  pipeline.addPass(bloomPass);
+   finishPass = new THREE.ShaderPass(finishShader());
++  finishPass.needsSwap = false;                                // the second composer buffer is never needed: it stays 1 x 1
+   pipeline.addPass(finishPass);
+-  pipeline.passes[1].enabled=settings.bloom;
+-  smooth = msaa; composer = pipeline;
++  composer = pipeline;
++  setSmooth(); setBloom();
++}
++// (Re)creates the anti-aliased scene target for the preset in use.
++function setSmooth() {
++  const n = Math.min(Q.msaa, renderer.capabilities.maxSamples || 0);
++  if (composer) {
++    if ((smooth ? smooth.samples : 0) !== n) { if (smooth) smooth.dispose(); smooth = n >= 2 ? makeSmoothTarget(n) : null; pipeW = 0; }
++  } else if (plain && plain.target.samples !== n) { plain.target.dispose(); plain.target.samples = n; pipeW = 0; }
+ }
+ // No bloom (no float render targets, or the bloom files did not load): the scene is still drawn into a linear
+ // target and finished by the same shader, so fog, nebulae and glows blend and tone exactly as they do with bloom.
+ function initPlain() {
+   if (composer || plain || !renderer.capabilities.isWebGL2) return;
+-  const target = new THREE.WebGLRenderTarget(128, 96, {samples: Math.min(4, renderer.capabilities.maxSamples || 0)});
++  const target = new THREE.WebGLRenderTarget(128, 96, {samples: Math.min(Q.msaa, renderer.capabilities.maxSamples || 0)});
+   target.texture.encoding = THREE.sRGBEncoding;                 // 8 bits, but stored with the sRGB curve so dark space does not band
+   const material = new THREE.ShaderMaterial(finishShader());
+   material.depthTest = material.depthWrite = false; material.uniforms.tDiffuse.value = target.texture;
+@@ -167,9 +330,8 @@ function initPlain() {
+   finishPass = {uniforms: material.uniforms};
+   plain = {target, quad, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)};
+ }
+-// A 4-sample half-float target, or null where the GPU cannot make one (the scene is then drawn without anti-aliasing).
+-function makeSmoothTarget() {
+-  const n = Math.min(4, renderer.capabilities.maxSamples || 0);
++// A multi-sample half-float target, or null where the GPU cannot make one (the scene is then drawn without anti-aliasing).
++function makeSmoothTarget(n) {
+   if (n < 2) return null;
+   const t = new THREE.WebGLRenderTarget(128, 96, {type: THREE.HalfFloatType, samples: n}), gl = renderer.getContext();
+   let ok = false;
+@@ -182,21 +344,46 @@ function makeSmoothTarget() {
+   if (ok) return t;
+   console.warn('Anti-aliased bloom target not supported: drawing without it'); t.dispose(); return null;
+ }
+-function scalePipeline() {
+-  if (!composer && !plain) return;
+-  const scale = Math.min(DPR,1.5,1920/VW,1200/VH)*settings.resolution;
+-  const w = Math.max(32,Math.round(VW*scale)), h = Math.max(32,Math.round(VH*scale));
+-  if (composer) { composer.setSize(w, h); if (smooth) smooth.setSize(w, h); } else plain.target.setSize(w, h);
++// Sizes every render target for the window, the preset and (in Auto) the current dynamic scale. The canvas keeps
++// exactly the size the scene is drawn at and is stretched to the window by CSS, so a 4K screen does not pay for a
++// second full-resolution pass. All 2D maths (picking, rings, bars) stay in CSS pixels and do not depend on this.
++function scalePipeline(force) {
++  if (!renderer || (!composer && !plain) || !VW) return;
++  const auto = settings.quality === 'auto' ? autoState.scale : 1;
++  const scale = Math.min(window.devicePixelRatio || 1, 1.5, Q.maxW / VW, Q.maxH / VH) * Q.scale * settings.resolution * auto;
++  const w = Math.max(32, Math.round(VW * scale)), h = Math.max(32, Math.round(VH * scale));
++  if (!force && w === pipeW && h === pipeH) return;
++  pipeW = w; pipeH = h;
++  renderer.setPixelRatio(1); renderer.setSize(w, h, false);
++  if (composer) {
++    const glow = bloomPass.enabled;
++    if (smooth) smooth.setSize(w, h);
++    // the composer buffer holds the picture only when bloom blends into it, or when there is no anti-aliased target
++    if (glow || !smooth) composer.renderTarget2.setSize(w, h); else composer.renderTarget2.setSize(1, 1);
++    composer.renderTarget1.setSize(1, 1);
++    // bloom: all five blur steps are sized, then the ones this preset skips shrink to one black pixel
++    bloomPass.nMips = 5;
++    if (glow) bloomPass.setSize(Math.max(64, Math.round(w * Q.bloomScale)), Math.max(64, Math.round(h * Q.bloomScale))); else bloomPass.setSize(2, 2);
++    bloomPass.nMips = glow ? clamp(Q.bloomMips, 1, 5) : 5;
++    for (let i = bloomPass.nMips; i < 5; i++) { bloomPass.renderTargetsHorizontal[i].setSize(1, 1); bloomPass.renderTargetsVertical[i].setSize(1, 1); }
++  } else plain.target.setSize(w, h);
+   finishPass.uniforms.ratio.value = VW/VH;
+   finishPass.uniforms.texel.value.set(1/w,1/h);
++  renderDirty = true;
+ }
++function sceneTarget() { return composer ? smooth || composer.readBuffer : plain ? plain.target : null; }
+ function present() {
++  if (contextLost) return;
+   if (!composer && !plain) {renderer.render(scene,camera3);return;}        // WebGL 1 only: straight to the screen
+   const old = renderer.toneMapping;
+   renderer.toneMapping = THREE.NoToneMapping;
+   try {
+-    if (composer) composer.render();
+-    else {
++    if (composer && bloomPass.enabled) composer.render();
++    else if (composer) {                                                   // no bloom: scene, then the finishing pass, nothing else
++      const target = sceneTarget();
++      renderer.setRenderTarget(target); renderer.render(scene,camera3);
++      finishPass.renderToScreen = true; finishPass.render(renderer, null, target);
++    } else {
+       renderer.setRenderTarget(plain.target); renderer.render(scene,camera3);
+       renderer.setRenderTarget(null); renderer.render(plain.quad,plain.cam);
+     }
+@@ -283,7 +470,7 @@ async function loadModelFiles() {
+       job('Hull plating', async()=>{
+         const tex=await new THREE.TextureLoader().loadAsync('assets/textures/titanium.webp');
+         tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+-        tex.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
++        tex.anisotropy=Math.min(Q.aniso,renderer.capabilities.getMaxAnisotropy());
+         library.titanium=tex;
+       });
+       // without the loader only the models are skipped; textures, sky and bloom still load
+@@ -347,66 +534,92 @@ async function loadModelFiles() {
+ // Retain the star shell and procedural nebulae when a local backdrop is unavailable.
+ function loadSky() {
+   if (horizon || !library.veil || !library.planet_1) return;
+-  createHorizon();
++  createHorizon(); setSky();
+   starField.visible=false;
+   if(spaceGroup){removeBackdrop();positionHorizon(true);}
+ }
+-async function warmScene() {
++// One of everything a match can draw (every loaded model, every effect material), kept out of the scene. Putting it
++// in for a single frame compiles all shaders against the lights, shadows and targets in use, so nothing compiles mid-match.
++let warmGroup = null;
++function buildWarmGroup() {
+   const test = new THREE.Group();
+-  scene.add(test);
++  // Use the same lights, shadow settings, shaders and vertex formats as a match.
++  for (const m of Object.values(loadedModels)) {
++    const clone=m.clone();
++    clone.traverse(n=>{if(n.isMesh){n.receiveShadow=true;n.castShadow=true;}});
++    test.add(clone);
++  }
++  const map=library.planet_1||new THREE.CanvasTexture(fogCv);
++  const fog=new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:!composer&&!plain});
++  fog.onBeforeCompile=fogShader; fog.customProgramCacheKey=()=>'haze';
++  const flat=new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:!composer&&!plain});
++  flat.customProgramCacheKey=()=>'flat';
++  // The match assigns the surface map to .map as well, which is part of the shader key: do the same here.
++  const star=makeSun(library.sun_surface_1||map); star.map=library.sun_surface_1||map;
++  const variants=[addMat(map,.3), glow('#bb99ff',2.2),glow('#ffb347',2),makeShield(),
++    star,makeSun(library.sun_surface_1||map),new THREE.MeshStandardMaterial({map}),fog,flat,
++    new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false}),
++    new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false,side:THREE.DoubleSide}),
++    new THREE.MeshBasicMaterial({map,transparent:true,blending:THREE.AdditiveBlending,toneMapped:false}),
++    new THREE.MeshBasicMaterial({map,transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide}),
++    new THREE.MeshBasicMaterial({transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide}),
++    new THREE.MeshBasicMaterial({transparent:true,blending:THREE.AdditiveBlending}),
++    new THREE.MeshBasicMaterial({color:0}),new THREE.MeshStandardMaterial({flatShading:true})];
++  for(const m of variants){
++    const item=new THREE.Mesh(GEO.sph,m);test.add(item);
++    item.castShadow=m.isMeshStandardMaterial===true;
++  }
++  test.add(new THREE.Line(GEO.box,new THREE.LineBasicMaterial()));
++  // Retain one reference per program across match resets.
++  warmScene.samples=test.children.filter(o=>o.material).map(o=>o.material);
++  return test;
++}
++// Synchronous: compile (and draw once) everything in the warm group with the current quality settings.
++function compileWarm(draw=true) {
++  if (!warmGroup || contextLost) return;
++  const woken=[];
++  scene.add(warmGroup);
+   try {
+-    // Use the same lights, shadow settings, shaders and vertex formats as a match.
+-    for (const m of Object.values(loadedModels)) {
+-      const clone=m.clone();
+-      clone.traverse(n=>{if(n.isMesh){n.receiveShadow=true;n.castShadow=true;}});
+-      test.add(clone);
+-    }
+-    const map=library.planet_1||new THREE.CanvasTexture(fogCv);
+-    const fog=new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:!composer&&!plain});
+-    fog.onBeforeCompile=fogShader;
+-    const variants=[addMat(map,.3), glow('#bb99ff',2.2),glow('#ffb347',2),makeShield(),
+-      makeSun(library.sun_surface_1||map),new THREE.MeshStandardMaterial({map}),fog,
+-      new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false}),
+-      new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false,side:THREE.DoubleSide}),
+-      new THREE.MeshBasicMaterial({map,transparent:true,blending:THREE.AdditiveBlending,toneMapped:false}),
+-      new THREE.MeshBasicMaterial({map,transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide}),
+-      new THREE.MeshBasicMaterial({transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide}),
+-      new THREE.MeshBasicMaterial({transparent:true,blending:THREE.AdditiveBlending}),
+-      new THREE.MeshBasicMaterial({color:0}),new THREE.MeshStandardMaterial({flatShading:true})];
+-    for(const m of variants){
+-      const item=new THREE.Mesh(GEO.sph,m);test.add(item);
+-      item.castShadow=m.isMeshStandardMaterial===true;
+-    }
+-    test.add(new THREE.Line(GEO.box,new THREE.LineBasicMaterial()));
+-    // Retain one reference per program across match resets.
+-    warmScene.samples=test.children.filter(o=>o.material).map(o=>o.material);
+     for (const key of ['ore_1','crystal_1']) {
+-      if(loadedModels[key])for(const {mesh} of rockBatch(key))mesh.count=1;
++      if(loadedModels[key])for(const {mesh} of rockBatch(key))if(!mesh.count||!mesh.visible){woken.push([mesh,mesh.count,mesh.visible]);mesh.count=1;mesh.visible=true;}
+     }
+     // Compile against the live target so HDR and direct rendering use their own shader keys.
+     const oldTone=renderer.toneMapping;
+     if(composer||plain) {
+       renderer.toneMapping=THREE.NoToneMapping;
+-      renderer.setRenderTarget(composer ? smooth || composer.readBuffer : plain.target);
++      renderer.setRenderTarget(sceneTarget());
+     }
+     try { renderer.compile(scene,camera3); }
+     finally { renderer.setRenderTarget(null); renderer.toneMapping=oldTone; }
++    if(draw){ renderer.shadowMap.needsUpdate=true; present(); }
++  } finally {
++    scene.remove(warmGroup);
++    for(const [mesh,count,visible] of woken){mesh.count=count;mesh.visible=visible;}
++    renderer.shadowMap.needsUpdate=true; shadowStamp.time=-1; renderDirty=true;
++  }
++}
++async function warmScene() {
++  warmGroup=buildWarmGroup();
++  try {
++    compileWarm(false);
+     progress(94,'Warming up lighting and effects'); await paintFrame();
+     if(!composer&&!plain)renderer.setSize(128,96,false);
+-    present();
+-    const gl=renderer.getContext();
+-    if(gl.fenceSync) {
+-      const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
+-      if(fence){
+-        const deadline=performance.now()+12000;
+-        while(performance.now()<deadline && gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED)await paintFrame();
+-        gl.deleteSync(fence);
+-      }
+-    }
++    compileWarm(true);
++    await gpuIdle(12000);
+   } finally {
+-    scene.remove(test); if(!composer&&!plain)renderer.setSize(VW,VH,false);
++    if(!composer&&!plain)renderer.setSize(VW,VH,false);
+   }
+ }
++// Resolves once the GPU has finished everything sent so far (or after `limit` ms).
++async function gpuIdle(limit) {
++  const gl=renderer.getContext();
++  if(!gl.fenceSync)return;
++  const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
++  if(!fence)return;
++  const deadline=performance.now()+limit;
++  while(performance.now()<deadline && gl.clientWaitSync(fence,0,0)===gl.TIMEOUT_EXPIRED)await paintFrame();
++  gl.deleteSync(fence);
++}
+ 
+ // Space.js owns map layout and the canvas fallbacks. Install texture providers only for available files.
+ function spaceTexture(original, pick) {
+@@ -564,7 +777,7 @@ function positionHorizon(fresh) {
+   u.dims.value.set(VW,VH);
+   u.eye.value.set(cam.x/G.size-.5,.5-cam.y/G.size);
+   u.zoom.value=Math.log2(cam.zoom);
+-  pinlights.material.uniforms.pixelRatio.value=Math.min(1.5,DPR);
++  pinlights.material.uniforms.pixelRatio.value=clamp(pipeW/VW||1,.6,2);
+ }
+ 
+ function removeBackdrop(){
+@@ -729,6 +942,7 @@ function makeShield(){
+      node named "core"         -> pulses; hidden while a shield or reactor is down
+      node named "flame"        -> shown only while the ship is moving       node named "cargo" -> shown only while carrying ore */
+ const livery = new Map();
++const MOVING_PARTS = new Set(['legs','sails','booms','gullet','feelers','finl','finr','slide','tail','spin','head','core','flame','cargo']);
+ function variant(e) {
+   const key = e.type + '_' + (1 + e.id % 6);
+   return (e.type==='ore'||e.type==='crystal') && loadedModels[key] ? key : e.type;
+@@ -758,8 +972,10 @@ function useModelFile(e) {
+       n.receiveShadow=true;
+     }
+     const k = (n.name || '').toLowerCase();
+-    if (['legs','sails','booms','gullet','feelers','finl','finr','slide','tail'].includes(k) || k === 'spin' || k === 'head' || k === 'core' || k === 'flame' || k === 'cargo') o.userData[k] = n;
++    if (MOVING_PARTS.has(k)) o.userData[k] = n;
++    else if (n !== m) { n.updateMatrix(); n.matrixAutoUpdate = false; }     // parts that never move keep the matrix they were loaded with
+   });
++  m.updateMatrix(); m.matrixAutoUpdate = false;
+   if (o.userData.flame) {
+     o.userData.flame.visible = false;
+     o.userData.nozzle=clamp(-o.userData.flame.position.x*modelScale(e),.45,1.86);
+@@ -777,6 +993,7 @@ function aimCamera() {
+   camera3.position.set(cam.x, D * Math.sin(t), cam.y + D * Math.cos(t));
+   camera3.lookAt(cam.x, 0, cam.y);
+   camera3.updateMatrixWorld(); camera3.matrixWorldInverse.copy(camera3.matrixWorld).invert();
++  viewTan = Math.tan(camera3.fov * Math.PI / 360);
+ }
+ function clampCam() { if (G) { cam.x = clamp(cam.x, -200, G.size + 200); cam.y = clamp(cam.y, -200, G.size + 200); } aimCamera(); }
+ function centerCam(x, y) { cam.x = x; cam.y = y + 70 / cam.zoom; clampCam(); }
+@@ -787,40 +1004,75 @@ function screenToWorld(sx, sy) {
+   return { x: camera3.position.x + _v.x * t, y: camera3.position.z + _v.z * t };
+ }
+ // screen pixel of a map point at height h; .s = pixels per map unit there (0 if behind the camera)
+-function worldToScreen(x, y, h) {
++function worldToScreen(x, y, h) { return projectTo({ x: 0, y: 0, s: 0 }, x, y, h); }
++// The same, written into `out` (hot loops keep one scratch point instead of making an object per call).
++function projectTo(out, x, y, h) {
+   _v.set(x, h || 0, y).applyMatrix4(camera3.matrixWorldInverse);
+   const depth = -_v.z;
+   _v.applyMatrix4(camera3.projectionMatrix);
+-  return { x: (_v.x + 1) / 2 * VW, y: (1 - _v.y) / 2 * VH, s: depth > 1 ? VH / (2 * Math.tan(camera3.fov * Math.PI / 360) * depth) : 0 };
++  out.x = (_v.x + 1) / 2 * VW; out.y = (1 - _v.y) / 2 * VH; out.s = depth > 1 ? VH / (2 * viewTan * depth) : 0;
++  return out;
++}
++let viewTan = 0.364;                                // tan(fov / 2), refreshed by aimCamera
++const _p = { x: 0, y: 0, s: 0 };
++// View-side fog rule: like isVisible, except that wreckage is only shown once it has actually been in sight.
++// (Asteroids show in explored fog; a fresh wreck there would give away a battle the player cannot see.)
++const seenWrecks = new WeakSet();
++function inSight(e) {
++  if (!isVisible(e)) return false;
++  if (e.type !== 'wreck' || G.revealAll || seenWrecks.has(e)) return true;
++  if (!G.fog.visible[fogIndex(e.x, e.y)]) return false;
++  seenWrecks.add(e); return true;
+ }
+ function viewPoly() { return [[0, 0], [VW, 0], [VW, VH], [0, VH]].map(([x, y]) => screenToWorld(x, y)); }
+ 
+ /* ---------------- overlay helpers: shapes lying on the map plane ---------------- */
+ 
+ // Builds a path through map points, clipped against the camera near plane in view space (a point behind the camera would project mirrored).
+-function gPoly(pts, closed, h) {
+-  const N = camera3.near, f = VH / (2 * Math.tan(camera3.fov * Math.PI / 360)), n = pts.length;
+-  const v = pts.map(p => { _v.set(p[0], h || 0, p[1]).applyMatrix4(camera3.matrixWorldInverse); return [_v.x, _v.y, -_v.z]; });
+-  const cut = (a, b) => { const k = (N - a[2]) / (b[2] - a[2]); return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, N]; };
++// The points are first written into one scratch buffer (gPut), so rings and arcs make no garbage.
++let gBuf = new Float32Array(3 * 96), gN = 0;
++function gPut(x, y, h) {
++  if (gN * 3 >= gBuf.length) { const b = new Float32Array(gBuf.length * 2); b.set(gBuf); gBuf = b; }
++  const e = camera3.matrixWorldInverse.elements, i = gN++ * 3;
++  gBuf[i] = e[0] * x + e[4] * h + e[8] * y + e[12];
++  gBuf[i + 1] = e[1] * x + e[5] * h + e[9] * y + e[13];
++  gBuf[i + 2] = -(e[2] * x + e[6] * h + e[10] * y + e[14]);
++}
++function gStroke(closed, keep) {
++  const N = camera3.near, f = VH / (2 * viewTan), n = gN, v = gBuf, cx = VW / 2, cy = VH / 2;
+   let pen = false;
+-  const to = p => { const x = VW / 2 + p[0] / p[2] * f, y = VH / 2 - p[1] / p[2] * f; pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; };
+-  ctx.beginPath();
++  if (!keep) ctx.beginPath();
+   for (let i = 0; i < (closed ? n : n - 1); i++) {
+-    const a = v[i], b = v[(i + 1) % n], ia = a[2] >= N, ib = b[2] >= N;
+-    if (closed) { if (ia) to(a); if (ia !== ib) to(cut(a, b)); continue; }
+-    if (ia && !pen) to(a);
+-    if (ia && ib) to(b); else if (ia) { to(cut(a, b)); pen = false; } else if (ib) { pen = false; to(cut(a, b)); to(b); }
++    const a = i * 3, b = (i + 1) % n * 3, az = v[a + 2], bz = v[b + 2], ia = az >= N, ib = bz >= N;
++    if (closed) {
++      if (ia) { const x = cx + v[a] / az * f, y = cy - v[a + 1] / az * f; pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; }
++      if (ia !== ib) { const k = (N - az) / (bz - az), x = cx + (v[a] + (v[b] - v[a]) * k) / N * f, y = cy - (v[a + 1] + (v[b + 1] - v[a + 1]) * k) / N * f; pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true; }
++      continue;
++    }
++    if (ia && !pen) { ctx.moveTo(cx + v[a] / az * f, cy - v[a + 1] / az * f); pen = true; }
++    if (ia && ib) ctx.lineTo(cx + v[b] / bz * f, cy - v[b + 1] / bz * f);
++    else if (ia !== ib) {
++      const k = (N - az) / (bz - az), x = cx + (v[a] + (v[b] - v[a]) * k) / N * f, y = cy - (v[a + 1] + (v[b + 1] - v[a + 1]) * k) / N * f;
++      if (ia) { ctx.lineTo(x, y); pen = false; } else { ctx.moveTo(x, y); ctx.lineTo(cx + v[b] / bz * f, cy - v[b + 1] / bz * f); pen = true; }
++    }
+   }
+   if (closed && pen) ctx.closePath();
+ }
++function gPoly(pts, closed, h) {
++  gN = 0; for (const p of pts) gPut(p[0], p[1], h || 0);
++  gStroke(closed);
++}
+ function gPath(pts) { gPoly(pts, true); }
+-function gCircle(x, y, r, a0, a1) {
+-  const n = r > 300 ? 48 : 28, pts = [], full = a0 === undefined;
++// A ring on the map, or the arc from a0 to a1. `keep` adds it to the current path instead of starting a new one.
++function gCircle(x, y, r, a0, a1, keep) {
++  const ring = r > 300 ? 48 : 28, full = a0 === undefined;
+   const from = full ? 0 : a0, to = a1 === undefined ? 6.2832 : a1;
+-  for (let i = 0; i < (full ? n : n + 1); i++) { const a = from + (to - from) * i / n; pts.push([x + Math.cos(a) * r, y + Math.sin(a) * r]); }
+-  gPoly(pts, full);
++  const n = full ? ring : Math.max(3, Math.ceil(ring * Math.abs(to - from) / 6.2832));   // an arc gets its share of the ring's corners
++  gN = 0;
++  for (let i = 0; i < (full ? n : n + 1); i++) { const a = from + (to - from) * i / n; gPut(x + Math.cos(a) * r, y + Math.sin(a) * r, 0); }
++  gStroke(full, keep);
+ }
+-function gLine(x0, y0, x1, y1, h) { gPoly([[x0, y0], [x1, y1]], false, h); }
++function gLine(x0, y0, x1, y1, h) { gN = 0; gPut(x0, y0, h || 0); gPut(x1, y1, h || 0); gStroke(false); }
+ const flyH = e => e.kind === 'unit' ? 16 + e.r * 0.25 : 0;      // ships hover a little above the plane
+ 
+ /* ---------------- 3D object sync ---------------- */
+@@ -879,31 +1131,33 @@ function flushRocks() {
+   }
+ }
+ 
++let syncPass = 0;
+ function syncEntities() {
+   for(const group of rockBatches.values())for(const {mesh} of group)mesh.count=0;
+-  const live = new Set();
++  const pass = ++syncPass;                          // objects not stamped with this number afterwards belong to entities that are gone
+   for (const e of G.ents) {
+     if (e.dead) continue;
+-    const view=worldToScreen(e.x,e.y,flyH(e));
++    const view=projectTo(_p,e.x,e.y,flyH(e));
+     const pad=(e.r+80)*view.s+40;
+-    const show=!!view.s&&view.x>=-pad&&view.x<=VW+pad&&view.y>=-pad&&view.y<=VH+pad&&isVisible(e);
++    const show=!!view.s&&view.x>=-pad&&view.x<=VW+pad&&view.y>=-pad&&view.y<=VH+pad&&inSight(e);
+     if (show && (e.type==='ore'||e.type==='crystal') && loadedModels[variant(e)] && submitRock(e,variant(e))) continue;
+     let o = objs.get(e.id);
+-    if (o && o.userData.type !== e.type) { scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
++    if (o && o.userData.type !== e.type) { if (o.parent) scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
+     if (!show) {
+-      // off screen or in fog: the object is kept (rebuilding it is slow) but not drawn, and its
+-      // trackers follow the entity quietly so no puff or "+ore" label pops when it comes back
+-      if (o) { live.add(e.id); o.visible = false; const u = o.userData; u.carry = null; u.kids = e.kids?.length || 0; u.buried = !!e.def.ambush && hidden(e); }
++      // off screen or in fog: the object is kept (rebuilding it is slow) but taken out of the scene, so three.js
++      // spends nothing on it; its trackers follow the entity quietly so no puff or "+ore" label pops when it comes back
++      if (o) { o.userData.pass = pass; o.visible = false; if (o.parent) scene.remove(o); const u = o.userData; u.carry = null; u.kids = e.kids?.length || 0; u.buried = !!e.def.ambush && hidden(e); }
+       continue;
+     }
+-    live.add(e.id);
+     if (!o) {
+       if (loadedModels[variant(e)]) o = useModelFile(e);
+       else o = buildModel(e);
+       o.userData.type = e.type;
+       if (e.kind === 'unit') o.rotation.order = 'YXZ';   // heading first, so rotation.x banks about the ship's own length (moveHull)
+-      scene.add(o); objs.set(e.id, o);
++      objs.set(e.id, o);
+     }
++    if (!o.parent) scene.add(o);
++    o.userData.pass = pass;
+     o.visible = true;
+     const u = o.userData, t = G.time;
+     o.position.set(e.x, e.def.ambush && e.braced ? 4 : flyH(e), e.y);
+@@ -962,10 +1216,10 @@ function syncEntities() {
+     u.entity=e;
+   }
+   flushRocks();
+-  for (const [id, o] of objs) if (!live.has(id)) {
++  for (const [id, o] of objs) if (o.userData.pass !== pass) {
+     const e=o.userData.entity;
+     if(e?.dead && e.def.supreme && o.visible)bursts.push({x:e.x,y:e.y,t:G.time,size:e.r,supreme:true,angle:e.angle,pink:e.type==='worldeater'});
+-    scene.remove(o); objs.delete(id);
++    if (o.parent) scene.remove(o); objs.delete(id);
+   }
+ }
+ 
+@@ -1027,11 +1281,10 @@ function syncEffects() {
+ // event materials are made once per kind and kept, so a new event never compiles a shader
+ const EVM = {}, evMat = (k, o) => EVM[k] || (EVM[k] = new THREE.MeshBasicMaterial(o));
+ function syncEvents() {
+-  const t = G.time, live = new Set(G.events);
+-  sun.color.set(LIGHTING.sunColor); sun.intensity=LIGHTING.sun;
++  const t = G.time;
+   if(finishPass){finishPass.uniforms.lens.value.z=0;}
+   let nl = 0;
+-  const lit = (color, k, dist, x, h, y) => { const l = evLights[nl]; if (!l) return; nl++; l.color.set(color); l.intensity = k*.62; l.distance = dist; l.position.set(x, h, y); };
++  const lit = (color, k, dist, x, h, y) => { const l = nl < Q.lights[1] ? evLights[nl] : null; if (!l) return; nl++; l.color.set(color); l.intensity = k*.62; l.distance = dist; l.position.set(x, h, y); };
+   for (const ev of G.events) {
+     let o = evObjs.get(ev);
+     if (!o) {
+@@ -1075,7 +1328,7 @@ function syncEvents() {
+     }
+   }
+   for (let i = nl; i < evLights.length; i++) evLights[i].intensity = 0;
+-  for (const [ev, o] of evObjs) if (!live.has(ev)) { drop(o); evObjs.delete(ev); }
++  if (evObjs.size) for (const [ev, o] of evObjs) if (!G.events.includes(ev)) { drop(o); evObjs.delete(ev); }
+ }
+ 
+ // remove an object from the scene and free the GPU resources only it uses (shared GEO / MATS entries are kept)
+@@ -1100,7 +1353,7 @@ function syncWorld() {
+     updateFogCanvas(true);
+     fogTex = new THREE.CanvasTexture(fogCv); fogTex.magFilter = THREE.LinearFilter; fogTex.minFilter = THREE.LinearFilter; fogTex.encoding = THREE.sRGBEncoding;
+     fogPlane = new THREE.Mesh(new THREE.PlaneGeometry(G.size, G.size), new THREE.MeshBasicMaterial({ map: fogTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+-    fogPlane.material.onBeforeCompile = fogShader;
++    setHaze();
+     fogPlane.rotation.x = -AX; fogPlane.position.set(G.size / 2, 0, G.size / 2); fogPlane.renderOrder = 20; fogPlane.userData.g = G;
+     scene.add(fogPlane);
+     const S = G.size, pts = [[0, 0], [S, 0], [S, S], [0, S], [0, 0]].map(p => new THREE.Vector3(p[0], 0, p[1]));
+@@ -1264,21 +1517,56 @@ function eventSpot(ev) {
+ 
+ /* ---------------- frame ---------------- */
+ 
+-function render() {
++// Draws one complete frame, whatever changed (used by the loading screen and by tests).
++function render() { drawScene(); drawOverlay(); renderDirty = false; }
++
++// The game loop's frame. Everything in the 3D scene is a function of the game clock and the camera, and the sim
++// runs at 30 steps a second: on a 60 Hz (or 144 Hz) screen most frames would redraw an identical picture. Those
++// frames are skipped, the GPU keeps showing the last one. The 2D overlay also follows the mouse and the selection.
++const frameStamp = { g: null, time: -1, x: 0, y: 0, zoom: 0, reveal: false, at: 0, overlay: '', overlayAt: 0 };
++function renderFrame(now) {
++  const f = frameStamp, m = UI.mouse;
++  const moved = f.g !== G || f.time !== G.time || f.x !== cam.x || f.y !== cam.y || f.zoom !== cam.zoom || f.reveal !== !!G.revealAll || renderDirty;
++  const scene3d = moved || now - f.at > 250;         // a safety refresh four times a second
++  if (scene3d) { drawScene(); f.at = now; f.g = G; f.time = G.time; f.x = cam.x; f.y = cam.y; f.zoom = cam.zoom; f.reveal = !!G.revealAll; }
++  let key = UI.sel.length; for (const e of UI.sel) key = (key * 31 + e.id) | 0;
++  const mode = UI.mode, hand = mode || UI.drag ? m.x + ',' + m.y + (mode ? mode.type + (mode.btype || mode.key || '') : '') + (UI.drag && UI.drag.active ? 'd' : '') : '';
++  const sig = key + hand;
++  if (scene3d || sig !== f.overlay) { drawOverlay(); f.overlay = sig; }
++  renderDirty = false;
++  return scene3d;
++}
++
++const shadowStamp = { g: null, x: 0, y: 0, time: -1, seen: -1, tick: 0 };
++function drawScene() {
+   aimCamera();
+   artClock.value=G.time;
+   marrowClock.value=reducedMotion.matches?0:G.time;
+-  sun.target.position.set(cam.x,0,cam.y);
+-  sun.position.set(...LIGHTING.sunDir).multiplyScalar(2100).add(sun.target.position);
++  // The shadow box follows the camera in steps, and the shadow map is redrawn only when the game clock moved
++  // (everything that casts a shadow is posed from the clock) or the box did.
++  const ss=shadowStamp;
++  if(ss.g!==G || Math.abs(cam.x-ss.x)+Math.abs(cam.y-ss.y)>40){ss.g=G;ss.x=cam.x;ss.y=cam.y;ss.time=-1;}
++  sun.target.position.set(ss.x,0,ss.y);
++  sun.position.set(LIGHTING.sunDir[0],LIGHTING.sunDir[1],LIGHTING.sunDir[2]).multiplyScalar(2100).add(sun.target.position);
++  if(renderer.shadowMap.enabled){
++    let redraw=ss.time<0;
++    if(!redraw && G.time!==ss.seen)redraw=++ss.tick%Q.shadowEvery===0;
++    ss.seen=G.time;
++    if(redraw){renderer.shadowMap.needsUpdate=true;ss.time=G.time;}
++  }
+   syncWorld(); conduits.sync(); syncEntities(); syncEffects(); syncEvents();
+   present();
++}
+ 
++const visList = [], selSet = new Set();
++const onScreen = (x, y, r) => { const p = projectTo(_p, x, y, 0); return p.s > 0 && p.x > -r * p.s - 60 && p.x < VW + r * p.s + 60 && p.y > -r * p.s - 60 && p.y < VH + r * p.s + 60; };
++function drawOverlay() {
+   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+   ctx.clearRect(0, 0, VW, VH);
+   ctx.lineJoin = 'round';
+-  const onScreen = (x, y, r) => { const p = worldToScreen(x, y, 0); return p.s > 0 && p.x > -r * p.s - 60 && p.x < VW + r * p.s + 60 && p.y > -r * p.s - 60 && p.y < VH + r * p.s + 60; };
+-  const selSet = new Set(UI.sel.map(e => e.id));
+-  const vis = G.ents.filter(e => isVisible(e) && onScreen(e.x, e.y, e.r));
++  selSet.clear(); for (const e of UI.sel) selSet.add(e.id);
++  const vis = visList; vis.length = 0;
++  for (const e of G.ents) if (inSight(e) && onScreen(e.x, e.y, e.r)) vis.push(e);
+ 
+   // Charter power fields: shown while placing a station that needs one, or with a field source selected
+   const placing = UI.mode && UI.mode.type === 'place' ? BUILDINGS[UI.mode.btype] : null;
+@@ -1300,7 +1588,7 @@ function render() {
+     if (e.kind === 'unit' && e.order && e.order.type === 'build') { ctx.globalAlpha = 0.5; gCircle(e.order.x, e.order.y, BUILDINGS[e.order.btype].radius); ctx.stroke(); ctx.globalAlpha = 1; }
+     if (e.def.dmg && e.def.range > 100 && UI.sel.length <= 12) { ctx.globalAlpha = 0.22; ctx.setLineDash([4, 8]); gCircle(e.x, e.y, rangeOf(e) + e.r); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+   }
+-  mixSpace(vis);
++  if (!matchLoading) mixSpace(vis);
+   drawDetails(vis);
+   researchOverlay(placing);
+   for (const e of vis) drawMarks(e);
+@@ -1320,8 +1608,8 @@ function render() {
+     gCircle(b.x, b.y, b.r); ctx.stroke(); gCircle(b.x, b.y, b.r * k); ctx.fill();
+   }
+   for (const e of vis) if (e.kind === 'building' && e.sling) { ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 2; ctx.setLineDash([6, 6]); gCircle(e.sling.x, e.sling.y, ABILITIES.slingstone.radius); ctx.stroke(); gLine(e.x, e.y, e.sling.x, e.sling.y); ctx.stroke(); ctx.setLineDash([]); }
+-  for (const f of G.fx) {
+-    const beam = f.type === 'laser';                     // a beam is drawn if either end (or its middle) is in view
++  for (let i = Math.max(0, G.fx.length - Q.maxFx); i < G.fx.length; i++) {   // only the newest when there are more than the preset draws
++    const f = G.fx[i], beam = f.type === 'laser';        // a beam is drawn if either end (or its middle) is in view
+     if (!(f.ui || seen(f.x, f.y) || (beam && seen(f.x2, f.y2)))) continue;
+     if (onScreen(f.x, f.y, f.size || 60) || (beam && (onScreen(f.x2, f.y2, 60) || onScreen((f.x + f.x2) / 2, (f.y + f.y2) / 2, 60)))) drawFx(f);
+   }
+@@ -1366,7 +1654,7 @@ function renderMinimap() {
+   }
+   c.stroke();
+   for (const e of G.ents) {
+-    if (!isVisible(e)) continue;
++    if (!inSight(e)) continue;
+     if (e.kind === 'asteroid') { c.fillStyle = e.type === 'ore' ? '#6f6254' : e.def.color; c.fillRect(e.x * k - 1, e.y * k - 1, 2, 2); continue; }
+     c.fillStyle = G.players[e.owner].color;
+     const s = e.kind === 'building' ? Math.max(4, e.r * k * 2) : e.def.supreme ? 5 : 2.5;
+@@ -1411,7 +1699,7 @@ function renderMinimap() {
+ // called when a match ends or restarts: drop every 3D object of the old game
+ function resetRender() {
+   conduits?.reset();
+-  for (const [, o] of objs) scene.remove(o); objs.clear();
++  for (const [, o] of objs) if (o.parent) scene.remove(o); objs.clear();
+   for (const [, o] of evObjs) drop(o); evObjs.clear();
+   for (const l of evLights) l.intensity = 0;
+   bursts.length=0; visualTimers.clear(); resetSpace();
+@@ -1452,16 +1740,38 @@ function flashPool(t) {
+   for(const s of G.shots)if(s.kind==='plasma'&&seen(s.x,s.y))lights.push([s.x,s.y,'#ab68ff',1.45,190]);
+   lights.sort((a,b)=>(Math.abs(a[0]-cam.x)+Math.abs(a[1]-cam.y))-(Math.abs(b[0]-cam.x)+Math.abs(b[1]-cam.y)));
+   flashLights.forEach((l,i)=>{
+-    const a=lights[i];if(!a){l.intensity=0;return;}
++    const a=i<Q.lights[0]?lights[i]:null;if(!a){l.intensity=0;return;}
+     l.position.set(a[0],42,a[1]);l.color.set(a[2]);l.intensity=a[3]*.43;l.distance=a[4];
+   });
+ }
++// A soft additive glow. The gradient is painted once per colour into a small sprite and stretched from then on:
++// a battle draws hundreds of these a frame.
++const glowSprites=new Map();
++function glowSprite(color) {
++  let sprite=glowSprites.get(color);
++  if(sprite===undefined){
++    if(glowSprites.size>=160){glowSprites.set(color,null);return null;}     // odd colours beyond the cache fall back to a gradient
++    sprite=document.createElement('canvas');sprite.width=sprite.height=128;
++    const c=sprite.getContext('2d'),grad=c.createRadialGradient(64,64,0,64,64,64);
++    grad.addColorStop(0,color);grad.addColorStop(1,'transparent');
++    c.fillStyle=grad;c.fillRect(0,0,128,128);
++    glowSprites.set(color,sprite);
++  }
++  return sprite;
++}
+ function halo(p,r,color,alpha=1) {
+   if(!p.s||r<=0)return;
+-  const grad=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
+-  grad.addColorStop(0,color);grad.addColorStop(1,'transparent');
+-  ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=clamp(alpha,0,1);
+-  ctx.fillStyle=grad;ctx.fillRect(p.x-r,p.y-r,r*2,r*2);ctx.restore();
++  const a=clamp(alpha,0,1);
++  if(!(a>0))return;
++  const sprite=glowSprite(color),oldAlpha=ctx.globalAlpha,oldMode=ctx.globalCompositeOperation;
++  ctx.globalCompositeOperation='lighter';ctx.globalAlpha=a;
++  if(sprite)ctx.drawImage(sprite,p.x-r,p.y-r,r*2,r*2);
++  else{
++    const grad=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r),oldFill=ctx.fillStyle;
++    grad.addColorStop(0,color);grad.addColorStop(1,'transparent');
++    ctx.fillStyle=grad;ctx.fillRect(p.x-r,p.y-r,r*2,r*2);ctx.fillStyle=oldFill;
++  }
++  ctx.globalAlpha=oldAlpha;ctx.globalCompositeOperation=oldMode;
+ }
+ function trail(a,b,c,w,opacity=1) {
+   if(!a.s||!b.s)return;
+@@ -1978,23 +2288,38 @@ function moveHull(o,e,t) {
+   while(wake.length&&(t-wake[0].t>.39||wake.length>11))wake.shift();
+   if(!wake.length)state.wake=null;
+ }
++// Wakes, station running lights and rock sparkles: decoration only, scaled by the quality preset (Q.fx) and
++// left out for anything too small on screen to show it.
++const wakeA={x:0,y:0,s:1}, wakeB={x:0,y:0,s:1};
+ function traffic(e,p,r,t,along) {
+-  if(reducedMotion.matches||r<4)return;
+-  const wake=objs.get(e.id)?.userData.wake;
++  if(reducedMotion.matches||r<4||!Q.fx)return;
++  const wake=e.kind==='unit'&&r>=6?objs.get(e.id)?.userData.wake:null;
++  const station=e.kind==='building'&&e.built&&e.powered&&!e.switchT&&r>14;
++  const rock=e.kind==='asteroid' && (e.type==='crystal'||e.type==='ore') && r>9;
++  if(!(wake&&wake.length>1)&&!station&&!rock)return;
+   const color=e.def.faction==='marrow'?'#ff6337':e.def.faction==='caravan'?'#53fce1':'#83dcff';
+   ctx.save();
+   ctx.globalCompositeOperation='lighter';
+-  if(wake?.length>1){
+-    let prev=along(-wakeOffset(e));
+-    for(let i=wake.length-1;i>=0;i--){
++  if(wake&&wake.length>1){
++    // Ultra strokes every segment; High joins them in pairs (same taper, half the strokes); Medium keeps the newest few.
++    const pair=Q.fx<3, first=Q.fx<2?Math.max(0,wake.length-6):0;
++    const start=along(-wakeOffset(e));
++    let prev=wakeA, next=wakeB; prev.x=start.x; prev.y=start.y;
++    ctx.strokeStyle=color;
++    for(let i=wake.length-1;i>=first;i--){
+       const v=wake[i], a=1-(t-v.t)/.39;
+-      const q=worldToScreen(v.x,v.y,v.h);
+-      if(Math.hypot(q.x-prev.x,q.y-prev.y)<.24)continue;
+-      trail(prev,q,color,clamp(r*.48*a,1,24),a*.16);
+-      trail(prev,q,color,clamp(r*.17*a,.6,9),a*.59);prev=q;
++      projectTo(next,v.x,v.y,v.h);
++      if(Math.hypot(next.x-prev.x,next.y-prev.y)<.24)continue;
++      ctx.beginPath();ctx.moveTo(prev.x,prev.y);ctx.lineTo(next.x,next.y);
++      if(pair&&i>first){
++        const w=wake[i-1];projectTo(prev,w.x,w.y,w.h);
++        ctx.lineTo(prev.x,prev.y);i--;
++      }else{const swap=prev;prev=next;next=swap;}
++      ctx.globalAlpha=clamp(a*.16,0,1);ctx.lineWidth=clamp(r*.48*a,1,24);ctx.stroke();
++      ctx.globalAlpha=clamp(a*.59,0,1);ctx.lineWidth=clamp(r*.17*a,.6,9);ctx.stroke();
+     }
+   }
+-  if(e.kind==='building'&&e.built&&e.powered&&!e.switchT&&r>14){
++  if(station){
+     const bio=e.def.faction==='marrow', hub=e.def.produces||e.def.dropoff;
+     const light=hub?3:1;
+     for(let j=0;j<light;j++){
+@@ -2014,7 +2339,7 @@ function traffic(e,p,r,t,along) {
+       halo(beacon,Math.min(r*.47,17),bio?'#ff6a23':'#ffd08f',blink*.85);
+     }
+   }
+-  if(e.kind==='asteroid' && (e.type==='crystal'||e.type==='ore') && r>9){
++  if(rock){
+     const seed=e.id*5.78;
+     for(let i=0;i<3;i++){
+       const a=seed+i*2.1+t*(.087+.045*i),d=r*(1.09+.24*Math.cos(seed+i*3.3));
+@@ -2031,10 +2356,12 @@ function selectionHalo(e){
+   ctx.save();ctx.strokeStyle=e.owner<0?'#ffc87c':G.players[e.owner].color;
+   ctx.globalAlpha=.54;ctx.lineWidth=1.25;gCircle(e.x,e.y,r);ctx.stroke();
+   ctx.globalAlpha=1;ctx.lineWidth=2.3;ctx.lineCap='round';
++  ctx.beginPath();
+   for(let i=0;i<4;i++){
+     const a=i*Math.PI/2+.26;
+-    gCircle(e.x,e.y,r,a,a+.55);ctx.stroke();
++    gCircle(e.x,e.y,r,a,a+.55,true);
+   }
++  ctx.stroke();
+   ctx.restore();
+ }
+ 
+diff --git a/js/research.js b/js/research.js
+index 6e6b6eb..8bd6e27 100644
+--- a/js/research.js
++++ b/js/research.js
+@@ -1,6 +1,6 @@
+ 'use strict';
+ 
+-const LINK_RANGE = 360, RESEARCH_RANGE = 225;
++const LINK_RANGE = 360, RESEARCH_RANGE = 225, LAB_EXTRA = .25;
+ const TECH_TREES = {};
+ for (const [f, keys] of Object.entries(BLUEPRINTS)) {
+   const tree = keys.map((id, i) => ({
+@@ -131,10 +131,16 @@ function refreshNetwork() {
+     if (n<incomeLimit(b.owner)) { b.paying=true; paying[b.owner]=n+1; }
+   }
+   for (const p of G.players) p.rpSources={hq:0,labs:0,rocks:0};
++  // Labs do not stack: the best one pays in full (a linked lab counts first), every further lab adds LAB_EXTRA.
++  const firstLab={};
+   for (const b of active) {
+     const p=G.players[b.owner], F=FACTIONS[p.faction];
+     if (b.type===F.hq) p.rpSources.hq+=(b.researchRate=.2);
+-    if (b.type===F.roles.lab) p.rpSources.labs+=(b.researchRate=b.linked ? 1.5 : 1);
++    if (b.type===F.roles.lab && (!firstLab[b.owner] || (b.linked && !firstLab[b.owner].linked))) firstLab[b.owner]=b;
++  }
++  for (const b of active) {
++    const p=G.players[b.owner];
++    if (b.type===FACTIONS[p.faction].roles.lab) p.rpSources.labs+=(b.researchRate=b!==firstLab[b.owner] ? LAB_EXTRA : b.linked ? 1.5 : 1);
+   }
+   for (const r of G.relics) {
+     let nearest=null, distance=Infinity;
+diff --git a/js/sky.js b/js/sky.js
+index 80ff336..ad079c7 100644
+--- a/js/sky.js
++++ b/js/sky.js
+@@ -169,7 +169,7 @@ function createDeepSky(shared){
+       }`
+   }));
+   mesh.frustumCulled=false;mesh.renderOrder=-85;scene.add(mesh);
+-  return (seed,planetOnLeft)=>{
++  const reseed=(seed,planetOnLeft)=>{
+     const R=makeRng((seed^0x395e391)>>>0);
+     const signature=[0,1,3,4,5,7][Math.floor(R()*6)];
+     for(let i=0;i<count;i++){
+@@ -189,4 +189,6 @@ function createDeepSky(shared){
+     }
+     geo.attributes.objectData.needsUpdate=geo.attributes.travel.needsUpdate=true;
+   };
++  reseed.mesh=mesh;                               // hidden by the Low graphics preset
++  return reseed;
+ }
+diff --git a/js/space.js b/js/space.js
+index e044c37..5f5d15d 100644
+--- a/js/space.js
++++ b/js/space.js
+@@ -180,26 +180,34 @@ function resetSpace() {
+ }
+ 
+ // called every frame
++const sunOrder = { list: [], x: 0, y: 0, g: null }, sunTint = new WeakMap();
+ function syncSpace() {
+   if (!sunLights.length) {                         // a fixed set of lights, so shaders never need rebuilding
+     for (let i = 0; i < 3; i++) { const l = new THREE.PointLight('#ffd9a0', 0, SUN.ring * 4.5, 1.6); scene.add(l); sunLights.push(l); }
+   }
+-  if (spaceFor !== G) { resetSpace(); spaceGroup = buildSpace(); scene.add(spaceGroup); spaceFor = G; }
+-  const t = performance.now() / 1000;
++  if (spaceFor !== G) { resetSpace(); spaceGroup = buildSpace(); scene.add(spaceGroup); spaceFor = G; sunOrder.g = null; }
++  // The scenery runs on the game clock: it stops with the match (pause, menus) and with Motion: Reduced,
++  // and turns at the same speed on every display.
++  const t = reducedMotion.matches ? 0 : G.time;
+   for (const a of spaceAnim) {
+     if (a.kind === 'star') a.o.scale.setScalar(1+EVENTS.flare.growth*(a.star.pulse||0));
+-    else if (a.kind === 'turn') a.o.rotation.z += a.rate * 0.016;
++    else if (a.kind === 'turn') a.o.rotation.z = (a.z0 ??= a.o.rotation.z) + a.rate * 0.96 * t;
+     else if (a.kind === 'spin') a.o.rotation.y = t * a.rate;
+     else if (a.kind === 'twinkle') a.o.material.opacity = a.base * (0.75 + 0.25 * Math.sin(t * a.rate + a.ph));
+     else if (a.kind === 'pulse') { const k = 1 + 0.05 * Math.sin(t * a.rate + a.ph); a.o.scale.set(k, k, 1); }
+   }
+-  // the three suns nearest the camera light the ships around them
+-  const near3 = G.suns.slice().sort((a, b) => Math.hypot(a.x - cam.x, a.y - cam.y) - Math.hypot(b.x - cam.x, b.y - cam.y));
+-  sunLights.forEach((l, i) => {
+-    const s = near3[i];
+-    if (!s) { l.intensity = 0; return; }
+-    l.color.set(`hsl(${s.hue},100%,75%)`); l.position.set(s.x, 120, s.y); l.intensity = LIGHTING.sunGlow*(1+2*(s.pulse||0));
+-  });
++  // the suns nearest the camera light the ships around them (re-sorted only after the camera has moved a fair way)
++  const o = sunOrder;
++  if (o.g !== G || o.list.length !== G.suns.length || Math.abs(cam.x - o.x) + Math.abs(cam.y - o.y) > 100) {
++    o.g = G; o.x = cam.x; o.y = cam.y;
++    o.list = G.suns.slice().sort((a, b) => Math.hypot(a.x - cam.x, a.y - cam.y) - Math.hypot(b.x - cam.x, b.y - cam.y));
++  }
++  for (let i = 0; i < sunLights.length; i++) {
++    const l = sunLights[i], s = o.list[i];
++    if (!s || !l.parent) { l.intensity = 0; continue; }
++    let tint = sunTint.get(s); if (!tint) sunTint.set(s, tint = new THREE.Color(`hsl(${s.hue},100%,75%)`));
++    l.color.copy(tint); l.position.set(s.x, 120, s.y); l.intensity = LIGHTING.sunGlow*(1+2*(s.pulse||0));
++  }
+ }
+ 
+ /* ---------------- 2D helpers used by render.js ---------------- */
+diff --git a/js/ui.js b/js/ui.js
+index 35faebd..0b8d476 100644
+--- a/js/ui.js
++++ b/js/ui.js
+@@ -10,7 +10,16 @@ const UI = {
+ const $ = id => document.getElementById(id);
+ const costText = (c, sup) => [c.ore && c.ore + ' ore', c.crystal && c.crystal + ' crystal', c.iridium && c.iridium + ' iridium', sup && sup + ' supply'].filter(Boolean).join(' · ');
+ // compact cost for the command card: numbers with the same resource icons as the top bar
+-const costHTML = (c, sup) => [c.ore && c.ore + '<i class="ico ore"></i>', c.crystal && c.crystal + '<i class="ico crystal"></i>', c.iridium && c.iridium + '<i class="ico iridium"></i>', sup && sup + '<i class="ico sup"></i>'].filter(Boolean).map(t => '<span class="c">' + t + '</span>').join('');
++// (with a player given, a resource that player is short of is marked so the button shows what is missing)
++const costHTML = (c, sup, p) => [['ore', 'ore'], ['crystal', 'crystal'], ['iridium', 'iridium']].filter(([k]) => c[k])
++  .map(([k, ico]) => '<span class="c' + (p && (p.res[k] || 0) < c[k] ? ' short' : '') + '">' + c[k] + '<i class="ico ' + ico + '"></i></span>').join('') + (sup ? '<span class="c">' + sup + '<i class="ico sup"></i></span>' : '');
++// "Need 120 more ore and 40 more crystal", or '' when the player can pay
++function shortOf(p, c) {
++  const need = ['ore', 'crystal', 'iridium'].filter(k => (c[k] || 0) > (p.res[k] || 0)).map(k => Math.ceil(c[k] - (p.res[k] || 0)) + ' more ' + k);
++  return need.length ? 'Need ' + need.join(' and ') : '';
++}
++// writes text into the HUD only when it changed (most frames nothing did)
++function setText(el, text) { if (el._text !== text) { el._text = text; el.textContent = text; } }
+ // command-card pictures: one PNG per key in assets/icons (keep this list in step with that folder)
+ const ICONS = new Set(('aegis anchor ark ark_p attack barrage becalm bore brace broadside brood bulkheads burrow cancel carapace chartroom chartroom_p command cradle cruiser crystal cutter ' +
+   'deepvein detonate devour driftmine fighter foundry foundry_p frigate fuse gorge grub gunraft gunraft_p harpooner hauler hauler_p heartrock hulk lab lancer larva leech leviathan lurk maw miner mite ' +
+@@ -34,6 +43,9 @@ function initUI() {
+     centerCam(rock.x,rock.y);ping(rock.x,rock.y,rock.def.color);
+     say(p.faction==='marrow'?'Right-click with a Grub to grow a Bore':'Right-click with a '+UNITS[FACTIONS[p.faction].worker].name+' to extract iridium');
+   });
++  // HUD buttons must not keep keyboard focus after a click, or Enter and Space would press them again mid-game.
++  for (const id of ['topbar','forecast','bottom']) $(id).addEventListener('mousedown',ev=>{ if(ev.target.closest('button'))ev.preventDefault(); });
++  $('hud').addEventListener('click',ev=>{ const b=ev.target.closest('button'); if(b&&b===document.activeElement)b.blur(); });
+   const cvs = $('game');
+   window.addEventListener('mousemove', ev => {
+     UI.mouse.control = !!ev.target.closest?.('button,#minimap,input,select,[role="button"]');
+@@ -95,7 +107,7 @@ function entityAt(wx, wy) {
+   let best = null, bs = Infinity;
+   const c = worldToScreen(wx, wy, 0);
+   for (const e of near(wx, wy, 120)) {
+-    if (!isVisible(e)) continue;
++    if (!inSight(e)) continue;
+     let d = Math.hypot(e.x - wx, e.y - wy);
+     const h = flyH(e), p = h ? worldToScreen(e.x, e.y, h) : null;
+     if (p && p.s > 0 && c.s > 0) d = Math.min(d, Math.hypot(p.x - c.x, p.y - c.y) / p.s);
+@@ -189,9 +201,11 @@ function getCard() {
+         if (BUILDINGS[bt].tech && !p.tech.has(bt)) continue;
+         const d = BUILDINGS[bt], locked = d.requires && !hasBuilding(G.human, d.requires);
+         card.push({
+-          icon: bt, label: d.name, key: d.key, sub: costHTML(d.cost) || 'free', tip: d.desc + (costText(d.cost) ? '\nCost: ' + costText(d.cost) : ''), disabled: locked || !canAfford(p, d.cost),
++          icon: bt, label: d.name, key: d.key, sub: locked ? 'Needs ' + BUILDINGS[d.requires].name : costHTML(d.cost, 0, p) || 'free',
++          tip: d.desc + (costText(d.cost) ? '\nCost: ' + costText(d.cost) : '') + (locked ? '\nRequires ' + BUILDINGS[d.requires].name : shortOf(p, d.cost) ? '\n' + shortOf(p, d.cost) : ''),
++          disabled: locked || !canAfford(p, d.cost), locked,
+           active: UI.mode && UI.mode.btype === bt,
+-          run() { if (locked) say('Requires ' + BUILDINGS[d.requires].name); else if (!canAfford(p, d.cost)) say('Not enough resources'); else UI.mode = { type: 'place', btype: bt }; },
++          run() { if (locked) say('Requires ' + BUILDINGS[d.requires].name); else if (!canAfford(p, d.cost)) say(shortOf(p, d.cost) || 'Not enough resources'); else UI.mode = { type: 'place', btype: bt }; },
+         });
+       }
+     }
+@@ -204,11 +218,12 @@ function getCard() {
+       if (form && BUILDINGS[form].tech && !p.tech.has(form)) continue;
+       const d = UNITS[ut], locked = d.requires && !hasBuilding(G.human, d.requires), sup = (d.supply || 0) * (d.count || 1);
+       card.push({
+-        icon: ut, label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: costHTML(d.cost, sup), tip: d.desc + (costText(d.cost, sup) ? '\nCost: ' + costText(d.cost, sup) : ''),
+-        disabled: locked || !canAfford(p, d.cost), big: d.supreme,
++        icon: ut, label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: locked ? 'Needs ' + BUILDINGS[d.requires].name : costHTML(d.cost, sup, p),
++        tip: d.desc + (costText(d.cost, sup) ? '\nCost: ' + costText(d.cost, sup) : '') + (locked ? '\nRequires ' + BUILDINGS[d.requires].name : shortOf(p, d.cost) ? '\n' + shortOf(p, d.cost) : ''),
++        disabled: locked || !canAfford(p, d.cost), big: d.supreme, locked,
+         run() {
+           const b = bs.filter(x => x.built && x.powered && !(x.switchT > 0)).sort((a, c) => a.queue.length - c.queue.length)[0] || bs[0];
+-          const err = cmdTrain(b, ut); if (err) say(err);
++          const err = cmdTrain(b, ut); if (err) say(err === 'Not enough resources' ? shortOf(p, d.cost) || err : err);
+         },
+       });
+     }
+@@ -242,12 +257,13 @@ function getCard() {
+ function updateHUD() {
+   const p = G.players[G.human], s = supply(G.human);
+   updateResearchUI(p);
+-  $('ore').textContent = Math.floor(p.res.ore);
+-  $('iridium').textContent = Math.floor(p.res.iridium||0);
+-  $('crystal').textContent = Math.floor(p.res.crystal);
+-  $('supply').textContent = s.used + ' / ' + s.cap;
+-  $('supply').style.color = s.used >= s.cap ? '#ff7a6a' : '';
+-  const t = Math.floor(G.time); $('clock').textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
++  setText($('ore'), Math.floor(p.res.ore));
++  setText($('iridium'), Math.floor(p.res.iridium||0));
++  setText($('crystal'), Math.floor(p.res.crystal));
++  setText($('supply'), s.used + ' / ' + s.cap);
++  const full = s.used >= s.cap, sup = $('supply');
++  if (sup._full !== full) { sup._full = full; sup.style.color = full ? '#ff7a6a' : ''; }
++  const t = Math.floor(G.time); setText($('clock'), Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
+ 
+   // selection info
+   let html = '';
+@@ -327,7 +343,7 @@ function updateHUD() {
+   }
+   card.forEach((b, i) => {
+     const btn = el.children[i], sub = btn.lastChild;
+-    const cls = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '') + (ICONS.has(b.icon) ? '' : ' noic');
++    const cls = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '') + (b.locked ? ' locked' : '') + (ICONS.has(b.icon) ? '' : ' noic');
+     if (btn.className !== cls) btn.className = cls;
+     if (btn.title !== (b.tip || '')) btn.title = b.tip || '';
+     if (btn.dataset.icon !== b.icon) {                                  // picture follows the button's key, not its wording
+@@ -350,13 +366,15 @@ function updateHUD() {
+   const msgs = G.messages.filter(m => G.time - m.time < 6);
+   const mh = msgs.map(m => `<div>${m.text}</div>`).join('');
+   if ($('msgs').innerHTML !== mh) $('msgs').innerHTML = mh;
+-  $('game').style.cursor = UI.mode ? 'crosshair' : 'default';
++  const cursor = UI.mode ? 'crosshair' : 'default', field = $('game');
++  if (field._cursor !== cursor) { field._cursor = cursor; field.style.cursor = cursor; }
+ }
+ 
+ /* ---------------- keyboard ---------------- */
+ 
+ function onKey(ev) {
+-  if(menuOpen())return;
++  if(menuOpen()||matchLoading)return;
++  if($('end').style.display==='flex')return;             // Victory / Defeat is showing: its two buttons are the only controls
+   if (researchOpen()) {                                 // Tab closes the tree it opened; Shift+Tab still walks the dialog
+     if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) { ev.preventDefault(); if (!ev.repeat) closeResearch(); }
+     return;
+@@ -366,7 +384,9 @@ function onKey(ev) {
+   }
+   UI.keys[ev.key] = true;
+   if (!G || ev.repeat && !ev.key.startsWith('Arrow')) return;
+-  const k = ev.key.toLowerCase();
++  // Number keys are read by position, so the unshifted row works on AZERTY and other layouts too.
++  const digit = /^(?:Digit|Numpad)(\d)$/.exec(ev.code || '');
++  const k = digit && !ev.altKey ? digit[1] : ev.key.toLowerCase();
+   if (k === 'escape') { if (UI.mode) UI.mode = null; else if(UI.sel.length) UI.sel = []; else pauseMenu(); return; }
+   if (k === 'p') { UI.paused = !UI.paused; $('paused').style.display = UI.paused ? 'flex' : 'none'; return; }
+   if (k === ' ') {
+diff --git a/style.css b/style.css
+index b832b56..a20d49f 100644
+--- a/style.css
++++ b/style.css
+@@ -10,7 +10,7 @@
+ * {box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#47637c transparent}
+ body {user-select:none;background:#030810;margin:0;overflow:hidden}
+ [hidden] {display:none!important}
+-#game,#gl,.overlay,#launchBay {position:fixed;inset:0;width:100%;height:100%}
++#game,#gl,.overlay,:is(#launchBay,#matchBay) {position:fixed;inset:0;width:100%;height:100%}
+ #hud {display:none}
+ button,input,select {font:inherit;color:inherit;min-width:0}
+ button,select,.maps label {cursor:pointer}
+@@ -34,24 +34,24 @@ h2 {font:600 35px Space,sans-serif;letter-spacing:.12em}
+ 
+ /* Flight setup */
+ body:not(.flight-ready) #menu {visibility:hidden}
+-#menu,#launchBay {
++#menu,:is(#launchBay,#matchBay) {
+   background:#030811 url(assets/textures/flagship.webp) center center / cover no-repeat;
+   isolation:isolate;justify-content:flex-start;padding-inline:clamp(32px,6vw,145px);
+ }
+-#menu:before,#launchBay:before {content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
++#menu:before,:is(#launchBay,#matchBay):before {content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+   background:linear-gradient(90deg,#030811f7 0%,#050b15ec 21%,#050b15ba 35%,#050b1540 54%,transparent 77%),linear-gradient(0deg,#020611cc,transparent 25%);
+ }
+-#menu:after,#launchBay:after {
++#menu:after,:is(#launchBay,#matchBay):after {
+   content:""; position:absolute;inset:0;z-index:-1;pointer-events:none;
+   background:radial-gradient(ellipse 20% 12% at 86% 15%,#56c4ff33,transparent),radial-gradient(ellipse 20% 22% at 91% 46%,#ffa44c24,transparent);
+   mix-blend-mode:screen;animation:engines 6s ease-in-out infinite alternate;
+ }
+ @keyframes engines {from{opacity:.2}to{opacity:.88}}
+-#menu .panel,#launchBay section {width:clamp(426px,33vw,550px);max-width:100%;position:relative}
++#menu .panel,:is(#launchBay,#matchBay) section {width:clamp(426px,33vw,550px);max-width:100%;position:relative}
+ #menu .panel {display:flex;flex-direction:column;max-height:93vh;max-height:93dvh;overflow:auto;padding:4px}
+-#menu h1,#launchBay h1 {font:700 clamp(48px,4.25vw,76px)/.99 Space,sans-serif;text-transform:uppercase;letter-spacing:.067em;color:#f7fbff}
+-#menu h1 span,#launchBay h1 {display:block;transform:skew(-9deg) scaleX(1.07);transform-origin:0 100%;width:max-content;max-width:93%}
+-#menu h1 small,#launchBay strong {display:block;margin:10px 0 0 4px;font:500 clamp(12px,1vw,17px)/1 Space,sans-serif;letter-spacing:.66em;color:#c0d5e6}
++#menu h1,:is(#launchBay,#matchBay) h1 {font:700 clamp(48px,4.25vw,76px)/.99 Space,sans-serif;text-transform:uppercase;letter-spacing:.067em;color:#f7fbff}
++#menu h1 span,:is(#launchBay,#matchBay) h1 {display:block;transform:skew(-9deg) scaleX(1.07);transform-origin:0 100%;width:max-content;max-width:93%}
++#menu h1 small,:is(#launchBay,#matchBay) strong {display:block;margin:10px 0 0 4px;font:500 clamp(12px,1vw,17px)/1 Space,sans-serif;letter-spacing:.66em;color:#c0d5e6}
+ #menu nav {display:flex;gap:clamp(22px,2.1vw,38px);margin:clamp(26px,5.8vh,66px) 0 22px;border-bottom:1px solid var(--line)}
+ #menu nav button {
+   position:relative;background:none;border:0;border-radius:0;font:600 13px Space,sans-serif;
+@@ -95,11 +95,30 @@ option {background:#0d1a29}
+ .help {padding:0;list-style:none;font-size:14px;color:#b3c5d6}
+ .help li {padding:13px 0;line-height:1.65;border-bottom:1px solid #bad8ff1a}
+ .help b {color:var(--ink)}
+-#launchBay {display:flex;align-items:center;z-index:200}
+-#launchBay .track {margin:50px 0 14px;background:#bacee83b;height:3px;border-radius:6px}
++:is(#launchBay,#matchBay) {display:flex;align-items:center;z-index:200}
++/* The bar keeps shimmering while shaders compile and the page itself cannot move (transform only: no script needed). */
++:is(#launchBay,#matchBay) .track {position:relative;overflow:hidden}
++:is(#launchBay,#matchBay) .track:after {content:"";position:absolute;inset:0;width:34%;background:linear-gradient(90deg,transparent,#fff6,transparent);animation:sweep 1.5s linear infinite;will-change:transform}
++@keyframes sweep {from{transform:translateX(-110%)}to{transform:translateX(310%)}}
++/* Match loading screen: the launch splash, centred, with the faction, the map and a tip. */
++#matchBay {justify-content:center;padding-inline:4vw;text-align:center;transition:opacity .38s ease;background-position:center 30%}
++#matchBay.out {opacity:0;pointer-events:none}
++#matchBay:before {background:radial-gradient(ellipse 62% 74% at 50% 50%,#030811f2 0%,#040a14e0 46%,#040a1499 100%)}
++#matchBay section {width:min(620px,92vw);display:flex;flex-direction:column;align-items:center}
++#matchBay .brief {font:600 12px Space,sans-serif;letter-spacing:.3em;text-transform:uppercase;color:var(--amber)}
++#matchBay h1 {font-size:clamp(34px,3.6vw,58px);margin-top:14px;transform:none;width:auto;max-width:100%;letter-spacing:.05em}
++#matchBay[data-faction=caravan] h1 {color:#c9fff1}#matchBay[data-faction=marrow] h1 {color:#ffd9cb}
++#matchBay strong {margin:14px 0 0;letter-spacing:.34em;text-transform:uppercase}
++#matchBay .track {align-self:stretch;margin:clamp(28px,6vh,50px) 0 14px}
++#matchBay [role=status] {align-self:stretch}
++#matchBay .tip {margin-top:clamp(22px,5vh,44px);min-height:3.2em;max-width:520px;font-size:14px;line-height:1.6;color:#c6d6e6}
++#matchBay .tip b {display:block;font:600 11px Space,sans-serif;letter-spacing:.24em;text-transform:uppercase;color:var(--ice);margin-bottom:5px}
++#gfxNotice {position:fixed;z-index:300;left:50%;top:50%;transform:translate(-50%,-50%);max-width:min(480px,86vw);padding:18px 26px;text-align:center;
++  font:600 15px Manrope,sans-serif;color:#eaf4ff;background:var(--sheet);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
++:is(#launchBay,#matchBay) .track {margin:50px 0 14px;background:#bacee83b;height:3px;border-radius:6px}
+ .track i {display:block;width:0;height:100%;background:var(--amber);transition:width .14s;box-shadow:0 0 11px #fba85855}
+-#launchBay [role=status] {display:flex;justify-content:space-between;color:#c4d2e1;font-size:13px}
+-#launchBay b {font-variant-numeric:tabular-nums;color:var(--amber)}
++:is(#launchBay,#matchBay) [role=status] {display:flex;justify-content:space-between;color:#c4d2e1;font-size:13px}
++:is(#launchBay,#matchBay) b {font-variant-numeric:tabular-nums;color:var(--amber)}
+ @media(max-height:720px){
+   #menu nav {margin:26px 0 16px}
+   #menu h1 {font-size:44px}
+@@ -111,13 +130,13 @@ option {background:#0d1a29}
+   .help li {padding:7px 0;line-height:1.5}
+ }
+ @media(max-width:980px){
+-  #menu:before,#launchBay:before {background:linear-gradient(90deg,#040912f7,#040912dc 43%,#04091233 92%)}
+-  #menu,#launchBay {padding-inline:4vw}
++  #menu:before,:is(#launchBay,#matchBay):before {background:linear-gradient(90deg,#040912f7,#040912dc 43%,#04091233 92%)}
++  #menu,:is(#launchBay,#matchBay) {padding-inline:4vw}
+ }
+ @media(max-width:610px){
+-  #menu,#launchBay {background-position:68% 0;justify-content:center}
+-  #menu:before,#launchBay:before {background:linear-gradient(#030915b3,#040b16f5 42%)}
+-  #menu h1,#launchBay h1 {font-size:clamp(29px,10vw,44px)}
++  #menu,:is(#launchBay,#matchBay) {background-position:68% 0;justify-content:center}
++  #menu:before,:is(#launchBay,#matchBay):before {background:linear-gradient(#030915b3,#040b16f5 42%)}
++  #menu h1,:is(#launchBay,#matchBay) h1 {font-size:clamp(29px,10vw,44px)}
+   #menu nav {gap:20px}
+   #menu nav button {font-size:11px;letter-spacing:.05em}
+   .maps span {font-size:11px}
+@@ -139,7 +158,7 @@ option {background:#0d1a29}
+ #topbar {top:var(--gutter);justify-content:space-between}
+ .resources,.timing,.readout,.sector,.actions,.chip,#msgs:not(:empty) {
+   background:var(--sheet);border:1px solid var(--line);border-radius:10px;
+-  box-shadow:var(--shadow);backdrop-filter:blur(12px);pointer-events:auto;
++  box-shadow:var(--shadow);pointer-events:auto;
+ }
+ .resources,.timing,.res {display:flex;align-items:center}
+ .resources,.timing {height:46px}
+@@ -206,6 +225,14 @@ option {background:#0d1a29}
+ .cmd.ab:hover {background:#49392b;border-color:var(--amber)}
+ .cmd.off,.cmd.off:hover {filter:saturate(.48);opacity:.61;cursor:default;background:#142231;border-color:#bde7ff23}
+ .cmd.on,.cmd.on:hover {background:#18443e;border-color:#75e0b5}
++/* Why a button is dimmed: a padlock for "needs another station first", red numbers for what cannot be paid yet. */
++.cmd.locked:after {content:"";position:absolute;right:4px;top:4px;width:13px;height:13px;opacity:.95;
++  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffcf8f' stroke-width='2.2' stroke-linecap='round'%3E%3Crect x='5' y='10' width='14' height='11' rx='2'/%3E%3Cpath d='M8 10V7a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E") center/contain no-repeat}
++.cmd.locked .sub {color:#ffcf8f}
++.cmd .sub .c.short {color:#ff8f7d;font-weight:800}
++#fpsBox {font-size:11px;white-space:nowrap}
++#fpsBox b {font-size:14px;min-width:2ch;text-align:right}
++#fpsBox small {font-size:11px;color:#8fa6ba}
+ @media(max-width:1130px){
+   #bottom {gap:8px}
+   .single .portrait {width:36px;height:36px}
+@@ -327,7 +354,8 @@ option {background:#0d1a29}
+ #rtSources p {grid-column:2/4;margin:0;font-size:12px;color:#adbed2}
+ @media(max-width:1080px){
+   #researchButton {gap:6px;padding:7px 10px}
+-  #researchButton kbd,#researchButton span {display:none}
++  #researchButton kbd {display:none}
++  .resources .res {padding-inline:7px}
+   .rt-chart {padding:22px 20px;column-gap:20px}
+   .rt-path:after {width:calc(50% + 11px)}
+   .rt-layout {grid-template-columns:1fr 260px}
+@@ -335,6 +363,7 @@ option {background:#0d1a29}
+   .rt-art img {width:40px;height:40px}
+   .rt-node b {font-size:14px}
+ }
++@media(max-width:900px){#researchButton span {display:none}}
+ @media(max-width:800px){
+   #researchTree header,#researchTree footer {padding:15px 18px;gap:12px}
+   .rt-layout {display:block}
+@@ -402,6 +431,13 @@ option {background:#0d1a29}
+ #back {align-self:flex-start;padding:12px 0 4px;border:none;background:none;color:#bccfe0}
+ #back:hover {color:white}
+ #options {overflow-y:auto;min-height:164px;max-height:60vh;padding-right:12px}
++/* A soft lower edge tells the player the list goes on; the last rows clear it thanks to the padding. */
++#options,.setup {padding-bottom:26px;-webkit-mask-image:linear-gradient(#000 calc(100% - 26px),transparent);mask-image:linear-gradient(#000 calc(100% - 26px),transparent)}
++#options kbd {font:600 11px Manrope,sans-serif;color:#dadaec;border:1px solid #bddbff4a;padding:2px 5px;border-radius:4px}
++#gpuNote {font-size:12px;line-height:1.5;color:#9fb4c8;padding:7px 0 3px}
++#gpuNote:empty {display:none}
++#gpuNote.warn,#gpuWarn {color:#ffcf8f}
++#gpuWarn {font-size:12px;line-height:1.5;margin-top:6px}
+ #options h3 {font:600 12px Space,sans-serif;text-transform:uppercase;letter-spacing:.18em;margin:17px 0 6px;color:var(--ice)}
+ #options label {display:flex;align-items:center;gap:10px;min-height:46px;border-bottom:1px solid #afc8e31a;font-weight:600}
+ #options input,#options select {margin-left:auto;accent-color:var(--amber)}
+diff --git a/tests/combat.test.cjs b/tests/combat.test.cjs
+index 472d782..c85c91f 100644
+--- a/tests/combat.test.cjs
++++ b/tests/combat.test.cjs
+@@ -47,4 +47,89 @@ function checks() {
+       assert.equal(target.hp,target.maxHp-source.def.dmg);
+     }
+   }
++
++  /* ---- orders and dead ends ---- */
++  const game=(faction,aiFaction='charter')=>{
++    newGame({map:'medium',seed:3,ai:1,faction,aiFaction,difficulty:'normal',gen:{events:'off'}});
++    G.players[1].isAI=false;G.revealAll=true;
++    const p=G.players[0];p.res={ore:5000,crystal:5000,iridium:100};
++    return p;
++  };
++  const run=sec=>{for(let i=0;i<Math.round(sec*30);i++)stepGame(1/30);};
++  const mine=(pid,type)=>G.ents.filter(e=>e.owner===pid&&!e.dead&&(!type||e.type===type));
++  const station=(type,owner,x,y)=>{const b=spawn('building',type,owner,x,y);setBuildingFields(b,true);b.powered=true;return b;};
++
++  // over the supply cap: station-ships (0 supply) and a first worker can still be ordered, warships cannot
++  let p=game('caravan'), hq=mine(0,'ark')[0];
++  for(let i=0;i<12;i++)spawn('unit','cutter',0,hq.x+300+i*30,hq.y+300);
++  const yard=station('foundry',0,hq.x+200,hq.y-200);
++  run(1);
++  assert.ok(supply(0).used>supply(0).cap);
++  assert.equal(cmdTrain(hq,'hauler_p'),null);
++  assert.match(cmdTrain(hq,'tug'),/supply/);          // it still has Tugs
++  assert.match(cmdTrain(yard,'cutter'),/supply/);
++  kill(hq);run(2);                                   // the Ark is gone: the Foundry can replace it even at 0 cap
++  assert.equal(supply(0).cap,0);
++  assert.equal(cmdTrain(yard,'ark_p'),null);
++  p=game('marrow');hq=mine(0,'heartrock')[0];
++  run(30);
++  for(let i=0;i<20;i++)spawn('unit','leech',0,hq.x+300+i*30,hq.y+300);
++  run(1);
++  assert.ok(supply(0).used>supply(0).cap);assert.equal(mine(0,'grub').length,0);
++  assert.equal(cmdTrain(hq,'grub'),null);             // one Grub to grow the next station...
++  assert.match(cmdTrain(hq,'grub'),/supply/);         // ...but no second one
++  p=game('charter');hq=mine(0,'command')[0];
++  for(let i=0;i<12;i++)spawn('unit','frigate',0,hq.x+300+i*30,hq.y+300);
++  run(1);
++  assert.match(cmdTrain(hq,'miner'),/supply/);
++  for(const u of mine(0,'miner'))kill(u,'quiet');
++  run(.1);
++  assert.equal(cmdTrain(hq,'miner'),null);
++
++  // no harvester and too poor for one: the headquarters scrapes the price together, and no further
++  cmdCancelLast(hq);p.res.ore=10;
++  run(10);assert.ok(p.res.ore>10&&p.res.ore<50);
++  run(30);assert.equal(p.res.ore,UNITS.miner.cost.ore);
++  assert.equal(cmdTrain(hq,'miner'),null);assert.equal(p.res.ore,0);
++  run(5);assert.equal(p.res.ore,0);                    // one is on order: no more relief
++  cmdCancelLast(hq);assert.equal(p.res.ore,UNITS.miner.cost.ore);
++
++  // a braced ship obeys an attack-move or attack order given afterwards, and holds if it braced under the order
++  const fr=spawn('unit','frigate',0,hq.x+900,hq.y);
++  run(.1);cmdAbility([fr],'brace');run(3);assert.ok(fr.braced);
++  let x0=fr.x;cmdMove([fr],fr.x+600,fr.y,true);run(10);
++  assert.ok(!fr.braced);assert.ok(fr.x-x0>400);
++  cmdStop([fr]);run(.1);
++  cmdMove([fr],fr.x+900,fr.y,true);run(1);cmdAbility([fr],'brace');run(3);
++  x0=fr.x;run(4);assert.ok(fr.braced);assert.equal(fr.x,x0);assert.equal(fr.order.type,'amove');
++  const prey=station('refinery',1,fr.x+700,fr.y);
++  cmdStop([fr]);cmdAttack([fr],prey);run(8);
++  assert.ok(!fr.braced);assert.ok(prey.hp<prey.maxHp);
++
++  // a heavy hull sent through the notch between two touching rocks works its way round instead of wedging
++  p=game('caravan');
++  const cx=G.size/2, cy=G.size/2;
++  for(const e of G.ents)if(e.kind==='asteroid'&&Math.hypot(e.x-cx,e.y-cy)<700)kill(e);
++  run(.1);
++  const rockA=spawn('asteroid','ore',-1,cx,cy-35), rockB=spawn('asteroid','ore',-1,cx,cy+35);
++  assert.ok(rockA.r*2+22*2>70&&70>rockA.r*2);         // the gap is narrower than the hull
++  const wj=spawn('unit','windjammer',0,cx-300,cy);
++  run(.1);cmdMove([wj],cx+400,cy,false);
++  run(14);
++  assert.equal(wj.order,null);assert.ok(Math.hypot(wj.x-(cx+400),wj.y-cy)<6);
++  // a spot it cannot reach (the notch itself) ends the order instead of holding it forever
++  cmdMove([wj],cx,cy,false);
++  run(25);
++  assert.equal(wj.order,null);
++
++  // a rival left with nothing but a spent Bore husk is out
++  game('charter','marrow');
++  run(40);
++  for(const e of mine(1))if(e.type!=='bore')kill(e,'quiet');
++  const bores=mine(1,'bore');assert.ok(bores.length>0);
++  for(const b of bores.slice(1))kill(b,'quiet');
++  run(2);assert.ok(G.players[1].alive);
++  kill(getEnt(bores[0].host));
++  assert.ok(bores[0].husk&&!bores[0].dead);
++  run(2);assert.ok(!G.players[1].alive);assert.deepEqual(G.over,{win:true});
+ }
+diff --git a/tests/iridium.test.cjs b/tests/iridium.test.cjs
+index 1fa1b59..1d9c1e8 100644
+--- a/tests/iridium.test.cjs
++++ b/tests/iridium.test.cjs
+@@ -31,6 +31,15 @@ function checks() {
+     const yard=station(role.yard);
+     station(role.lab);
+     for(let i=0;i<6;i++)station(role.supply);
++    // supreme units cannot be ordered in the opening minutes, whatever the bank
++    p.res={ore:9000,crystal:9000,iridium:99};
++    assert.ok(G.time<SUPREME_UNLOCK);
++    assert.equal(trainLock(role.supreme),'Supreme units unlock at 10:00');
++    assert.equal(cmdTrain(yard,role.supreme),'Supreme units unlock at 10:00');
++    assert.equal(trainLock(role.heavy),null);
++    assert.equal(p.res.iridium,99);
++    G.time=SUPREME_UNLOCK;
++    assert.equal(trainLock(role.supreme),null);
+     for(const [type,cost] of [[role.heavy,8],[role.supreme,32]]){
+       p.res={ore:9000,crystal:9000,iridium:cost-1};
+       assert.match(cmdTrain(yard,type),/iridium/);
+@@ -40,5 +49,31 @@ function checks() {
+       cmdCancelLast(yard);
+       assert.equal(p.res.iridium,cost);
+     }
++    // veins are fixed sites: a black hole neither swallows nor carries them, Devour skips them, a surge never doubles them
++    const vein=G.ents.filter(e=>e.type==='iridium').sort((l,r)=>dist(r,G.starts[0])-dist(l,G.starts[0]))[0];
++    const hole={type:'blackhole',state:'active',x:vein.x-40,y:vein.y,x0:vein.x-40,y0:vein.y,x1:vein.x+40,y1:vein.y,rocks:[],spin:0,t:5,total:5};
++    const left=vein.amount;
++    rebuildGrid();EVENT_IMPL.blackhole.tick(hole,1/30);
++    assert.ok(!vein.dead&&!vein.held);assert.equal(hole.rocks.length,0);
++    const eater=spawn('unit','worldeater',0,vein.x+70,vein.y);eater.hp=100;
++    for(const a of G.ents)if(a.kind==='asteroid'&&a!==vein&&dist(a,eater)<400)kill(a);
++    rebuildGrid();
++    assert.equal(cmdAbility([eater],'devour'),'No free asteroid in reach');
++    assert.ok(!vein.dead);assert.equal(eater.hp,100);
++    kill(eater,'quiet');
++    const surge={type:'surge',state:'warn',x:vein.x,y:vein.y};
++    EVENT_IMPL.surge.start(surge);
++    assert.ok(!(vein.surgeUntil>G.time));
++    vein.surgeUntil=G.time+999;                       // even if a vein were ever marked, deliveries stay 1:1
++    if(f==='marrow'){
++      const bore=spawn('building','bore',0,vein.x,vein.y);setBuildingFields(bore,true);bore.host=vein.id;vein.host=bore.id;
++      const had=p.res.iridium;updateBuilding(bore,4);
++      assert.ok(Math.abs((p.res.iridium-had)-(left-vein.amount))<1e-9);assert.ok(left-vein.amount>0);
++    }else{
++      const hauler=spawn('unit',F.worker,0,vein.x+vein.r+20,vein.y);
++      hauler.order={type:'harvest',target:vein.id,phase:'mine',t:99,rtype:'iridium',x:vein.x,y:vein.y};
++      updateUnit(hauler,1/30);
++      assert.equal(hauler.carry,2);assert.equal(hauler.carryMult,1);assert.equal(vein.amount,left-2);
++    }
+   }
+ }
+diff --git a/tests/research.test.cjs b/tests/research.test.cjs
+index a2b1d7d..5b6904d 100644
+--- a/tests/research.test.cjs
++++ b/tests/research.test.cjs
+@@ -55,6 +55,14 @@ function checks() {
+     updateResearch(2);assert.equal(p.rp,105);assert.equal(p.rpRate,0);
+     refresh();assert.equal(p.rpRate,0);h.queue=[F.worker];h.prodT=0;updateBuilding(h,1);
+     assert.equal(h.prodT,1.25);
++    // labs do not stack: the best one pays in full, each further one a quarter point
++    p.tech.delete(e.id);
++    const lab2=place(0,F.roles.lab,h.x-120,h.y+120), lab3=place(0,F.roles.lab,h.x+120,h.y+120);
++    refresh();
++    assert.equal(lab.researchRate,1.5);assert.equal(lab2.researchRate,.25);assert.equal(lab3.researchRate,.25);
++    assert.equal(p.rpSources.labs,2);assert.equal(p.rpRate,3);
++    lab.switchT=2;refresh();assert.equal(p.rpSources.labs,1.75);      // the next lab takes over the full rate
++    lab.switchT=0;lab2.dead=lab3.dead=true;p.tech.add(e.id);refresh();
+     lab.dead=true;refresh();assert(!h.linked && !r.collector);
+     const industry=place(0,a.id,h.x+100,h.y);
+     refresh();assert(industry.linked);
