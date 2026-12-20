@@ -14,6 +14,7 @@
   <div id="topbar">
     <span class="res"><i class="ico ore"></i><b id="ore">0</b> Ore</span>
     <span class="res"><i class="ico crystal"></i><b id="crystal">0</b> Crystal</span>
+    <button type="button" class="res" id="findIr" title="Iridium · locate a discovered vein" aria-label="Locate an iridium vein"><i class="ico iridium"></i><b id="iridium">0</b> Iridium</button>
     <span class="res"><i class="ico sup"></i><b id="supply">0 / 0</b> Supply</span>
     <span class="res"><b id="clock">0:00</b></span>
     <span class="res" id="seedLabel"></span>
@@ -66,6 +67,7 @@
       <li><b>Left click / drag</b> select · <b>double-click</b> all of a type · <b>Shift</b> add</li>
       <li><b>Right click</b> move, attack, harvest an asteroid, or set a rally point</li>
       <li><b>A</b> attack-move · <b>S</b> stop · letter on each button is its hotkey (abilities too)</li>
+      <li><b>Iridium</b> Click its counter to locate a vein. Right-click it with a Miner Drone, Tug or Grub. Heavy units cost 8 Ir and supreme units cost 32 Ir.</li>
       <li><b>Tab</b> research (pauses the game) · stations within 360 link up and build faster · violet asteroids give research points</li>
       <li><b>Space events</b> are announced in advance: click a warning chip to see where it will hit</li>
       <li><b>Arrows / screen edge</b> scroll · <b>wheel</b> zoom · <b>Space</b> jump to base</li>
@@ -93,6 +95,9 @@
 <script src="js/models.js"></script>
 <script src="js/space.js"></script>
 <script src="js/conduits.js"></script>
+<script src="js/sky.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/menu.js"></script>
 <script src="js/render.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/research-ui.js"></script>

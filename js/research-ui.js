@@ -104,6 +104,7 @@ function openResearch() {
   UI.keys = {};
   const dialog = $('researchTree'), p = G.players[G.human];
   drawResearchTree(p);
+  silenceSpace();
   dialog.showModal();
   dialog.scrollTop = 0;
   dialog.querySelector('[aria-pressed="true"]').focus({preventScroll:true});

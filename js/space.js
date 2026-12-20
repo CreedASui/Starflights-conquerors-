@@ -165,6 +165,7 @@ function buildSpace() {
       c.position.y = 30 + i * 6; c.renderOrder = 3; sg.add(c);
       spaceAnim.push({ o: c, kind: 'turn', rate: i ? -0.03 : 0.05 }, { o: c, kind: 'pulse', rate: 0.7 + i * 0.4, ph: s.seed });
     }
+    spaceAnim.push({o:sg,kind:'star',star:s});
     g.add(sg);
   }
   return g;
@@ -186,7 +187,8 @@ function syncSpace() {
   if (spaceFor !== G) { resetSpace(); spaceGroup = buildSpace(); scene.add(spaceGroup); spaceFor = G; }
   const t = performance.now() / 1000;
   for (const a of spaceAnim) {
-    if (a.kind === 'turn') a.o.rotation.z += a.rate * 0.016;
+    if (a.kind === 'star') a.o.scale.setScalar(1+EVENTS.flare.growth*(a.star.pulse||0));
+    else if (a.kind === 'turn') a.o.rotation.z += a.rate * 0.016;
     else if (a.kind === 'spin') a.o.rotation.y = t * a.rate;
     else if (a.kind === 'twinkle') a.o.material.opacity = a.base * (0.75 + 0.25 * Math.sin(t * a.rate + a.ph));
     else if (a.kind === 'pulse') { const k = 1 + 0.05 * Math.sin(t * a.rate + a.ph); a.o.scale.set(k, k, 1); }
@@ -196,7 +198,7 @@ function syncSpace() {
   sunLights.forEach((l, i) => {
     const s = near3[i];
     if (!s) { l.intensity = 0; return; }
-    l.color.set(`hsl(${s.hue},100%,75%)`); l.position.set(s.x, 120, s.y); l.intensity = LIGHTING.sunGlow;
+    l.color.set(`hsl(${s.hue},100%,75%)`); l.position.set(s.x, 120, s.y); l.intensity = LIGHTING.sunGlow*(1+2*(s.pulse||0));
   });
 }
 
@@ -207,7 +209,7 @@ function drawSpaceMinimap(c, k) {
   for (const d of G.clouds) { c.fillStyle = 'rgba(150,120,90,0.22)'; c.beginPath(); c.arc(d.x * k, d.y * k, d.r * k, 0, 6.2832); c.fill(); }
   for (const s of G.suns) {
     c.fillStyle = `hsla(${s.hue},100%,70%,0.25)`; c.beginPath(); c.arc(s.x * k, s.y * k, Math.max(4, SUN.ring * k), 0, 6.2832); c.fill();
-    c.fillStyle = `hsl(${s.hue},100%,75%)`; c.beginPath(); c.arc(s.x * k, s.y * k, Math.max(2.2, SUN.radius * k), 0, 6.2832); c.fill();
+    c.fillStyle = `hsl(${s.hue},100%,75%)`; c.beginPath(); c.arc(s.x * k, s.y * k, Math.max(2.2, SUN.radius * (1+EVENTS.flare.growth*(s.pulse||0)) * k), 0, 6.2832); c.fill();
   }
 }
 // the band around each sun where a collector may stand, shown while placing one

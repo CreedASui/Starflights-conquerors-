@@ -62,7 +62,7 @@ function newGame(opts) {
     const faction = pickFaction(i === 0 ? opts.faction : opts.aiFaction), F = FACTIONS[faction];
     G.players.push({
       id: i, color: PLAYER_COLORS[i], name: PLAYER_NAMES[i], isAI: i > 0, alive: true, faction,
-      res: { ore: val('startRes'), crystal: 0 }, gather: i > 0 ? diff.gather : 1,
+      res: { ore: val('startRes'), crystal: 0, iridium: 0 }, gather: i > 0 ? diff.gather : 1,
       alert: null, start: { x: px, y: py },
       ai: { t: R() * diff.think, think: diff.think, wave: Math.round(diff.wave * F.ai.waveMult), grace: diff.grace, diff, attacking: false, target: null, lastSling: 0 },
     });
@@ -135,8 +135,44 @@ function newGame(opts) {
   updateFog();
   initEvents(gen.events, seed);
   initResearch();
+  seedIridium();
   rebuildGrid();
   return G;
+}
+
+// Reserve one small, visible seam per player. Richer seams are contested
+// expansion targets. This runs after terrain, research sites and initial orders.
+function seedIridium() {
+  const rand=makeRng(G.seed+77077), placed=[];
+  function clear(x,y){
+    return x>80 && y>80 && x<G.size-80 && y<G.size-80 &&
+      G.suns.every(s=>Math.hypot(x-s.x,y-s.y)>SUN.ring) &&
+      G.ents.every(e=>Math.hypot(x-e.x,y-e.y)>e.r+51);
+  }
+  function deposit(x,y,home) {
+    const a=spawn('asteroid','iridium',-1,x,y);
+    if(home)a.amount=a.maxAmount=64;
+    placed.push(a);
+  }
+  for(const h of G.starts) {
+    const facing=Math.atan2(G.size/2-h.y,G.size/2-h.x);
+    for(let i=0;i<128;i++){
+      const a=facing+(i%2?1:-1)*(.57+Math.floor(i/2)*.29);
+      const r=[355,413,218][Math.floor(i/40)%3];
+      const x=h.x+r*Math.cos(a), y=h.y+r*Math.sin(a);
+      if(clear(x,y)){deposit(x,y,true);break;}
+    }
+  }
+  const count=Math.max(G.starts.length,Math.ceil(G.size/1750));
+  for(let j=0;j<count;j++){
+    for(let i=0;i<140;i++){
+      const a=rand()*Math.PI*2, r=G.size*(.06+.39*rand());
+      const x=G.size/2+r*Math.cos(a),y=G.size/2+r*Math.sin(a);
+      if(!clear(x,y)||G.starts.some(h=>Math.hypot(h.x-x,h.y-y)<860) ||
+         placed.some(b=>Math.hypot(x-b.x,y-b.y)<740))continue;
+      deposit(x,y,false);break;
+    }
+  }
 }
 
 function asteroidArc(cx, cy, facing, radius, nOre, nCrystal, R) {
@@ -215,8 +251,13 @@ function supply(pid) {
   }
   return { used, cap: Math.min(cap, MAX_SUPPLY) };
 }
-function canAfford(p, cost) { return p.res.ore >= (cost.ore || 0) && p.res.crystal >= (cost.crystal || 0); }
-function pay(p, cost, sign) { p.res.ore -= (cost.ore || 0) * (sign || 1); p.res.crystal -= (cost.crystal || 0) * (sign || 1); }
+const RESOURCE_KEYS = ['ore','crystal','iridium'];
+function canAfford(p,cost,refund={}) {
+  return RESOURCE_KEYS.every(k=>(p.res[k]||0)+(refund[k]||0)>=(cost[k]||0));
+}
+function pay(p,cost,sign=1) {
+  for(const k of RESOURCE_KEYS)if(cost[k])p.res[k]=(p.res[k]||0)-cost[k]*sign;
+}
 function hasBuilding(pid, type) { return G.ents.some(e => e.owner === pid && e.type === type && e.kind === 'building' && e.built && !e.dead); }
 function say(text) { G.messages.push({ text, time: G.time }); if (G.messages.length > 5) G.messages.shift(); }
 
@@ -267,6 +308,7 @@ function placeError(btype, x, y, pid, self) {   // self: the builder being order
   if (d.needsHost) {
     const a = hostAt(x, y);
     if (!a || (pid === G.human && !G.revealAll && !G.fog.explored[fogIndex(a.x, a.y)])) return 'Must be grown inside a free asteroid';
+    if (a.type==='iridium' && btype!=='bore') return 'Only a Bore can extract iridium';
     if (G.ents.some(e => e.kind === 'unit' && e !== self && !e.dead && e.order && e.order.type === 'build' && e.order.host === a.id)) return 'That asteroid is already claimed';
     if (d.needsSun) return sunError(btype, a.x, a.y, self);
     return null;
@@ -334,7 +376,7 @@ function cmdBuild(u, btype, x, y) {
   const err = placeError(btype, x, y, u.owner, u);
   if (err) return err;
   const back = u.order && u.order.type === 'build' ? BUILDINGS[u.order.btype].cost : {};      // a pending build is refunded first
-  if (p.res.ore + (back.ore || 0) < (d.cost.ore || 0) || p.res.crystal + (back.crystal || 0) < (d.cost.crystal || 0)) return 'Not enough resources';
+  if (!canAfford(p,d.cost,back)) return 'Not enough resources';
   setOrder(u, null);
   pay(p, d.cost);
   const host = d.needsHost ? hostAt(x, y) : null;
@@ -351,6 +393,7 @@ function cmdTrain(b, utype) {
   if (!b.powered) return 'No power: build a Reactor nearby';
   if (b.queue.length >= MAX_QUEUE) return 'Queue is full';
   if (d.requires && !hasBuilding(b.owner, d.requires)) return 'Requires ' + BUILDINGS[d.requires].name;
+  if (d.cost.iridium > (p.res.iridium||0)) return 'Need ' + Math.ceil(d.cost.iridium-(p.res.iridium||0)) + ' more iridium · find a lime Ir vein';
   if (!canAfford(p, d.cost)) return 'Not enough resources';
   const s = supply(b.owner);
   if (s.used + d.supply * n > s.cap) return s.cap >= MAX_SUPPLY ? 'Supply limit reached' : 'Not enough supply - ' + FACTIONS[p.faction].supplyHint;
@@ -587,6 +630,7 @@ function separate(u) {
 const isWorker = e => e.kind === 'unit' && (e.def.carry || e.def.builder);
 function fire(src, t, rate) {
   const d = src.def;
+  src.firedAt=G.time;
   src.cd = d.cooldown / (rate || 1); src.aim = t.id;
   if (d.weapon === 'fuse') { if (!src.armT) src.armT = d.armTime; return; }
   if (src.frenzyUntil > G.time) src.cd /= ABILITIES.broadside.rate;
@@ -602,12 +646,12 @@ function fire(src, t, rate) {
       for (const o of others) { if (targets.length >= d.salvo) break; targets.push(o); }
     }
     for (const o of targets) {
-      addFx('laser', src.x, src.y, { x2: o.x, y2: o.y, color: G.players[src.owner].color, life: 0.12, wide: d.supreme });
+      addFx('laser', src.x, src.y, { x2: o.x, y2: o.y, color: G.players[src.owner].color, life: d.lifesteal || d.supreme || src.type==='harpooner' ? .32 : .17, wide: d.supreme, source:src.type, srcId:src.id, target:o.id, faction:d.faction, drain:!!d.lifesteal });
       const dealt = damage(o, hitDmg(o), src) || 0;                      // hull damage actually done
       if (d.lifesteal) src.hp = Math.min(src.maxHp, src.hp + dealt * d.lifesteal);
     }
   } else {
-    G.shots.push({ x: src.x, y: src.y, tid: t.id, speed: d.shotSpeed, dmg, owner: src.owner, srcId: src.id, kind: d.weapon, tx: t.x, ty: t.y, splash: d.splash || 0 });
+    G.shots.push({ source:src.type, faction:d.faction, ox:src.x, oy:src.y, x: src.x, y: src.y, tid: t.id, speed: d.shotSpeed, dmg, owner: src.owner, srcId: src.id, kind: d.weapon, tx: t.x, ty: t.y, splash: d.splash || 0 });
   }
 }
 /* ---- shield generators: a bubble soaks up damage for everything of its owner inside, then collapses and reboots ---- */
@@ -771,7 +815,7 @@ function updateUnit(u, dt) {
       break;
     }
     case 'harvest': {
-      if (u.carry >= d.carry) { u.order = { type: 'return', back: o.target, rtype: o.rtype, x: o.x, y: o.y }; break; }
+      if (u.carry > 0) { u.order = { type: 'return', back: o.target, rtype: o.rtype, x: o.x, y: o.y }; break; }
       let a = getEnt(o.target);
       if (a && !minable(a)) a = null;
       if (!a) {
@@ -801,8 +845,8 @@ function updateUnit(u, dt) {
         turnTo(u, Math.atan2(a.y - u.y, a.x - u.x), dt);
         if (G.rand() < dt * 6) addFx('spark', a.x + (u.x - a.x) * 0.6, a.y + (u.y - a.y) * 0.6, { life: 0.3, color: a.def.color });
         const salvage = a.def.gives && d.salvage ? d.salvage : 1;
-        if (o.t >= d.mineTime / salvage) {
-          const amt = Math.min(d.carry, a.amount);
+        if (o.t >= (a.def.mineTime || d.mineTime) / salvage) {
+          const amt = Math.min(a.def.load || d.carry, a.amount);
           a.amount -= amt; u.carry = amt; u.carryType = a.def.gives || a.type; u.carryMult = a.surgeUntil > G.time ? 2 : 1;
           if (a.amount <= 0) kill(a);
           u.order = { type: 'return', back: a.id, rtype: a.type, x: a.x, y: a.y };
@@ -878,8 +922,9 @@ function updateBuilding(b, dt) {
   if (d.yield && b.host) {                         // a Bore eating its rock
     const a = getEnt(b.host);
     if (a) {
-      const amt = Math.min(a.amount, d.yield * (b.gorgeUntil > G.time ? ABILITIES.gorge.mult : 1) * dt);
+      const amt = Math.min(a.amount, (a.def.boreRate || d.yield) * (b.gorgeUntil > G.time ? ABILITIES.gorge.mult : 1) * dt);
       a.amount -= amt; p.res[a.def.gives || a.type] += amt * p.gather * (a.surgeUntil > G.time ? 2 : 1);
+      if(a.type==='iridium' && Math.abs(p.res.iridium-Math.round(p.res.iridium))<1e-8) p.res.iridium=Math.round(p.res.iridium);
       if (a.amount <= 0.001) kill(a);
     }
   }
@@ -929,7 +974,7 @@ function updateShots(dt) {
           if (o !== t && o.owner >= 0 && o.owner !== s.owner && Math.hypot(o.x - s.tx, o.y - s.ty) <= s.splash + o.r) damage(o, s.dmg * 0.5, null);
         }
       }
-      addFx('explosion', s.tx, s.ty, { size: s.kind === 'plasma' ? 14 + s.splash * 0.4 : 8, life: 0.3 });
+      addFx('explosion', s.tx, s.ty, { size: s.kind === 'plasma' ? 14 + s.splash * 0.4 : 15, life: 0.3, impact:s.faction });
     } else { s.x += dx / d * step; s.y += dy / d * step; }
   }
   G.shots = G.shots.filter(s => !s.done);
@@ -987,6 +1032,7 @@ function stepGame(dt) {
   }
   updateFeatures(dt);
   updateEvents(dt);
+  updateCoronas(dt);
   for (const e of G.ents) if (e.kind === 'unit' && !e.dead) separate(e);
   updateShots(dt);
   updateBlasts(dt);
