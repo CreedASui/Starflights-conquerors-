@@ -74,7 +74,12 @@ function initFrontMenu(){
       <button id="abandon">Return to main menu</button>
     </div>
     <section id="options" hidden>
-      <h3>Display</h3>
+      <div class="optionTabs" role="group" aria-label="Settings categories">
+        <button data-group="displayOptions" aria-controls="displayOptions" aria-pressed="true">Display</button>
+        <button data-group="effectOptions" aria-controls="effectOptions" aria-pressed="false">Effects</button>
+        <button data-group="playOptions" aria-controls="playOptions" aria-pressed="false">Camera &amp; sound</button>
+      </div>
+      <div id="displayOptions">
       <label>Graphics preset<select id="quality">
         <option value="low">Low</option><option value="medium">Medium</option>
         <option value="high">High</option><option value="ultra">Ultra</option>
@@ -84,24 +89,36 @@ function initFrontMenu(){
       <label>Render resolution<select id="resolution">
         <option value="1">Full</option><option value="0.85">85%</option><option value="0.7">70%</option>
       </select></label>
+      <label>Motion<select id="motion"><option value="system">System</option><option value="full">Full</option><option value="reduced">Reduced</option></select></label>
+      <button id="fullscreen">Enter fullscreen</button>
+      </div>
+      <div id="effectOptions" hidden>
       <label>Light bloom<input id="bloom" type="checkbox"></label>
       <label>Contact shadows<input id="occlusion" type="checkbox"></label>
       <label>Heat distortion<input id="heat" type="checkbox"></label>
       <label>Volumetric light<input id="shafts" type="checkbox"></label>
       <label>Temporal anti-aliasing<input id="temporal" type="checkbox"></label>
       <small id="graphicsNote"></small>
-      <label>Motion<select id="motion"><option value="system">System</option><option value="full">Full</option><option value="reduced">Reduced</option></select></label>
-      <button id="fullscreen">Enter fullscreen</button>
+      </div>
+      <div id="playOptions" hidden>
       <h3>Camera</h3>
       <label>Edge scrolling<input id="edge" type="checkbox"></label>
       <label>Pan speed <input type="range" id="scroll" min=".4" max="2" step=".1"><output for="scroll"></output></label>
       <h3>Sound</h3>
       <label>Menu music <input type="range" id="music" min="0" max="1" step=".01"><output for="music"></output></label>
       <label>Effects volume <input type="range" id="volume" min="0" max="1" step=".01"><output for="volume"></output></label>
-      <button id="restore">Restore defaults</button>
+      </div>
+      <footer><button id="restore">Restore defaults</button></footer>
       <p id="saveStatus" role="status"></p>
     </section>`);
   panel.insertAdjacentHTML('beforeend','<button id="back">← &nbsp; Back</button>');
+  const groups=$('options').querySelectorAll('[data-group]');
+  for(const button of groups)button.onclick=()=>{
+    for(const tab of groups){
+      $(tab.dataset.group).hidden=tab!==button;
+      tab.setAttribute('aria-pressed',String(tab===button));
+    }
+  };
   function back(){
     const page=panel.dataset.page;
     if(page==='breakMenu')resumeMatch();

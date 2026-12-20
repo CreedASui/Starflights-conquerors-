@@ -48,7 +48,7 @@ body:not(.flight-ready) #menu {visibility:hidden}
 }
 @keyframes engines {from{opacity:.2}to{opacity:.88}}
 #menu .panel,#launchBay section {width:clamp(426px,33vw,550px);max-width:100%;position:relative}
-#menu .panel {display:flex;flex-direction:column;max-height:93vh;max-height:93dvh;overflow:auto;padding:4px}
+#menu .panel {display:flex;flex-direction:column;max-height:93vh;max-height:93dvh;overflow:auto;scrollbar-width:none;padding:4px;container-type:inline-size}
 #menu h1,#launchBay h1 {font:700 clamp(48px,4.25vw,76px)/.99 Space,sans-serif;text-transform:uppercase;letter-spacing:.067em;color:#f7fbff}
 #menu h1 span,#launchBay h1 {display:block;transform:skew(-9deg) scaleX(1.07);transform-origin:0 100%;width:max-content;max-width:93%}
 #menu h1 small,#launchBay strong {display:block;margin:10px 0 0 4px;font:500 clamp(12px,1vw,17px)/1 Space,sans-serif;letter-spacing:.66em;color:#c0d5e6}
@@ -60,7 +60,7 @@ body:not(.flight-ready) #menu {visibility:hidden}
 #menu nav button:hover {color:white}
 #menu nav button[aria-pressed=true] {color:var(--amber)}
 #menu nav button[aria-pressed=true]:after {content:"";position:absolute;bottom:-1px;height:2px;left:0;right:0;background:var(--amber);box-shadow:0 0 14px #ffaa454a}
-.setup {flex:0 1 auto;min-height:130px;overflow-y:auto;overflow-x:hidden;padding:3px 3px 4px;margin:0 -3px}
+.setup {min-height:130px;overflow:visible;flex:none;padding:3px 3px 4px;margin:0 -3px}
 .row {display:flex;gap:14px}
 .field,h3 {color:#aec2d3;font-size:12px;font-weight:600;letter-spacing:.025em;text-align:left}
 .field {display:flex;flex:1;flex-direction:column;gap:7px;min-width:0}
@@ -92,8 +92,8 @@ option {background:#0d1a29}
 #mapOptions select {font-size:13px;padding-left:9px;height:38px}
 #setup-1 .row {margin-top:18px}
 #randomize {align-self:end;height:44px;font-size:13px}
-.help {padding:0;list-style:none;font-size:14px;color:#b3c5d6}
-.help li {padding:13px 0;line-height:1.65;border-bottom:1px solid #bad8ff1a}
+.help {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px;padding:0;list-style:none;font-size:14px;color:#b3c5d6}
+.help li {padding:10px 0;line-height:1.5;border-bottom:1px solid #bad8ff1a}
 .help b {color:var(--ink)}
 #launchBay {display:flex;align-items:center;z-index:200}
 #launchBay .track {margin:50px 0 14px;background:#bacee83b;height:3px;border-radius:6px}
@@ -385,7 +385,7 @@ option {background:#0d1a29}
 }
 
 /* Main navigation and saved preferences */
-#menu .panel[data-page=home] h1 {font-size:clamp(45px,5vw,84px)}
+#menu .panel[data-page=home] h1 {font-size:min(clamp(44px,5vw,84px),14.5cqi)}
 #home {margin-top:clamp(38px,9vh,110px)}
 .menuActions {display:grid;gap:10px;width:min(100%,338px)}
 .menuActions button {display:flex;align-items:center;justify-content:space-between;padding:0 22px;height:55px;font:600 17px Space,sans-serif;letter-spacing:.02em;border-radius:8px;background:linear-gradient(95deg,#132438ed,#10203496);box-shadow:var(--shadow)}
@@ -397,7 +397,8 @@ option {background:#0d1a29}
 #pageTitle {font:600 24px Space,sans-serif;letter-spacing:.01em;margin:clamp(20px,5vh,48px) 0 14px}
 #back {align-self:flex-start;padding:12px 0 4px;border:none;background:none;color:#bccfe0}
 #back:hover {color:white}
-#options {overflow-y:auto;min-height:164px;max-height:60vh;padding-right:12px}
+#options {flex:none;display:flow-root}
+#options > div:not(.optionTabs) {min-height:278px}
 #options h3 {font:600 12px Space,sans-serif;text-transform:uppercase;letter-spacing:.18em;margin:17px 0 6px;color:var(--ice)}
 #options label {display:flex;align-items:center;gap:10px;min-height:46px;border-bottom:1px solid #afc8e31a;font-weight:600}
 #options input,#options select {margin-left:auto;accent-color:var(--amber)}
@@ -409,22 +410,75 @@ option {background:#0d1a29}
 #saveStatus {min-height:20px;font-size:12px;color:var(--ice);margin-top:8px}
 .still #menu:after {animation:none}
 @media(max-width:540px){
- #menu .panel[data-page=home] h1 {font-size:clamp(28px,10.4vw,44px)}
+ #menu .panel[data-page=home] h1 {font-size:min(10.4vw,44px)}
  #options label {font-size:13px}
 }
 @media(max-height:600px){
  #menu .panel:not([data-page=home]) h1 {display:none}
  #pageTitle {margin-top:4px}
- #options {max-height:68vh}
 }
 @media(min-height:601px) and (max-height:880px){
  #menu .panel[data-page=options] #pageTitle {margin:17px 0 4px}
- #options {max-height:68vh}
  #options h3 {margin:10px 0 2px}
  #options label {min-height:39px}
+ #options > div:not(.optionTabs) {min-height:232px}
  #options button {margin-top:7px;padding:6px 10px}
 }
 
+/* Keep each menu page within the window. The outer panel remains keyboard
+   and wheel accessible for unusually small windows and enlarged text. */
+#menu .panel::-webkit-scrollbar {display:none}
+#options .optionTabs {display:flex;gap:5px;margin:7px 0 12px;padding:4px;background:#07111fc9;border:1px solid var(--line);border-radius:10px}
+#options .optionTabs button {flex:1 0 auto;margin:0;border:1px solid transparent;padding:8px 5px;background:none;color:#afc5d7;font:600 14px Space,sans-serif}
+#options .optionTabs button[aria-pressed=true] {background:#1d4058;color:#bbebff;border-color:#73ceff69}
+#options .optionTabs button:hover {color:white}
+#options footer {margin-top:12px}
+#graphicsNote {display:block;color:var(--quiet);margin-top:10px}
+#menu .panel:is([data-page=controls],[data-page=match][data-pane="2"]) {width:min(760px,88vw)}
+@media(max-height:800px){
+  #mapOptions {row-gap:7px}
+  #menu nav {margin:18px 0 12px}
+  #setup-1 .row {margin-top:10px}
+  #menu .field {gap:4px}
+  .help li {font-size:13px;padding:7px 0}
+}
+@media(max-width:700px) and (min-height:601px){
+  .help {grid-template-columns:1fr}
+  .help li {font-size:12px;padding:5px 0;line-height:1.4}
+  #options .optionTabs button {font-size:12px}
+  #mapOptions {gap:6px 10px}
+  #mapOptions select,#randomize,#seed {height:34px}
+  #menu .field {gap:3px;font-size:11px}
+  #menu .panel[data-page=match] h1 {font-size:32px}
+  #menu nav {margin:14px 0 8px;gap:13px}
+  #start {margin-top:10px;height:42px}
+}
+@media(max-height:600px){
+  #menu .panel:not([data-page=home]) {width:min(760px,92vw);display:block}
+  #menu nav {margin:0 0 8px}
+  #menu nav button {padding-bottom:7px}
+  #pageTitle {font-size:20px;margin:0 0 6px}
+  #menu .field {font-size:11px;gap:2px}
+  #menu select,#menu input[type=text],#randomize,#mapOptions select {height:30px;font-size:12px}
+  #mapOptions {grid-template-columns:repeat(4,minmax(0,1fr));gap:5px 8px}
+  #setup-1 .row {margin-top:6px}
+  .insignia {min-height:0;margin:3px 0;padding:3px 0}
+  #factionDesc {font-size:12px;line-height:1.35}
+  .maps {margin:4px 0 7px}
+  .maps span {padding:6px 0}
+  #start {height:35px;margin-top:5px;width:65%;float:right}
+  #back {padding-top:10px}
+  #options .optionTabs {margin:2px 0 6px;padding:2px}
+  #options .optionTabs button {padding:5px}
+  #options label {min-height:33px;font-size:12px}
+  #options h3,#options footer,#options button,#saveStatus {margin:4px 0 0}
+  #options button {padding:4px 10px}
+  #options footer {float:right}
+  #options > div:not(.optionTabs) {min-height:192px}
+  .help li {font-size:12px;padding:5px 0;line-height:1.35}
+  #home {margin-top:22px}
+  .menuActions button {height:44px}
+}
 /* Production and construction */
 .readout.producing {
   padding:0;display:block;max-height:min(54vh,360px);width:clamp(315px,32vw,445px);
