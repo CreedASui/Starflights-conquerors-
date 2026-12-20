@@ -1,6 +1,13 @@
 'use strict';
 
-const defaults={resolution:1, bloom:true, motion:'system', scroll:1, edge:true, volume:.32, music:.38};
+const presets={
+  low:{resolution:.7,bloom:false,occlusion:false,heat:false,shafts:false,temporal:false},
+  medium:{resolution:.85,bloom:true,occlusion:false,heat:true,shafts:false,temporal:false},
+  high:{resolution:1,bloom:true,occlusion:true,heat:true,shafts:true,temporal:false},
+  ultra:{resolution:1,bloom:true,occlusion:true,heat:true,shafts:true,temporal:true},
+};
+function qualityLevel(){return Math.max(0,Object.keys(presets).indexOf(settings.quality));}
+const defaults={quality:'high',ceiling:'auto',...presets.high, motion:'system', scroll:1, edge:true, volume:.32, music:.38};
 const settings={...defaults};
 const preferenceKey='starflight.settings.v1';
 try {
@@ -16,7 +23,7 @@ function applySettings(){
   syncMusic();
   document.body.classList.toggle('still',reducedMotion.matches);
   if(composer)composer.passes[1].enabled=settings.bloom;
-  if(renderer)scalePipeline();
+  if(renderer){scalePipeline();if(!composer&&!plain)graphicsStatus(glCv.width,glCv.height);}
 }
 function menuOpen(){return $('menu').style.display!=='none';}
 function menuPage(page){
@@ -68,10 +75,21 @@ function initFrontMenu(){
     </div>
     <section id="options" hidden>
       <h3>Display</h3>
+      <label>Graphics preset<select id="quality">
+        <option value="low">Low</option><option value="medium">Medium</option>
+        <option value="high">High</option><option value="ultra">Ultra</option>
+      </select></label>
+      <label>Resolution limit<select id="ceiling"><option value="auto">1920 × 1200</option>
+        <option value="qhd">1440p</option><option value="uhd">4K</option></select></label>
       <label>Render resolution<select id="resolution">
         <option value="1">Full</option><option value="0.85">85%</option><option value="0.7">70%</option>
       </select></label>
       <label>Light bloom<input id="bloom" type="checkbox"></label>
+      <label>Contact shadows<input id="occlusion" type="checkbox"></label>
+      <label>Heat distortion<input id="heat" type="checkbox"></label>
+      <label>Volumetric light<input id="shafts" type="checkbox"></label>
+      <label>Temporal anti-aliasing<input id="temporal" type="checkbox"></label>
+      <small id="graphicsNote"></small>
       <label>Motion<select id="motion"><option value="system">System</option><option value="full">Full</option><option value="reduced">Reduced</option></select></label>
       <button id="fullscreen">Enter fullscreen</button>
       <h3>Camera</h3>
@@ -125,6 +143,7 @@ function initFrontMenu(){
     const input=$(key);
     input.oninput=()=>{
       settings[key]=input.type==='checkbox'?input.checked:typeof defaults[key]==='number'?Number(input.value):input.value;
+      if(key==='quality')Object.assign(settings,presets[settings.quality]);
       persist();
     };
   }
@@ -132,4 +151,14 @@ function initFrontMenu(){
   $('restore').onclick=()=>{Object.assign(settings,defaults);persist();};
   systemMotion.addEventListener?.('change',applySettings);
   reflect();menuPage('home');startAudio();
+}
+
+function graphicsStatus(w,h){
+  const note=$('graphicsNote');
+  if(!note)return;
+  const motion=reducedMotion.matches;
+  for(const key of ['bloom','heat','temporal','shafts','occlusion']){
+    $(key).disabled=!composer||(motion&&(key==='heat'||key==='temporal'));
+  }
+  note.textContent=w+' × '+h+' internal resolution'+(!composer?' · HDR effects unavailable':motion?' · Reduced motion pauses heat and temporal AA':'');
 }

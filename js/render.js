@@ -45,6 +45,7 @@ function startRender() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = L.exposure;
   scene = new THREE.Scene(); scene.background = new THREE.Color(L.background);
   camera3 = new THREE.PerspectiveCamera(L.fov, 1, 20, 60000);
+  prismLight.value=new THREE.Color(1,1,1);
   scene.add(new THREE.HemisphereLight(L.skyColor, L.groundColor, L.ambient));
   sun = new THREE.DirectionalLight(L.sunColor, L.sun); sun.position.set(...L.sunDir).multiplyScalar(2100); scene.add(sun);
   const rim = new THREE.DirectionalLight(L.rimColor, L.rim); rim.position.set(-L.sunDir[0], L.sunDir[1] * 0.5, -L.sunDir[2]); scene.add(rim);
@@ -144,10 +145,7 @@ async function initBloom() {
   // Anti-aliasing: draw the scene into its own 4-sample target and copy the resolved image into the bloom chain.
   // (The composer's own buffers stay single-sample: bloom blends into them after they were resolved.)
   const msaa = makeSmoothTarget();
-  if (msaa) {
-    const draw = scenePass.render.bind(scenePass), copy = new THREE.ShaderPass(THREE.CopyShader);
-    scenePass.render = (r, write, read) => { draw(r, write, msaa); copy.render(r, read, msaa); };
-  }
+  installOptics(scenePass,msaa);
   pipeline.addPass(scenePass);
   pipeline.addPass(new THREE.UnrealBloomPass(new THREE.Vector2(128,96), L.bloomStrength, L.bloomRadius, L.bloomThreshold));
   finishPass = new THREE.ShaderPass(finishShader());
@@ -184,11 +182,15 @@ function makeSmoothTarget() {
 }
 function scalePipeline() {
   if (!composer && !plain) return;
-  const scale = Math.min(DPR,1.5,1920/VW,1200/VH)*settings.resolution;
+  const tier=qualityLevel();
+  surfaceLevel.value=tier;
+  const limit=settings.ceiling==='uhd'?[3840,2160]:settings.ceiling==='qhd'?[2560,1440]:[1920,1200];
+  const scale=Math.min(DPR,limit[0]/VW,limit[1]/VH)*settings.resolution;
   const w = Math.max(32,Math.round(VW*scale)), h = Math.max(32,Math.round(VH*scale));
-  if (composer) { composer.setSize(w, h); if (smooth) smooth.setSize(w, h); } else plain.target.setSize(w, h);
+  if (composer) { composer.setSize(w, h); resizeOptics(w,h); } else plain.target.setSize(w, h);
   finishPass.uniforms.ratio.value = VW/VH;
   finishPass.uniforms.texel.value.set(1/w,1/h);
+  graphicsStatus(w,h);
 }
 function present() {
   if (!composer && !plain) {renderer.render(scene,camera3);return;}        // WebGL 1 only: straight to the screen
@@ -209,21 +211,29 @@ function formNormals(g,limit){
   if(g.attributes.normal||!g.index)return;
   const p=g.attributes.position,ix=g.index.array,groups=new Array(p.count);
   const a=new THREE.Vector3(),b=a.clone(),c=a.clone(),normal=a.clone();
-  const source=[],normals=[],indices=new Uint32Array(ix.length);
+  const source=[],planes=[],normals=[],indices=new Uint32Array(ix.length);
   for(let j=0;j<ix.length;j+=3){
     a.fromBufferAttribute(p,ix[j]);b.fromBufferAttribute(p,ix[j+1]);c.fromBufferAttribute(p,ix[j+2]);
     normal.crossVectors(b.sub(a),c.sub(a)).normalize();
     for(let k=j;k<j+3;k++){
       const id=ix[k],list=groups[id]??=[];
+      const ax=Math.abs(normal.x),ay=Math.abs(normal.y),az=Math.abs(normal.z);
+      const plane=ax>Math.max(ay,az)?0:ay>=az?1:2;
       let match=list.find(item=>item.direction.dot(normal)>=limit);
       if(!match){
-        match={index:source.length,direction:normal.clone(),sum:new THREE.Vector3()};
-        list.push(match);source.push(id);
+        match={charts:[],direction:normal.clone(),sum:new THREE.Vector3()};
+        list.push(match);
       }
-      match.sum.add(normal);indices[k]=match.index;
+      if(match.charts[plane]===undefined){
+        match.charts[plane]=source.length;source.push(id);planes.push(plane);
+      }
+      match.sum.add(normal);indices[k]=match.charts[plane];
     }
   }
-  for(const list of groups)if(list)for(const item of list)item.sum.normalize().toArray(normals,3*item.index);
+  for(const list of groups)if(list)for(const item of list){
+    item.sum.normalize();
+    item.charts.forEach(index=>item.sum.toArray(normals,3*index));
+  }
   for(const [key,attr] of Object.entries(g.attributes)){
     const out=new attr.array.constructor(source.length*attr.itemSize);
     for(let j=0;j<source.length;j++)for(let k=0;k<attr.itemSize;k++)
@@ -232,6 +242,7 @@ function formNormals(g,limit){
   }
   g.setIndex(new THREE.BufferAttribute(source.length>65535?indices:new Uint16Array(indices),1));
   g.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+  plateUV(g,planes);
 }
 
 function prepareMesh(n) {
@@ -311,6 +322,8 @@ async function loadModelFiles() {
       try {await initBloom();} finally {initPlain(); if(released)scalePipeline();}
     });
     if (!fromDisk) {
+      queueSurfaces(job);
+      job('Radiance probe',async()=>{makeRadiance();});
       job('Hull plating', async()=>{
         const tex=await new THREE.TextureLoader().loadAsync('assets/textures/titanium.webp');
         tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
@@ -356,6 +369,9 @@ async function loadModelFiles() {
         progress(Math.floor(74*++completed/total),'Loading fleet and star maps');
       }
     }));
+    if(skyProbe)for(const model of Object.values(loadedModels))model.traverse(n=>{
+      if(n.material?.userData.coating){n.material.envMap=skyProbe.texture;n.material.envMapIntensity=.49;}
+    });
     if(!released){progress(76,'Uploading textures'); await paintFrame();}
     const textures=Object.values(library);
     for(let i=0;i<textures.length;i++){
@@ -629,6 +645,7 @@ function upgradeSpace(){
 const marrowClock={value:0};
 function finishSurface(mesh, rock, living, caravan) {
   const mat=mesh.material;
+  if(!rock)mat.userData.coating=true;
   mat.roughness=rock ? .87 : living ? .37 : caravan ? .27 : .34;
   mat.metalness=rock ? .16 : living ? .05 : caravan ? .35 : .48;
   mat.customProgramCacheKey=()=>rock?'mineral':living?'shell':caravan?'nacre':'alloy';
@@ -743,6 +760,7 @@ function finishSurface(mesh, rock, living, caravan) {
         float edgeLight=pow(1.-max(0.,dot(normal,normalize(vViewPosition))),3.);
         outgoingLight+=vec3(.082,.155,.27)*edgeLight*(.61+.39*normal.y);
         #include <output_fragment>`);
+    if(!rock)coatShader(shader,living?'marrow':caravan?'caravan':'charter');
   };
 }
 
@@ -807,6 +825,7 @@ function useModelFile(e) {
     o.userData.flame.visible = false;
     o.userData.nozzle=clamp(-o.userData.flame.position.x*modelScale(e),.45,1.86);
   }
+  if(e.owner>=0)bindHull(o);
   return o;
 }
 
@@ -947,6 +966,7 @@ function syncEntities() {
       scene.add(o); objs.set(e.id, o);
     }
     o.visible = true;
+    updateHullDetail(o,e,view.s*e.r);
     const u = o.userData, t = G.time;
     o.position.set(e.x, e.def.ambush && e.braced ? 4 : flyH(e), e.y);
     if (e.def.ambush) o.scale.y = e.braced ? 0.35 : 1;                                       // a burrowed Lurk lies flat
@@ -1314,6 +1334,7 @@ function render() {
   marrowClock.value=reducedMotion.matches?0:G.time;
   sun.target.position.set(cam.x,0,cam.y);
   sun.position.set(...LIGHTING.sunDir).multiplyScalar(2100).add(sun.target.position);
+  updateRegion();
   syncWorld(); conduits.sync(); syncEntities(); syncEffects(); syncEvents();
   present();
 
@@ -1454,6 +1475,7 @@ function renderMinimap() {
 
 // called when a match ends or restarts: drop every 3D object of the old game
 function resetRender() {
+  invalidateHistory();
   resetOrdnance();
   conduits?.reset();
   for (const [, o] of objs) scene.remove(o); objs.clear();
@@ -1756,6 +1778,7 @@ function drawDetails(vis){
     if(!p.s)continue;
     const dir=e.angle||0, along=(d,z=0)=>worldToScreen(e.x+Math.cos(dir)*d-Math.sin(dir)*z,e.y+Math.sin(dir)*d+Math.cos(dir)*z,flyH(e));
     traffic(e,p,r,t,along);
+    closeDetails(e,r,t,along);
     if(e.type==='bore'&&e.built&&!e.husk){
       const rock=getEnt(e.host);
       if(rock)extraction(e,rock,p,along);
