@@ -103,7 +103,7 @@ const inCloud = e => G.clouds.some(c => (e.x - c.x) * (e.x - c.x) + (e.y - c.y) 
 
 /* ---------------- hidden units ---------------- */
 
-const hidden = e => (e.kind==="unit"&&inCloud(e)||e.def.mine || (e.def.ambush && e.braced)) && G.time >= (e.revealUntil || 0);
+const hidden = e => (e.kind==="unit"&&(inCloud(e)||e.veiledUntil>G.time&&!e.echo)||e.def.mine || (e.def.ambush && e.braced)) && G.time >= (e.revealUntil || 0);
 // can this viewer target that unit?
 const hiddenFrom = (o, viewer) => hidden(o) && !(viewer.fit==="radar"&&!viewer.jammed&&stationOnline(viewer)) && dist(o, viewer) > HIDE.reveal + o.r;
 // is an enemy hidden unit close enough to one of the human's ships or stations to be drawn?

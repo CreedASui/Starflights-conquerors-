@@ -303,6 +303,7 @@ function updateHUD() {
     const notes = [];
     if (mine(e) && stationOnline(e)) {
       notes.push(e.linked ? '<span style="color:#82f5d5">Linked' + (e.def.produces ? ' · +' + Math.round(productionBonus(p)*100) + '% production' : '') + '</span>' : 'No link within ' + LINK_RANGE);
+      if(G.front&&e.type!=='bore')notes.push('Tier '+(e.tier||1)+' · F2 Orders');
       if (e.researchRate) notes.push('+' + e.researchRate + ' RP/s');
       if (e.def.income && !e.linked) notes.push('Income paused');
     }

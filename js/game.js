@@ -195,7 +195,7 @@ function spawn(kind, type, owner, x, y) {
     angle: G.rand() * 6.28, dead: false, cd: 0, lastHit: -99,
     abReady: {}, offUntil: 0, hasteUntil: 0, guardUntil: 0, switchT: 0, powered: true,
   };
-  if (kind === 'unit') setUnitFields(e);
+  if (kind === 'unit') {setUnitFields(e);if(def.supreme)e.launchedAt=G.time;}
   else if (kind === 'building') { setBuildingFields(e, false); G.drops = null; }
   else {
     e.amount = e.maxAmount = Math.round(def.amount * (G.rich || 1));
@@ -441,7 +441,7 @@ function cmdMakeNext(b,index) {
 // Both the HUD and simulation use the same multipliers. Forecasts assume
 // the current power and link conditions hold until the order completes.
 function stationRate(b) {
-  return (b.boost ? 1.2 : 1) * (b.oc ? ABILITIES.overcharge.rate : 1);
+  return (1+.12*((b.tier||1)-1)) * (b.boost ? 1.2 : 1) * (b.oc ? ABILITIES.overcharge.rate : 1);
 }
 function productionRate(b) {
   return (b.fit==='assembly'?1.25:1)*(b.mega==='forge'?1.35:1)*(b.linked&&G.players[b.owner].redirect?1.3:1)*stationRate(b) * (b.def.factory || 1) * (b.linked ? 1 + productionBonus(G.players[b.owner]) : 1);
@@ -488,7 +488,7 @@ function cmdAbility(ents, key, target) {
           const capErr = incomeError(e.owner, e.def.deploysTo, e); if (capErr) { err = capErr; continue; }
           setOrder(e, null); e.switchT = A.anchorTime;
         } else {
-          if(e.job||e.mega){err='A megastructure requires a permanent anchor';continue;}
+          if(e.job||e.mega){err='Finish or cancel active projects first. Megastructures cannot move.';continue;}
           e.loop=null;while (e.queue.length) cmdCancelLast(e);
           e.switchT = A.weighTime;
         }
@@ -565,7 +565,9 @@ function finishSwitch(e) {
 function morph(e, kind, type) {
   const frac = e.hp / e.maxHp;
   e.kind = kind; e.type = type; e.def = kind === 'unit' ? UNITS[type] : BUILDINGS[type];
-  e.r = e.def.radius; e.maxHp = e.def.hp; e.hp = e.maxHp * frac; e.aim = null; e.cd = 0;
+  e.r = e.def.radius; e.maxHp = e.def.hp;
+  if(kind==='building'&&e.tier)applyTier(e);
+  e.hp = e.maxHp * frac; e.aim = null; e.cd = 0;
   if (kind === 'unit') setUnitFields(e); else { setBuildingFields(e, true); G.drops = null; }
   e.linked = false; e.researchRate = 0;
   e.powered = true;          // shield strength and its collapse timer carry over a re-anchor
@@ -614,7 +616,7 @@ function acquire(e, range) {
     if (dx * dx + dy * dy > lim * lim * 1.000001) continue;          // clearly out of range: skip the square root
     if (hiddenFrom(o, e)) continue;
     const d = dist(e, o) - o.r; if (d > range || d < (e.def.minRange || 0)) continue;
-    const s = d + (o.def.dmg && !o.def.lowThreat ? 0 : 250);       // shoot back at real threats first
+    const s = d + ((o.def.dmg || o.echo) && !o.def.lowThreat ? 0 : 250);       // shoot back at real threats first
     if (s < bs) { bs = s; best = o; }
   }
   return best;
@@ -971,6 +973,12 @@ function updateUnit(u, dt) {
     return;
   }
   if (u.switchT > 0) { if ((u.switchT -= dt) <= 0) finishSwitch(u); return; }
+  if(u.dodge){
+    const q=u.dodge,k=Math.min(1,dt/Math.max(dt,q.until-G.time+dt));
+    u.x+=(q.x-u.x)*k;u.y+=(q.y-u.y)*k;u.moving=true;
+    if(G.time>=q.until)u.dodge=null;
+    return;
+  }
   const o = u.order;
   if (!o&&u.route)return;
   if (!o) {
@@ -1161,8 +1169,9 @@ function updateBuilding(b, dt) {
 
 function updateShots(dt) {
   for (const s of G.shots) {
-    if(s.done||G.front&&intercept(s)){s.done=true;continue;}
-    const t = getEnt(s.tid);
+    if(s.done||G.front&&intercept(s,dt)){s.done=true;continue;}
+    let t = getEnt(s.tid);
+    if(G.front&&t&&s.kind==='missile'){evadeMissile(t,s);if(!s.tid)t=null;}
     if (t) { s.tx = t.x; s.ty = t.y; }
     const dx = s.tx - s.x, dy = s.ty - s.y, d = Math.hypot(dx, dy), step = s.speed * dt*(G.shields?.some(b=>b.def.faction==='caravan'&&b.owner!==s.owner&&shieldUp(b)&&dist(s,b)<b.def.shield.radius)?.55:1);
     s.angle = Math.atan2(dy, dx);

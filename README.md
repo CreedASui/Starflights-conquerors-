@@ -49,6 +49,7 @@ A Command Station or Ark whose owner has lost every harvester, has none on order
 | Ctrl+1-9 / 1-9 | Save / recall a control group |
 | Tab | Open the tech tree. Esc returns to play |
 | P, Esc | P pauses. Esc cancels the current command, clears selection or opens the pause menu. |
+| F2 | Operations, including station upgrades under Orders |
 | F3 | Show or hide the frame rate |
 
 ## Research and connected bases
@@ -68,6 +69,23 @@ Open **Research** or press **Tab**. The simulation pauses while you inspect the 
 | Meridian Charter | Ore Forge → Orbital Slipway | Repair Depot → Rail Bastion | Order a Miner Drone to build inside your power field |
 | Driftwake Caravan | Drift Market → Corsair Dock | Fleet Tender → Storm Battery | Train at an anchored Ark, fly to the site, then press D |
 | The Marrow | Sap Gland → Brood Nest | Mender Sac → Thorn Crown | Send a Grub to grow inside a free asteroid |
+
+## Station tiers and fleet behavior
+
+Select a permanent station and open **F2 → Orders**. Tier upgrades share the project slot with megastructures. They pause without power, can be canceled for a full refund, and leave the production queue running. A packed Caravan retains its tier when it anchors again.
+
+| Upgrade | Cost | Time | Total bonus over Tier I |
+| --- | --- | --- | --- |
+| II | 180 ore, 60 crystal | 32 s | +25% hull, +12% assembly and standard weapon rate |
+| III | 370 ore, 150 crystal, 4 iridium | 55 s | +50% hull, +24% assembly and standard weapon rate |
+
+Each step adds 30 range and 6 recharge per second to shield generators. A link between two upgraded stations intercepts an enemy missile, then both ends recharge for two seconds. Tier III needs a link to begin. While linked it repairs one stationary ship within 125 at 24 hull per second and deploys two temporary defenders during raids. They last 18 seconds, use no supply and recharge in 48 seconds.
+
+* Meridian arcs electricity between up to three enemies and launches interceptor drones.
+* Caravan cloaks silent ships. Its top tier also slows approaching ships and projects decoy Cutters.
+* Marrow eats wreckage to mend its hull and attacks with corrosive spores. Brood hearts spawn Mites and can move nearby ships to another online Brood heart through Orders.
+
+Moving light combat ships can break a missile lock once every 12 seconds if there is room to dodge. Larger ships track targets with deck weapons. Damage strips armor panels, and repairs restore them.
 
 ## Factions
 
