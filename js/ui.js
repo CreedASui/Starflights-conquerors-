@@ -46,6 +46,7 @@ for (const k of ['iridium', 'relic', ...Object.values(BLUEPRINTS).flat(), ...BLU
 
 function initUI() {
   initResearchUI();
+  initProductionUI();initOperations();
   // Cycle explored seams without changing selection, so a worker can mine immediately.
   let previousVein=null;
   $('findIr').addEventListener('click',()=>{
@@ -65,7 +66,7 @@ function initUI() {
   $('hud').addEventListener('click',ev=>{ const b=ev.target.closest('button'); if(b&&b===document.activeElement)b.blur(); });
   const cvs = $('game');
   window.addEventListener('mousemove', ev => {
-    UI.mouse.control = !!ev.target.closest?.('button,#minimap,input,select,[role="button"]');
+    UI.mouse.control = !!ev.target.closest?.('button,#minimap,#opsPanel,#workshop,input,select,[role="button"]');
     UI.mouse.x = ev.clientX; UI.mouse.y = ev.clientY; UI.mouse.inWindow = true;
     if (G) { const w = screenToWorld(ev.clientX, ev.clientY); UI.mouse.wx = w.x; UI.mouse.wy = w.y; }
     if (UI.drag && Math.hypot(ev.clientX - UI.drag.sx, ev.clientY - UI.drag.sy) > 6) UI.drag.active = true;
@@ -140,6 +141,7 @@ function ping(x, y, color) { addFx('ring', x, y, { size: 22, life: 0.35, color, 
 
 function leftDown(ev) {
   const wx = UI.mouse.wx, wy = UI.mouse.wy;
+  if(UI.mode?.type==='operation'){targetOperation(wx,wy);return;}
   if (UI.mode && UI.mode.type === 'place') {
     const miners = selUnits().filter(u => u.def.builder);
     if (!miners.length) { UI.mode = null; return; }
@@ -209,7 +211,7 @@ function rightClick(wx, wy, fromMinimap) {
 
 /* ---------------- command card ---------------- */
 
-function getCard() {
+function getCard(available) {
   const us = selUnits(), bs = selBuildings(), p = G.players[G.human], F = FACTIONS[p.faction], card = [];
   const own = us.length ? us : (bs.length && bs.every(b => b.type === bs[0].type) ? bs : []);
   if (us.length) {
@@ -218,9 +220,9 @@ function getCard() {
         if (BUILDINGS[bt].tech && !p.tech.has(bt)) continue;
         const d = BUILDINGS[bt], gate = gateOf(d, null, bt), locked = !!gate;
         card.push({
-          icon: bt, label: d.name, key: d.key, sub: locked ? gateSub(gate) : costHTML(d.cost, 0, p) || 'free',
-          tip: d.desc + (costText(d.cost) ? '\nCost: ' + costText(d.cost) : '') + (locked ? '\n' + gate : shortOf(p, d.cost) ? '\n' + shortOf(p, d.cost) : ''),
-          disabled: locked || !canAfford(p, d.cost), locked,
+          icon: bt, label: d.name, key: d.key, locked,
+          ...recipe(d,p,0,d.buildTime,gate||shortOf(p,d.cost),available),
+          ...(locked?{sub:gateSub(gate)}:{}),
           active: UI.mode && UI.mode.btype === bt,
           run() { if (locked) say(gate); else if (!canAfford(p, d.cost)) say(shortOf(p, d.cost) || 'Not enough resources'); else UI.mode = { type: 'place', btype: bt }; },
         });
@@ -230,16 +232,18 @@ function getCard() {
     card.push({ icon: 'stop', label: 'Stop', key: 's', sub: '', tip: 'Cancel current orders.', run() { cmdStop(us); } });
   } else if (own.length) {
     const def = bs[0].def;
+    const yard = productionTarget(bs);
+    const capacity = available || supply(G.human);
     for (const ut of def.produces || []) {
       const form = UNITS[ut].deploysTo;
       if (form && BUILDINGS[form].tech && !p.tech.has(form)) continue;
       const d = UNITS[ut], gate = gateOf(d, ut), locked = !!gate, sup = (d.supply || 0) * (d.count || 1);
       card.push({
-        icon: ut, label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: locked ? gateSub(gate) : costHTML(d.cost, sup, p),
-        tip: d.desc + (costText(d.cost, sup) ? '\nCost: ' + costText(d.cost, sup) : '') + (locked ? '\n' + gate : shortOf(p, d.cost) ? '\n' + shortOf(p, d.cost) : ''),
-        disabled: locked || !canAfford(p, d.cost), big: d.supreme, locked,
+        icon: ut, label: orderName(ut), key: d.key, big: d.supreme, locked,
+        ...recipe(d,p,sup,d.buildTime/productionRate(yard),gate||trainBlocker(yard,ut,capacity),capacity,yard),
+        ...(locked?{sub:gateSub(gate)}:{}),
         run() {
-          const b = bs.filter(x => x.built && x.powered && !(x.switchT > 0)).sort((a, c) => a.queue.length - c.queue.length)[0] || bs[0];
+          const b = productionTarget(bs);
           const err = cmdTrain(b, ut); if (err) say(err === 'Not enough resources' ? shortOf(p, d.cost) || err : err);
         },
       });
@@ -273,7 +277,7 @@ function getCard() {
 
 function updateHUD() {
   const p = G.players[G.human], s = supply(G.human);
-  updateResearchUI(p);
+  updateResearchUI(p);updateOperations();
   setText($('ore'), Math.floor(p.res.ore));
   setText($('iridium'), Math.floor(p.res.iridium||0));
   setText($('crystal'), Math.floor(p.res.crystal));
@@ -349,26 +353,35 @@ function updateHUD() {
   if ($('info').innerHTML !== html) $('info').innerHTML = html;
 
   // command card - only rebuild the buttons when something actually changed
-  const card = getCard();
+  updateProductionUI();
+  const card = getCard(s);
   // (state, cooldown text and tooltips are updated in place so a press is never lost to a rebuild mid-click)
   const sig = card.map(b => b.key + b.label).join('|'), el = $('card');
   UI.card = card;
   if (sig !== UI.cardSig || el.children.length !== card.length) {
     UI.cardSig = sig;
     el.style.setProperty('--rows', Math.max(3, Math.ceil(card.length / 3)));   // the card is 3 wide; rows shrink so every button shows
-    el.innerHTML = card.map((b, i) => `<button class="cmd" data-i="${i}"><span class="key">${b.key.toUpperCase()}</span><span class="lbl">${b.label}</span><span class="sub"></span></button>`).join('');
+    el.innerHTML = card.map((b, i) => `<button class="cmd" data-i="${i}"><span class="key">${b.key.toUpperCase()}</span><span class="lbl">${b.label}</span><span class="buildTime"></span><span class="sub"></span></button>`).join('');
   }
   card.forEach((b, i) => {
     const btn = el.children[i], sub = btn.lastChild;
     const cls = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '') + (b.locked ? ' locked' : '') + (ICONS.has(b.icon) ? '' : ' noic');
     if (btn.className !== cls) btn.className = cls;
-    if (btn.title !== (b.tip || '')) btn.title = b.tip || '';
+    const time=btn.children[2];
+    if (time.textContent !== (b.duration||'')) time.textContent=b.duration||'';
+    if (btn.title !== (b.duration?'':b.tip||'')) btn.title=b.duration?'':b.tip||'';
+    if(b.duration){
+      const label=b.label+', '+b.duration+', '+b.tip;
+      if(btn.getAttribute('aria-label')!==label)btn.setAttribute('aria-label',label);
+    }
     if (btn.dataset.icon !== b.icon) {                                  // picture follows the button's key, not its wording
       btn.dataset.icon = b.icon;
       if (ICONS.has(b.icon)) btn.style.setProperty('--pic', 'url(assets/icons/' + b.icon + '.png)'); else btn.style.removeProperty('--pic');
     }
     if (btn._sub !== b.sub) { btn._sub = b.sub; sub.innerHTML = b.sub || ''; }
   });
+
+  updateRecipePreview();
 
   // event forecast chips (click one to look at it) - kept and re-labelled in place, like the card
   const fc = $('forecast');
@@ -404,6 +417,8 @@ function onKey(ev) {
   // Number keys are read by position, so the unshifted row works on AZERTY and other layouts too.
   const digit = /^(?:Digit|Numpad)(\d)$/.exec(ev.code || '');
   const k = digit && !ev.altKey ? digit[1] : ev.key.toLowerCase();
+  if(k==='f2'){ev.preventDefault();toggleOps();return;}
+  if(k==='escape'&&!$('opsPanel').hidden){toggleOps();return;}
   if (k === 'escape') { if (UI.mode) UI.mode = null; else if(UI.sel.length) UI.sel = []; else pauseMenu(); return; }
   if (k === 'p') { UI.paused = !UI.paused; $('paused').style.display = UI.paused ? 'flex' : 'none'; return; }
   if (k === ' ') {

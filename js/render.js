@@ -600,7 +600,15 @@ function buildWarmGroup() {
   const test = new THREE.Group();
   // Use the same lights, shadow settings, shaders and vertex formats as a match.
   // Ships, stations and rocks from model files are only ever drawn instanced (part batches, rock batches).
-  for (const m of Object.values(loadedModels)) {
+  for (const [type,m] of Object.entries(loadedModels)) {
+    const def=BUILDINGS[type];
+    if(def){
+      const layout=stationAnchors({type,def,r:def.radius,kind:'building'},m);
+      if(type==='command'){
+        const sockets=new THREE.InstancedMesh(layout.geometry,anchorPaint,1);
+        sockets.receiveShadow=true;test.add(sockets);
+      }
+    }
     m.traverse(n=>{if(n.isMesh){const one=new THREE.InstancedMesh(n.geometry,n.material,1);one.castShadow=one.receiveShadow=true;test.add(one);}});
   }
   const map=library.planet_1||new THREE.CanvasTexture(fogCv);
@@ -720,7 +728,8 @@ function createHorizon() {
   const drift = { value:0 }, world = { value:new THREE.Vector3(.8,.78,.1) };
   const uniforms = {
     dims, eye, drift, world, mist:{value:library.veil}, globe:{value:library.planet_1},
-    tint:{value:new THREE.Color(1,1,1)}, mirrored:{value:0}, zoom:{value:1}
+    turbulence:{value:cloudNoise()},phase:{value:new THREE.Vector2()},sector:{value:0},
+    shade:{value:new THREE.Color()},lit:{value:new THREE.Color()}, mirrored:{value:0}, zoom:{value:1}
   };
   seedSky=createDeepSky(uniforms);
   horizon = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
@@ -730,9 +739,10 @@ function createHorizon() {
     fragmentShader:`
       varying vec2 uv0;
       uniform vec2 dims,eye;
-      uniform vec3 world,tint;
+      uniform vec3 world;
       uniform float drift,mirrored,zoom;
       uniform sampler2D mist,globe;
+      ${sectorGasShader}
       void main(){
         float aspect=dims.x/dims.y;
         vec2 st=uv0-.5;
@@ -743,7 +753,9 @@ function createHorizon() {
         vec2 flow=.0024*sin(uv.yx*15.+drift*.046)+.004*cos(uv.yx*6.-drift*.026);
         vec3 farGas=texture2D(mist,uv+flow).rgb;
         vec3 nearGas=texture2D(mist,uv*.93+.035+eye*.04-flow*1.6).rgb;
-        vec3 c=(farGas*.65+nearGas*.22)*tint+vec3(.0016,.003,.006);
+        vec3 dust=(farGas*.65+nearGas*.22);
+        float depth=dot(dust,vec3(.32,.53,.15));
+        vec3 c=sectorGas(uv+flow*.45)+depth*mix(shade,lit,.45)*.21+vec3(.0016,.003,.006);
         vec2 q=(uv0-world.xy+eye*vec2(.22,.13))*vec2(aspect,1.)/(world.z*(1.+zoom*.04));
         float rad=length(q);
         if(rad<1.45){
@@ -821,13 +833,18 @@ function positionHorizon(fresh) {
   if(!horizon)return;
   const u=horizon.material.uniforms;
   if(fresh){
-    const R=makeRng((G.seed%2147483646)+1);
-    const p=G.planets[0] || G, side=R()>.5;
-    seedSky(G.seed,side);
+    const {id,seed}=chooseSky(G),R=makeRng(seed);
+    const [name,shade,lit,tile]=sectorSkies[id],side=R()>.5;
+    seedSky(seed,side,tile);
+    u.sector.value=id;
+    u.phase.value.set(R(),R());
+    u.shade.value.setHex(shade).convertSRGBToLinear();
+    u.lit.value.setHex(lit).convertSRGBToLinear();
+    $('seedLabel').title=name;
     u.mirrored.value=side?1:0;
     u.world.value.set(side ? .175 : .825,.68+.12*R(),.084+.052*R());
-    u.globe.value=library['planet_'+(1+(p.seed%8))]||library.planet_1;
-    u.tint.value.setRGB(.9+R()*.27,.91+R()*.17,.91+R()*.2);
+    u.globe.value=library['planet_'+(1+Math.floor(R()*8))]||library.planet_1;
+
   }
   u.drift.value=reducedMotion.matches?0:G.time;
   u.dims.value.set(VW,VH);
@@ -1251,6 +1268,7 @@ function syncEntities() {
     if (!o) {
       if (loadedModels[variant(e)]) o = useModelFile(e);
       else o = buildModel(e);
+      if(e.kind==='building')attachStationAnchors(o,e,loadedModels[variant(e)]);
       o.userData.type = e.type;
       if (e.kind === 'unit') o.rotation.order = 'YXZ';   // heading first, so rotation.x banks about the ship's own length (moveHull)
       objs.set(e.id, o);
@@ -1259,6 +1277,7 @@ function syncEntities() {
     o.userData.pass = pass;
     o.visible = true;
     updateHullDetail(o,e,view.s*e.r);
+    if(G.front)stationKit(o,e);
     const u = o.userData, t = G.time;
     o.position.set(e.x, e.def.ambush && e.braced ? 4 : flyH(e), e.y);
     if (e.def.ambush) o.scale.y = e.braced ? 0.35 : 1;                                       // a burrowed Lurk lies flat
@@ -1372,7 +1391,8 @@ function syncEffects() {
     const restart=G.fx.find(f=>f.type==='ring' && !f.shrink && f.size===S.radius && f.x===s.x && f.y===s.y);
     uniforms.power.value=up?(.35+.65*f)*(restart?restart.t/restart.life:1):0;
     o.visible=up;
-    if(flash){
+    if(flash&&s.impact)uniforms.hit.value.set(s.impact[0],0,s.impact[1]);
+    else if(flash){
       const impact=G.fx.find(a=>a.type==='spark' && a.color==='#7fd4ff' && Math.abs(Math.hypot(a.x-s.x,a.y-s.y)-S.radius)<2);
       if(impact)uniforms.hit.value.set((impact.x-s.x)/S.radius,0,(impact.y-s.y)/S.radius);
     }
@@ -1684,6 +1704,7 @@ function drawOverlay() {
       fieldGrid(s,dark); ctx.setLineDash([6, 8]); ctx.stroke(); ctx.setLineDash([]);
     }
   }
+  if(G.front)drawOperations(vis);
   // selection rings, rally lines, weapon ranges
   const picked = selList; picked.length = 0;
   for (const e of vis) if (selSet.has(e.id)) picked.push(e);
@@ -1752,6 +1773,7 @@ function drawOverlay() {
 function renderMinimap() {
   const S = mmCv.width, k = S / G.size, c = mmCtx, t = G.time;
   c.fillStyle = '#08131f'; c.fillRect(0, 0, S, S);
+  if(G.front?.hazard){const a=G.front.hazard;c.strokeStyle=a.nova?'#ff934f':'#80caff';c.beginPath();c.arc(a.x*k,a.y*k,a.r*k,0,Math.PI*2);c.stroke();}
   c.strokeStyle='#83bada29'; c.lineWidth=1;
   c.beginPath();
   for(let i=1;i<5;i++){

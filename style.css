@@ -48,7 +48,7 @@ body:not(.flight-ready) #menu {visibility:hidden}
 }
 @keyframes engines {from{opacity:.2}to{opacity:.88}}
 #menu .panel,:is(#launchBay,#matchBay) section {width:clamp(426px,33vw,550px);max-width:100%;position:relative}
-#menu .panel {display:flex;flex-direction:column;max-height:93vh;max-height:93dvh;overflow:auto;padding:4px}
+#menu .panel {display:flex;flex-direction:column;max-height:93vh;max-height:93dvh;overflow:auto;scrollbar-width:none;padding:4px;container-type:inline-size}
 #menu h1,:is(#launchBay,#matchBay) h1 {font:700 clamp(48px,4.25vw,76px)/.99 Space,sans-serif;text-transform:uppercase;letter-spacing:.067em;color:#f7fbff}
 #menu h1 span,:is(#launchBay,#matchBay) h1 {display:block;transform:skew(-9deg) scaleX(1.07);transform-origin:0 100%;width:max-content;max-width:93%}
 #menu h1 small,:is(#launchBay,#matchBay) strong {display:block;margin:10px 0 0 4px;font:500 clamp(12px,1vw,17px)/1 Space,sans-serif;letter-spacing:.66em;color:#c0d5e6}
@@ -60,7 +60,7 @@ body:not(.flight-ready) #menu {visibility:hidden}
 #menu nav button:hover {color:white}
 #menu nav button[aria-pressed=true] {color:var(--amber)}
 #menu nav button[aria-pressed=true]:after {content:"";position:absolute;bottom:-1px;height:2px;left:0;right:0;background:var(--amber);box-shadow:0 0 14px #ffaa454a}
-.setup {flex:0 1 auto;min-height:130px;overflow-y:auto;overflow-x:hidden;padding:3px 3px 4px;margin:0 -3px}
+.setup {min-height:130px;overflow:visible;flex:none;padding:3px 3px 4px;margin:0 -3px}
 .row {display:flex;gap:14px}
 .field,h3 {color:#aec2d3;font-size:12px;font-weight:600;letter-spacing:.025em;text-align:left}
 .field {display:flex;flex:1;flex-direction:column;gap:7px;min-width:0}
@@ -93,8 +93,8 @@ option {background:#0d1a29}
 #mapOptions label:first-child {grid-column:span 2}        /* 'Ring (evenly spaced)' needs the room */
 #setup-1 .row {margin-top:18px}
 #randomize {align-self:end;height:44px;font-size:13px}
-.help {padding:0;list-style:none;font-size:14px;color:#b3c5d6}
-.help li {padding:13px 0;line-height:1.65;border-bottom:1px solid #bad8ff1a}
+.help {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px;padding:0;list-style:none;font-size:14px;color:#b3c5d6}
+.help li {padding:10px 0;line-height:1.5;border-bottom:1px solid #bad8ff1a}
 .help b {color:var(--ink)}
 :is(#launchBay,#matchBay) {display:flex;align-items:center;z-index:200}
 /* The bar keeps shimmering while shaders compile and the page itself cannot move (transform only: no script needed). */
@@ -429,7 +429,7 @@ option {background:#0d1a29}
 }
 
 /* Main navigation and saved preferences */
-#menu .panel[data-page=home] h1 {font-size:clamp(45px,5vw,84px)}
+#menu .panel[data-page=home] h1 {font-size:min(clamp(44px,5vw,84px),14.5cqi)}
 #home {margin-top:clamp(38px,9vh,110px)}
 .menuActions {display:grid;gap:10px;width:min(100%,338px)}
 .menuActions button {display:flex;align-items:center;justify-content:space-between;padding:0 22px;height:55px;font:600 17px Space,sans-serif;letter-spacing:.02em;border-radius:8px;background:linear-gradient(95deg,#132438ed,#10203496);box-shadow:var(--shadow)}
@@ -441,9 +441,8 @@ option {background:#0d1a29}
 #pageTitle {font:600 24px Space,sans-serif;letter-spacing:.01em;margin:clamp(20px,5vh,48px) 0 14px}
 #back {align-self:flex-start;padding:12px 0 4px;border:none;background:none;color:#bccfe0}
 #back:hover {color:white}
-#options {overflow-y:auto;min-height:164px;max-height:60vh;padding-right:12px}
-/* A soft lower edge tells the player the list goes on; the last rows clear it thanks to the padding. */
-#options,.setup {padding-bottom:26px;-webkit-mask-image:linear-gradient(#000 calc(100% - 26px),transparent);mask-image:linear-gradient(#000 calc(100% - 26px),transparent)}
+#options {flex:none;display:flow-root}
+#options > div:not(.optionTabs) {min-height:278px}
 #options kbd {font:600 11px Manrope,sans-serif;color:#dadaec;border:1px solid #bddbff4a;padding:2px 5px;border-radius:4px}
 #gpuNote {font-size:12px;line-height:1.5;color:#9fb4c8;padding:7px 0 3px}
 #gpuNote:empty {display:none}
@@ -461,18 +460,221 @@ option {background:#0d1a29}
 #saveStatus {min-height:20px;font-size:12px;color:var(--ice);margin-top:8px}
 .still #menu:after {animation:none}
 @media(max-width:540px){
- #menu .panel[data-page=home] h1 {font-size:clamp(28px,10.4vw,44px)}
+ #menu .panel[data-page=home] h1 {font-size:min(10.4vw,44px)}
  #options label {font-size:13px}
 }
 @media(max-height:600px){
  #menu .panel:not([data-page=home]) h1 {display:none}
  #pageTitle {margin-top:4px}
- #options {max-height:68vh}
 }
 @media(min-height:601px) and (max-height:880px){
  #menu .panel[data-page=options] #pageTitle {margin:17px 0 4px}
- #options {max-height:68vh}
  #options h3 {margin:10px 0 2px}
  #options label {min-height:39px}
+ #options > div:not(.optionTabs) {min-height:232px}
  #options button {margin-top:7px;padding:6px 10px}
 }
+
+/* Keep each menu page within the window. The outer panel remains keyboard
+   and wheel accessible for unusually small windows and enlarged text. */
+#menu .panel::-webkit-scrollbar {display:none}
+#options .optionTabs {display:flex;gap:5px;margin:7px 0 12px;padding:4px;background:#07111fc9;border:1px solid var(--line);border-radius:10px}
+#options .optionTabs button {flex:1 0 auto;margin:0;border:1px solid transparent;padding:8px 5px;background:none;color:#afc5d7;font:600 14px Space,sans-serif}
+#options .optionTabs button[aria-pressed=true] {background:#1d4058;color:#bbebff;border-color:#73ceff69}
+#options .optionTabs button:hover {color:white}
+#options footer {margin-top:12px}
+#graphicsNote {display:block;color:var(--quiet);margin-top:10px}
+#menu .panel:is([data-page=controls],[data-page=match][data-pane="2"]) {width:min(760px,88vw)}
+@media(max-height:800px){
+  #mapOptions {row-gap:7px}
+  #menu nav {margin:18px 0 12px}
+  #setup-1 .row {margin-top:10px}
+  #menu .field {gap:4px}
+  .help li {font-size:13px;padding:7px 0}
+}
+@media(max-width:700px) and (min-height:601px){
+  .help {grid-template-columns:1fr}
+  .help li {font-size:12px;padding:5px 0;line-height:1.4}
+  #options .optionTabs button {font-size:12px}
+  #mapOptions {gap:6px 10px}
+  #mapOptions select,#randomize,#seed {height:34px}
+  #menu .field {gap:3px;font-size:11px}
+  #menu .panel[data-page=match] h1 {font-size:32px}
+  #menu nav {margin:14px 0 8px;gap:13px}
+  #start {margin-top:10px;height:42px}
+}
+@media(max-height:600px){
+  #menu .panel:not([data-page=home]) {width:min(760px,92vw);display:block}
+  #menu nav {margin:0 0 8px}
+  #menu nav button {padding-bottom:7px}
+  #pageTitle {font-size:20px;margin:0 0 6px}
+  #menu .field {font-size:11px;gap:2px}
+  #menu select,#menu input[type=text],#randomize,#mapOptions select {height:30px;font-size:12px}
+  #mapOptions {grid-template-columns:repeat(4,minmax(0,1fr));gap:5px 8px}
+  #setup-1 .row {margin-top:6px}
+  .insignia {min-height:0;margin:3px 0;padding:3px 0}
+  #factionDesc {font-size:12px;line-height:1.35}
+  .maps {margin:4px 0 7px}
+  .maps span {padding:6px 0}
+  #start {height:35px;margin-top:5px;width:65%;float:right}
+  #back {padding-top:10px}
+  #options .optionTabs {margin:2px 0 6px;padding:2px}
+  #options .optionTabs button {padding:5px}
+  #options label {min-height:33px;font-size:12px}
+  #options h3,#options footer,#options button,#saveStatus {margin:2px 0 0}
+  #options button {padding:4px 10px}
+  #options footer {float:right}
+  #options > div:not(.optionTabs) {min-height:192px}
+  .help li {font-size:12px;padding:5px 0;line-height:1.35}
+  #home {margin-top:22px}
+  .menuActions button {height:44px}
+}
+/* Production and construction */
+.readout.producing {
+  padding:0;display:block;max-height:min(54vh,360px);width:clamp(315px,32vw,445px);
+  background:linear-gradient(124deg,#122537f7,#081321fa);border-color:#7099bf60
+}
+.producing .portrait,.producing:not(.stationDetails) #info {display:none}
+.stationDetails #info {padding:9px 14px 12px}
+#workshop {--accent:#82deff;--tint:#4dcaff1c;color:#eaf6ff;font-family:Space,sans-serif}
+#workshop[data-faction=caravan] {--accent:#77f5d4;--tint:#27e3bd1b}
+#workshop[data-faction=marrow] {--accent:#ffad8c;--tint:#ff77561c}
+#workshop button {font:600 12px Space,sans-serif;padding:2px 6px;border-radius:5px}
+#workshop button:hover:not(:disabled) {background:var(--tint);border-color:var(--accent)}
+.workHead,.workActive,.workSummary,#orderActions {display:flex;align-items:center;gap:7px}
+.workHead {padding:5px 11px;border-bottom:1px solid #a7d3ff20;background:linear-gradient(110deg,var(--tint),transparent)}
+#workIcon {width:26px;height:26px;object-fit:contain}
+#workName,#orderName {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#workName {font-size:14px}
+#workRate {margin-left:auto;color:var(--accent);font-size:12px;white-space:nowrap}
+#workRate.blocked,.cmd .short,#recipePreview .short {color:#ff998a}
+#workshop #workInfo {width:21px;height:21px;padding:0;border-radius:50%;color:#bdd7ee;flex:none}
+#workBody {padding:8px 12px 11px}
+.workActive {gap:10px}
+#orderIcon {width:43px;height:40px;object-fit:contain;filter:drop-shadow(0 0 7px var(--tint))}
+.workActive>div {min-width:0}
+#orderStatus {display:block;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:600}
+#orderName {display:block;font-size:17px;line-height:1.25}
+#orderRemaining {margin-left:auto;font-size:24px;letter-spacing:-.03em}
+#workTrack {height:5px;background:#354858;border-radius:5px;overflow:hidden;margin:7px 0 1px}
+#workTrack i {display:block;height:100%;transform-origin:left;background:linear-gradient(90deg,var(--accent),#ddfaff)}
+.workSummary {justify-content:space-between;font-size:12px;color:#b2c9db;padding:6px 0 5px}
+#queueCount {font-weight:600;white-space:pre}
+#workSlots {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+#workshop #workSlots button {position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:2px;height:48px;background:#091522;color:#d9e8f7;font:600 11px/1.1 Space,sans-serif}
+#workshop #workSlots .running {border-color:var(--accent);color:var(--accent);background:var(--tint)}
+#workshop #workSlots button[aria-pressed=true] {background:#344052;border-color:var(--amber);color:var(--amber)}
+#workshop #workSlots button:disabled {border-style:dashed;opacity:.55;color:#8fabc2}
+#workSlots img {height:30px;width:100%;object-fit:contain}
+#orderActions {margin-top:7px;gap:4px}
+#workshop #refundOrder {color:#ffd0ae;flex:1;white-space:nowrap}
+#orderActions button {min-height:28px}
+#refundOrder .c {margin-left:4px;font-size:11px}
+#refundOrder .ico {width:11px;height:11px;margin:0 1px 0 2px}
+.actions {position:relative}
+#recipePreview {position:absolute;right:0;bottom:calc(100% + 8px);width:min(355px,90vw);padding:12px 15px;
+  background:linear-gradient(115deg,#162a40fa,#07121ffc);border:1px solid #6b94b987;box-shadow:var(--shadow);
+  border-radius:9px;font-size:12px;line-height:1.5;color:#b8cee1;pointer-events:none}
+#recipePreview strong {font:700 16px Space;color:#fff;margin-right:12px}
+#recipePreview>span {font:600 12px Space;color:var(--ice)}
+#recipePreview>div {margin-top:5px}
+#recipePreview .sub {font:600 14px Space;color:#eef9ff}
+#recipePreview .ico {width:14px;height:14px;margin-left:4px}
+#recipePreview em {display:block;color:#ffad94;font-style:normal;margin-top:7px}
+.cmd:has(.buildTime:not(:empty)) {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;align-content:center;column-gap:3px}
+.cmd .buildTime {color:#a6dff3;font:600 11px Space;align-self:center}
+.cmd .buildTime:empty {display:none}
+.cmd .sub {grid-column:1/-1}
+.cmd.off:has(.buildTime:not(:empty)) {opacity:.82;filter:none}
+.cmd.off:has(.buildTime:not(:empty))::before {filter:saturate(.4);opacity:.69}
+@media(min-width:921px){.producing~.actions {max-width:51%;flex-basis:615px}}
+@media(max-width:1120px){
+  #workBody {padding:6px 8px 8px}
+  #workName,#orderName {font-size:13px}
+  #workRate,.workSummary {font-size:11px}
+  #orderRemaining {font-size:20px}
+  #orderIcon {width:33px;height:32px}
+  #workshop #workSlots button {height:42px}
+  #workSlots img {height:25px}
+  #workshop #orderActions button {font-size:11px;padding:2px 4px}
+  .cmd .buildTime {font-size:10px}
+}
+@media(min-width:701px) and (max-width:920px){
+  .readout.producing {width:30vw;flex-shrink:0}
+  .producing~.actions {max-width:none}
+  #workName {font-size:12px}
+  #workIcon {display:none}
+  #workshop #orderActions {flex-wrap:wrap}
+}
+@media(max-width:700px){
+  .readout.producing {width:100%;max-height:36vh}
+  #workshop #workIcon {display:none}
+  .workHead {padding:4px 7px}
+  #workBody {padding:5px 7px}
+  #workName,#orderName {font-size:12px}
+  #workRate,.workSummary {font-size:10px}
+  #orderStatus {font-size:9px;letter-spacing:.03em}
+  #orderRemaining {font-size:17px}
+  #workTrack {margin-top:4px}
+  .workSummary {padding:3px 0}
+  #workSlots {gap:3px}
+  #workshop #workSlots button {height:36px;font-size:10px}
+  #workSlots img {height:21px}
+  #orderActions {flex-wrap:wrap}
+  #recipePreview {bottom:calc(100% + 4px)}
+  .cmd .buildTime {font-size:9px}
+  .cmd:has(.buildTime:not(:empty)) {padding-left:23px;padding-right:3px}
+  .cmd .sub .c+.c {margin-left:3px}
+}
+
+/* Fleet operations */
+#opsOpen,#opsPanel{position:fixed;right:20px;top:76px;z-index:12;color:#e8f5ff;border:1px solid #5282a2;background:#08182aee;border-radius:12px;pointer-events:auto;box-shadow:0 8px 24px #0006}
+#opsOpen{padding:10px 15px;font-weight:600}
+#opsOpen.warning{border-color:#ffad62;color:#ffcd88}
+#opsPanel{width:min(340px,94vw);display:flex;flex-direction:column;max-height:calc(100dvh - 100px);overflow:hidden;backdrop-filter:blur(14px)}
+#opsPanel[hidden]{display:none}
+#opsPanel header,#opsPanel nav{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;gap:6px;font-size:17px}
+#opsPanel nav{padding:0 12px 10px;border-bottom:1px solid #385470}
+#opsPanel button{background:#14283c;border:1px solid #37516a;color:#e5f3ff;padding:8px 10px;border-radius:7px;font:600 13px system-ui;text-align:left;flex:1}
+#opsPanel header button{flex:none;font-size:18px;padding:1px 9px}
+#opsPanel button.active,#opsPanel button:hover:enabled{background:#17405a;border-color:#64d7ff;color:#a4edff}
+#opsPanel button:disabled:not(.active){opacity:.66}
+#opsList{overflow:auto;padding:12px;overscroll-behavior:contain}
+#opsList button{display:block;width:100%;margin-bottom:6px}
+#opsList small,#opsList p{display:block;color:#b6cce0;font:12px/1.5 system-ui;margin:4px 0}
+#opsList h4{color:#78deff;margin:10px 0;font-size:13px}
+#opsList .c{margin-right:10px}
+#opsList .ico{display:inline-block;margin-left:4px;width:12px;height:12px}
+@media(max-width:900px){#opsPanel,#opsOpen{right:10px;top:96px}#opsPanel{max-height:calc(100dvh - 105px)}#opsOpen{padding:6px 9px;font-size:11px}}
+
+/* Desktop downloads are independent of shader and asset loading. */
+#updateDownload {
+  position:fixed;top:var(--gutter);right:var(--gutter);z-index:300;
+  display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px 16px;
+  min-width:300px;padding:14px 17px;pointer-events:none;border:1px solid #729ab762;
+  border-radius:12px;background:var(--sheet);box-shadow:var(--shadow);
+  font:13px Manrope,system-ui,sans-serif;font-variant-numeric:tabular-nums;
+}
+#updateDownload strong {font-weight:650}
+#updateDownload b {color:var(--ice)}
+#updateDownload small {grid-column:1/-1;color:#bbd1e2;font-size:12px}
+#updateDownload progress {
+  grid-column:1/-1;width:100%;height:5px;appearance:none;
+  border:none;overflow:hidden;border-radius:6px;
+}
+#updateDownload progress::-webkit-progress-bar {background:#b6dbff26}
+#updateDownload progress::-webkit-progress-value {background:linear-gradient(90deg,#298edb,#78f1ec);border-radius:6px}
+#updateDownload progress:indeterminate::-webkit-progress-bar {
+  background:linear-gradient(105deg,#b6dbff26 35%,#79dafa 50%,#b6dbff26 65%) 100% 0 / 300% 100%;
+  animation:downloadWait 1.6s linear infinite;
+}
+@keyframes downloadWait {to{background-position:0 0}}
+@media(prefers-reduced-motion:reduce){#updateDownload progress:indeterminate::-webkit-progress-bar{animation:none;background-position:center}}
+/* Keep the battle HUD and the Operations button clear. */
+body:has(#hud[style*="display: block"]) #updateDownload {
+  top:0;right:50%;transform:translateX(50%);display:flex;gap:9px;
+  padding:0 10px;height:16px;border-radius:0 0 6px 6px;font-size:10px;
+}
+body:has(#hud[style*="display: block"]) #updateDownload progress {width:136px;height:4px}
+body:has(#hud[style*="display: block"]) #updateDownload small {display:none}

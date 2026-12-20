@@ -262,7 +262,7 @@ const EVENT_IMPL = {
 
 function announceEvent() {
   const E = G.ev, rate = E.rate, R = G.evRand;
-  const hazardLive = G.events.some(ev => EVENTS[ev.type].hazard);
+  const hazardLive = G.front?.hazard || G.events.some(ev => EVENTS[ev.type].hazard);
   const pool = [];
   for (const k in EVENTS) {
     const C = EVENTS[k];

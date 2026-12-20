@@ -1,17 +1,146 @@
 'use strict';
 
 // Station links. Each faction style is one instanced draw. A link is a few numbers
-// (its two ends, hull offsets, birth and death times) and the vertex shader grows,
+// (its two ends, socket heights, birth and death times) and the vertex shader grows,
 // retracts, sways and pulses it, so a frame costs a few uniform writes. Buffers are
 // only rewritten when the links you can see change.
 let conduits;
+// Find a port on an actual triangle of the deployed hull. Keep away from
+// moving turrets, spinning rings, light sprites and articulated accessories.
+function linkPort(e,dx,dz,model){
+  const fallback=e.r*.33;
+  if(!model)return new THREE.Vector3(fallback,0,0);
+  const size=e.def.radius*modelScale(e);
+  const reach=e.r*1.35/size;
+  const target=new THREE.Vector3(dx*reach,0,dz*reach);
+  const tri=new THREE.Triangle(),p=new THREE.Vector3(),best=new THREE.Vector3();
+  let score=Infinity;
+  model.updateMatrixWorld(true);
+  model.traverse(mesh=>{
+    if(!mesh.isMesh||!mesh.geometry.index)return;
+    let part=mesh;
+    while(part&&part!==model){
+      if(/^(head|core|spin|flame|legs|slide|gullet|feelers)$/i.test(part.name))return;
+      part=part.parent;
+    }
+    if(/^(hot|lights)$/i.test(mesh.material.name))return;
+    const g=mesh.geometry,v=g.attributes.position,ix=g.index.array;
+    for(let j=0;j<ix.length;j+=3){
+      tri.a.fromBufferAttribute(v,ix[j]).applyMatrix4(mesh.matrixWorld);
+      tri.b.fromBufferAttribute(v,ix[j+1]).applyMatrix4(mesh.matrixWorld);
+      tri.c.fromBufferAttribute(v,ix[j+2]).applyMatrix4(mesh.matrixWorld);
+      tri.closestPointToPoint(target,p);
+      const cost=p.distanceToSquared(target)+.6*p.y*p.y+1.25*(dx*p.z-dz*p.x)**2;
+      if(cost<score){score=cost;best.copy(p);}
+    }
+  });
+  if(!Number.isFinite(score))return new THREE.Vector3(fallback,0,0);
+  // Inset the end slightly so that the flared foot intersects the hull.
+  return new THREE.Vector3((dx*best.x+dz*best.z)*size-.85,best.y*size,(dx*best.z-dz*best.x)*size);
+}
+
+// Each deployed station has a permanent set of sockets. Build the entire rack
+// once per template in building coordinates, independent of its neighbours.
+const anchorLayouts=new Map();
+let anchorPaint;
+function stationAnchors(e,model){
+  const cached=anchorLayouts.get(e.type);
+  if(cached&&cached.model===model&&cached.r===e.r)return cached;
+  const bio=e.def?.faction==='marrow',alien=e.def?.faction==='caravan';
+  const count=['command','heartrock','ark'].includes(e.type)?6:4;
+  const radius=Math.min(5.8,Math.max(3.65,e.r*.166));
+  const ports=[],positions=[],colors=[],normals=[],lights=[];
+  const pose=new THREE.Object3D(),part=new THREE.Object3D();
+  function add(g,color,x,y,z,turn=0,lit=0){
+    part.position.set(x,y,z);part.rotation.z=turn;part.updateMatrix();
+    g.applyMatrix4(part.matrix).applyMatrix4(pose.matrix);
+    const rgb=new THREE.Color(color),v=g.attributes.position,n=g.attributes.normal;
+    for(let i=0;i<(g.index?.count??v.count);i++){
+      const j=g.index?g.index.getX(i):i;
+      positions.push(v.getX(j),v.getY(j),v.getZ(j));
+      normals.push(n.getX(j),n.getY(j),n.getZ(j));
+      colors.push(rgb.r,rgb.g,rgb.b);lights.push(lit);
+    }
+  }
+  const drum=(top,bottom,h,sides=8)=>new THREE.CylinderGeometry(top,bottom,h,sides);
+  const oval=(x,y,z)=>new THREE.SphereGeometry(1,8,5).scale(x,y,z);
+  for(let i=0;i<count;i++){
+    const angle=i*2*Math.PI/count,dx=Math.cos(angle),dz=Math.sin(angle);
+    const seat=linkPort(e,dx,dz,model);
+    const base=new THREE.Vector3(dx*seat.x-dz*seat.z,seat.y,dz*seat.x+dx*seat.z);
+    // The back of the shoe is buried in the static shell. The swivel centre
+    // doubles as the exact start of the cable, including on off-centre decks.
+    const center=base.clone().addScaledVector(new THREE.Vector3(dx,.32,dz),radius*.86);
+    if(ports.some(p=>p.distanceTo(center)<1.65*radius))continue;
+    ports.push(center);
+    pose.position.copy(center);pose.rotation.y=-angle;pose.scale.setScalar(radius);pose.updateMatrix();
+    if(bio){
+      add(oval(1.58,.95,1.15),'#712337',-.57,-.18,0);
+      add(drum(.96,1.17,.52,10),'#be5b44',0,.28,0);
+      add(oval(.77,.44,.77),'#4a1024',0,.55,0);
+      add(oval(.5,.38,.5),'#ff6e22',0,.7,0,0,.8);
+      for(const s of [-1,1])add(drum(.04,.34,1.26,5),'#f2c886',-.18,.68,s*.83,-.38);
+    }else if(alien){
+      add(oval(1.57,.74,.93),'#946134',-.55,-.19,0);
+      add(drum(.94,1.12,.55,12),'#124454',0,.14,0);
+      add(new THREE.TorusGeometry(.78,.165,5,14).rotateX(Math.PI/2),'#ffda8e',0,.51,0);
+      add(oval(.54,.6,.54),'#2cead5',0,.52,0,0,1.1);
+      for(const s of [-1,1])add(oval(1.28,.26,.2),'#ffe4a6',-.19,.32,s*.93,.29);
+    }else{
+      add(new THREE.BoxGeometry(1.94,1.16,1.86),'#394961',-.68,-.26,0);
+      add(drum(1.11,1.21,.87),'#172c40',0,.02,0);
+      add(drum(.99,1.07,.31),'#d5e4e9',0,.54,0);
+      add(drum(.76,.76,.22),'#102035',0,.73,0);
+      add(drum(.46,.46,.13),'#69dfff',0,.86,0,0,1.25);
+      for(const s of [-1,1]){
+        add(new THREE.BoxGeometry(1.59,.56,.36),'#df6b29',-.43,.23,s*.96);
+        add(drum(.16,.16,.15,6),'#d0dfea',-.81,.56,s*.96);
+      }
+    }
+  }
+  const geometry=new THREE.BufferGeometry();
+  for(const [name,values] of [['position',positions],['normal',normals],['color',colors],['lamp',lights]])
+    geometry.setAttribute(name,new THREE.Float32BufferAttribute(values,name==='lamp'?1:3));
+  if(!anchorPaint){
+    anchorPaint=new THREE.MeshStandardMaterial({vertexColors:true,metalness:.34,roughness:.36});
+    anchorPaint.onBeforeCompile=s=>{
+      s.vertexShader='attribute float lamp; varying float powerLamp;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n powerLamp=lamp;');
+      s.fragmentShader='varying float powerLamp;\n'+s.fragmentShader.replace('#include <emissivemap_fragment>','totalEmissiveRadiance+=powerLamp*vColor.rgb;');
+    };
+  }
+  const layout={model,r:e.r,ports,geometry};
+  anchorLayouts.set(e.type,layout);
+  return layout;
+}
+function attachStationAnchors(o,e,model){
+  const rack=new THREE.Mesh(stationAnchors(e,model).geometry,anchorPaint);
+  rack.name='stationSockets';rack.receiveShadow=true;
+  o.add(rack);
+}
+function selectAnchor(e,other,model,used){
+  const ports=stationAnchors(e,model).ports;
+  const dx=other.x-e.x,dz=other.y-e.y,dist=Math.hypot(dx,dz)||1;
+  let best,bestScore=Infinity;
+  for(const p of ports){
+    const along=(p.x*dx+p.z*dz)/dist;
+    const lateral=(p.z*dx-p.x*dz)/dist;
+    // Prefer a socket facing the destination. Fan out to adjacent free
+    // sockets on crowded junctions, never reroute an existing connection.
+    const score=Math.hypot(dist-along,lateral)+.49*Math.abs(lateral)+
+      (used.has(p)?e.r*1.45:0)+4*Math.max(0,along-dist*.48);
+    if(score<bestScore){bestScore=score;best=p;}
+  }
+  used.add(best);
+  return best;
+}
+
 const LINK_STYLES=['charter','caravan','marrow'], LINK_NEVER=1e9;
 const LINK_VERTEX=`
   #define PI 3.14159265
   uniform float now, seconds, motion, grow, lockT, flick, retract, width, height, sag, sway, every, beat, blood;
   attribute vec3 shape;      // ring radius, part tag, clamp number
   attribute vec4 ends;       // a.x, a.z, b.x, b.z; a is the end the link grew from
-  attribute vec4 edge;       // hull offset at a and at b, +1 when a is on the headquarters side (-1: b), seed
+  attribute vec4 edge;       // socket heights at a and b, +1 when a is on the headquarters side (-1: b), seed
   attribute vec4 life;       // born, died, how it breaks (0 split, 1 back into a, 2 back into b), heartbeat delay at the hub end
   attribute vec3 tint;
   varying vec3 vN, vEye, vTint;
@@ -21,7 +150,7 @@ const LINK_VERTEX=`
     vec2 A=ends.xy, D=ends.zw-A;
     float dist=max(length(D),.001);
     vec2 dir=D/dist, side=vec2(-dir.y,dir.x);
-    float s=edge.x, L=max(dist-edge.y-s,0.);
+    float s=0., L=dist;
     float age=motion>.5 ? now-life.x : 1e4, gone=now-life.y;
     bool dying=gone>0.;
     float g=clamp(age/grow,0.,1.); g=1.-(1.-g)*(1.-g)*(1.-g);
@@ -84,7 +213,7 @@ const LINK_VERTEX=`
     if(!dying) r*=1.+.5*tip;
     vec2 base=A+dir*pos+side*lat.x;
     vec3 n=vec3(0.,cos(th),0.)+vec3(side.x,0.,side.y)*sin(th);
-    vec3 P=vec3(base.x,height+lat.y,base.y)+n*r;
+    vec3 P=vec3(base.x,mix(edge.x,edge.y,clamp(pos/dist,0.,1.))+lat.y,base.y)+n*r;
     vN=n; vEye=cameraPosition-P; vTint=tint;
     float fade=dying ? (gone<flick ? .3+.7*step(0.,sin(gone*70.)) : 1.-k) : 1.;
     vInfo=vec4(shape.y,flash,fade,tip);
@@ -217,7 +346,7 @@ function initConduits() {
     playCue(type,worldToScreen((r.ax+r.bx)/2,(r.az+r.bz)/2));
   };
   function place(r,a,b) {
-    r.a=a;r.b=b;r.ax=a.x;r.az=a.y;r.bx=b.x;r.bz=b.y;r.ra=a.r;r.rb=b.r;
+    r.a=a;r.b=b;r.ax=a.x;r.az=a.y;r.bx=b.x;r.bz=b.y;r.pa=r.pb=null;
   }
   function kill(r) {
     if(!primed||!r.vis||reducedMotion.matches){r.died=-LINK_NEVER;return;} // dropped on the next pass
@@ -277,13 +406,27 @@ function initConduits() {
     dirty=false;walk();
     for(const st of styles)st.n=0;
     for(const r of recs)if(r.vis)styles[r.style].n++;
+    // Reserve the sockets of surviving links before assigning any new ones.
+    const used=new Map();
+    function sockets(e){
+      if(!used.has(e))used.set(e,new Set());
+      return used.get(e);
+    }
+    for(const r of recs)if(r.died===LINK_NEVER && r.pa){
+      sockets(r.a).add(r.pa);sockets(r.b).add(r.pb);
+    }
     drawn=0;
     for(const st of styles){if(st.n>st.cap)allocate(st,st.n*2);drawn+=st.n;st.n=0;}
     for(const r of recs){
       if(!r.vis)continue;
       const st=styles[r.style], i=st.n++, S=st.S;
-      st.ends.setXYZW(i,r.ax,r.az,r.bx,r.bz);
-      st.edge.setXYZW(i,r.ra*S.edge,r.rb*S.edge,r.flow,r.seed);
+      if(!r.pa && typeof loadedModels!=='undefined'){
+        r.pa=selectAnchor(r.a,r.b,loadedModels[r.a.type],sockets(r.a));
+        r.pb=selectAnchor(r.b,r.a,loadedModels[r.b.type],sockets(r.b));
+      }
+      const a=r.pa,b=r.pb;
+      st.ends.setXYZW(i,r.ax+(a?.x||0),r.az+(a?.z||0),r.bx+(b?.x||0),r.bz+(b?.z||0));
+      st.edge.setXYZW(i,a?.y??S.height,b?.y??S.height,r.flow,r.seed);
       st.life.setXYZW(i,r.born,r.died,r.mode,r.delay);
       const team=G.players[r.owner].color||'#ffffff';
       if(r.style===2)col.set(team);else col.copy(st.lit).lerp(hue.set(team),LINKS.owner);

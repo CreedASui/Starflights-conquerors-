@@ -10,6 +10,7 @@ function aiThink(p) {
   const s = p.ai, D = s.diff, F = FACTIONS[p.faction], role = F.roles;
   const own = G.ents.filter(e => e.owner === p.id && !e.dead);
   const blds = own.filter(e => e.kind === 'building');
+  if(G.front)autonomousOps(p,blds,own);
   const units = own.filter(e => e.kind === 'unit');
   const packed = units.filter(u => u.def.deploysTo);
   if (!blds.length && !packed.length) return;
@@ -100,7 +101,7 @@ function aiThink(p) {
     else if (expansion && p.res.ore > BUILDINGS[expansion].cost.ore + 70) want = expansion;
     else if (F.rule === 'grid' && blueprint && p.res.crystal >= (BUILDINGS[blueprint].cost.crystal || 0)) want = blueprint;
     else if (count(role.yard) < Math.min(2, D.yards) && p.res.ore > 400) want = role.yard;
-    else if (count(role.turret) < 3 && p.res.ore > 350) want = role.turret;
+    else if (count(role.turret) < (s.personality==='Bastion'?5:3) && p.res.ore > 350) want = role.turret;
     else if (count(role.yard) < D.yards && p.res.ore > 800) want = role.yard;
   }
   // Charter spends every ore it gets, so it holds back the fleet, spare workers and optional stations briefly to afford a sun collector
