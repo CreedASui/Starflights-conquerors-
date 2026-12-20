@@ -382,7 +382,7 @@ function cmdBuild(u, btype, x, y) {
   u.order = host ? { type: 'build', btype, x: host.x, y: host.y, host: host.id } : { type: 'build', btype, x, y };
   return null;
 }
-function cmdTrain(b, utype) {
+function trainBlocker(b, utype, available) {
   const d = UNITS[utype], p = G.players[b.owner], n = d.count || 1;
   if (!b.def.produces?.includes(utype)) return 'Cannot train that here';
   if (d.deploysTo && BUILDINGS[d.deploysTo].tech && !p.tech.has(d.deploysTo)) return 'Research ' + BUILDINGS[d.deploysTo].name + ' first';
@@ -393,17 +393,37 @@ function cmdTrain(b, utype) {
   if (d.requires && !hasBuilding(b.owner, d.requires)) return 'Requires ' + BUILDINGS[d.requires].name;
   if (d.cost.iridium > (p.res.iridium||0)) return 'Need ' + Math.ceil(d.cost.iridium-(p.res.iridium||0)) + ' more iridium · find a lime Ir vein';
   if (!canAfford(p, d.cost)) return 'Not enough resources';
-  const s = supply(b.owner);
+  const s = available || supply(b.owner);
   if (s.used + d.supply * n > s.cap) return s.cap >= MAX_SUPPLY ? 'Supply limit reached' : 'Not enough supply - ' + FACTIONS[p.faction].supplyHint;
-  pay(p, d.cost);
+  return null;
+}
+function cmdTrain(b, utype) {
+  const error = trainBlocker(b, utype);
+  if (error) return error;
+  pay(G.players[b.owner], UNITS[utype].cost);
   b.queue.push(utype);
   return null;
 }
-function cmdCancelLast(b) {
-  if (!b.queue.length) return;
-  const t = b.queue.pop();
-  pay(G.players[b.owner], UNITS[t].cost, -1);
-  if (!b.queue.length) b.prodT = 0;
+function cmdCancelAt(b,index) {
+  if (!Number.isInteger(index) || index < 0 || index >= b.queue.length) return;
+  const [type] = b.queue.splice(index,1);
+  pay(G.players[b.owner],UNITS[type].cost,-1);
+  // Only the current order owns accumulated build progress.
+  if (index === 0) b.prodT = 0;
+}
+function cmdCancelLast(b) { cmdCancelAt(b,b.queue.length-1); }
+function cmdMakeNext(b,index) {
+  if (!Number.isInteger(index) || index < 2 || index >= b.queue.length) return;
+  b.queue.splice(1,0,b.queue.splice(index,1)[0]);
+}
+
+// Both the HUD and simulation use the same multipliers. Forecasts assume
+// the current power and link conditions hold until the order completes.
+function stationRate(b) {
+  return (b.boost ? 1.2 : 1) * (b.oc ? ABILITIES.overcharge.rate : 1);
+}
+function productionRate(b) {
+  return stationRate(b) * (b.def.factory || 1) * (b.linked ? 1 + productionBonus(G.players[b.owner]) : 1);
 }
 
 /* ---------------- abilities ---------------- */
@@ -925,10 +945,9 @@ function updateBuilding(b, dt) {
   }
   if (!b.powered) return;
   if (d.tech) updateResearchStation(b,p,dt);
-  const rate = (b.boost ? 1.2 : 1) * (b.oc ? ABILITIES.overcharge.rate : 1);
   if (b.queue.length) {
     const ud = UNITS[b.queue[0]];
-    b.prodT += dt * rate * (d.factory || 1) * (b.linked ? 1 + productionBonus(p) : 1);
+    b.prodT += dt * productionRate(b);
     if (b.prodT >= ud.buildTime) {
       b.prodT = 0;
       const type = b.queue.shift(), n = ud.count || 1;
@@ -951,7 +970,7 @@ function updateBuilding(b, dt) {
     if (t && dist(b, t) - t.r > d.range) t = null;
     if (!t && (b.acqT -= dt) <= 0) { b.acqT = 0.3; t = acquire(b, d.range); }
     b.aim = t ? t.id : null;
-    if (t) { b.angle = Math.atan2(t.y - b.y, t.x - b.x); if (b.cd <= 0 && G.time >= b.offUntil) fire(b, t, rate); }
+    if (t) { b.angle = Math.atan2(t.y - b.y, t.x - b.x); if (b.cd <= 0 && G.time >= b.offUntil) fire(b, t, stationRate(b)); }
   }
 }
 

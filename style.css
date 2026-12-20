@@ -424,3 +424,102 @@ option {background:#0d1a29}
  #options label {min-height:39px}
  #options button {margin-top:7px;padding:6px 10px}
 }
+
+/* Production and construction */
+.readout.producing {
+  padding:0;display:block;max-height:min(54vh,360px);width:clamp(315px,32vw,445px);
+  background:linear-gradient(124deg,#122537f7,#081321fa);border-color:#7099bf60
+}
+.producing .portrait,.producing:not(.stationDetails) #info {display:none}
+.stationDetails #info {padding:9px 14px 12px}
+#workshop {--accent:#82deff;--tint:#4dcaff1c;color:#eaf6ff;font-family:Space,sans-serif}
+#workshop[data-faction=caravan] {--accent:#77f5d4;--tint:#27e3bd1b}
+#workshop[data-faction=marrow] {--accent:#ffad8c;--tint:#ff77561c}
+#workshop button {font:600 12px Space,sans-serif;padding:2px 6px;border-radius:5px}
+#workshop button:hover:not(:disabled) {background:var(--tint);border-color:var(--accent)}
+.workHead,.workActive,.workSummary,#orderActions {display:flex;align-items:center;gap:7px}
+.workHead {padding:5px 11px;border-bottom:1px solid #a7d3ff20;background:linear-gradient(110deg,var(--tint),transparent)}
+#workIcon {width:26px;height:26px;object-fit:contain}
+#workName,#orderName {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#workName {font-size:14px}
+#workRate {margin-left:auto;color:var(--accent);font-size:12px;white-space:nowrap}
+#workRate.blocked,.cmd .short,#recipePreview .short {color:#ff998a}
+#workshop #workInfo {width:21px;height:21px;padding:0;border-radius:50%;color:#bdd7ee;flex:none}
+#workBody {padding:8px 12px 11px}
+.workActive {gap:10px}
+#orderIcon {width:43px;height:40px;object-fit:contain;filter:drop-shadow(0 0 7px var(--tint))}
+.workActive>div {min-width:0}
+#orderStatus {display:block;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:600}
+#orderName {display:block;font-size:17px;line-height:1.25}
+#orderRemaining {margin-left:auto;font-size:24px;letter-spacing:-.03em}
+#workTrack {height:5px;background:#354858;border-radius:5px;overflow:hidden;margin:7px 0 1px}
+#workTrack i {display:block;height:100%;transform-origin:left;background:linear-gradient(90deg,var(--accent),#ddfaff)}
+.workSummary {justify-content:space-between;font-size:12px;color:#b2c9db;padding:6px 0 5px}
+#queueCount {font-weight:600;white-space:pre}
+#workSlots {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+#workshop #workSlots button {position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:2px;height:48px;background:#091522;color:#d9e8f7;font:600 11px/1.1 Space,sans-serif}
+#workshop #workSlots .running {border-color:var(--accent);color:var(--accent);background:var(--tint)}
+#workshop #workSlots button[aria-pressed=true] {background:#344052;border-color:var(--amber);color:var(--amber)}
+#workshop #workSlots button:disabled {border-style:dashed;opacity:.55;color:#8fabc2}
+#workSlots img {height:30px;width:100%;object-fit:contain}
+#orderActions {margin-top:7px;gap:4px}
+#workshop #refundOrder {color:#ffd0ae;flex:1;white-space:nowrap}
+#orderActions button {min-height:28px}
+#refundOrder .c {margin-left:4px;font-size:11px}
+#refundOrder .ico {width:11px;height:11px;margin:0 1px 0 2px}
+.actions {position:relative}
+#recipePreview {position:absolute;right:0;bottom:calc(100% + 8px);width:min(355px,90vw);padding:12px 15px;
+  background:linear-gradient(115deg,#162a40fa,#07121ffc);border:1px solid #6b94b987;box-shadow:var(--shadow);
+  border-radius:9px;font-size:12px;line-height:1.5;color:#b8cee1;pointer-events:none}
+#recipePreview strong {font:700 16px Space;color:#fff;margin-right:12px}
+#recipePreview>span {font:600 12px Space;color:var(--ice)}
+#recipePreview>div {margin-top:5px}
+#recipePreview .sub {font:600 14px Space;color:#eef9ff}
+#recipePreview .ico {width:14px;height:14px;margin-left:4px}
+#recipePreview em {display:block;color:#ffad94;font-style:normal;margin-top:7px}
+.cmd:has(.buildTime:not(:empty)) {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;align-content:center;column-gap:3px}
+.cmd .buildTime {color:#a6dff3;font:600 11px Space;align-self:center}
+.cmd .buildTime:empty {display:none}
+.cmd .sub {grid-column:1/-1}
+.cmd.off:has(.buildTime:not(:empty)) {opacity:.82;filter:none}
+.cmd.off:has(.buildTime:not(:empty))::before {filter:saturate(.4);opacity:.69}
+@media(min-width:921px){.producing~.actions {max-width:51%;flex-basis:615px}}
+@media(max-width:1120px){
+  #workBody {padding:6px 8px 8px}
+  #workName,#orderName {font-size:13px}
+  #workRate,.workSummary {font-size:11px}
+  #orderRemaining {font-size:20px}
+  #orderIcon {width:33px;height:32px}
+  #workshop #workSlots button {height:42px}
+  #workSlots img {height:25px}
+  #workshop #orderActions button {font-size:11px;padding:2px 4px}
+  .cmd .buildTime {font-size:10px}
+}
+@media(min-width:701px) and (max-width:920px){
+  .readout.producing {width:30vw;flex-shrink:0}
+  .producing~.actions {max-width:none}
+  #workName {font-size:12px}
+  #workIcon {display:none}
+  #workshop #orderActions {flex-wrap:wrap}
+}
+@media(max-width:700px){
+  .readout.producing {width:100%;max-height:36vh}
+  #workshop #workIcon {display:none}
+  .workHead {padding:4px 7px}
+  #workBody {padding:5px 7px}
+  #workName,#orderName {font-size:12px}
+  #workRate,.workSummary {font-size:10px}
+  #orderStatus {font-size:9px;letter-spacing:.03em}
+  #orderRemaining {font-size:17px}
+  #workTrack {margin-top:4px}
+  .workSummary {padding:3px 0}
+  #workSlots {gap:3px}
+  #workshop #workSlots button {height:36px;font-size:10px}
+  #workSlots img {height:21px}
+  #orderActions {flex-wrap:wrap}
+  #recipePreview {bottom:calc(100% + 4px)}
+  .cmd .buildTime {font-size:9px}
+  .cmd:has(.buildTime:not(:empty)) {padding-left:23px;padding-right:3px}
+  .cmd .sub .c+.c {margin-left:3px}
+}

@@ -20,6 +20,7 @@ for (const k of ['iridium', 'relic', ...Object.values(BLUEPRINTS).flat(), ...BLU
 
 function initUI() {
   initResearchUI();
+  initProductionUI();
   // Cycle explored seams without changing selection, so a worker can mine immediately.
   let previousVein=null;
   $('findIr').addEventListener('click',()=>{
@@ -36,7 +37,7 @@ function initUI() {
   });
   const cvs = $('game');
   window.addEventListener('mousemove', ev => {
-    UI.mouse.control = !!ev.target.closest?.('button,#minimap,input,select,[role="button"]');
+    UI.mouse.control = !!ev.target.closest?.('button,#minimap,#workshop,input,select,[role="button"]');
     UI.mouse.x = ev.clientX; UI.mouse.y = ev.clientY; UI.mouse.inWindow = true;
     if (G) { const w = screenToWorld(ev.clientX, ev.clientY); UI.mouse.wx = w.x; UI.mouse.wy = w.y; }
     if (UI.drag && Math.hypot(ev.clientX - UI.drag.sx, ev.clientY - UI.drag.sy) > 6) UI.drag.active = true;
@@ -180,7 +181,7 @@ function rightClick(wx, wy, fromMinimap) {
 
 /* ---------------- command card ---------------- */
 
-function getCard() {
+function getCard(available) {
   const us = selUnits(), bs = selBuildings(), p = G.players[G.human], F = FACTIONS[p.faction], card = [];
   const own = us.length ? us : (bs.length && bs.every(b => b.type === bs[0].type) ? bs : []);
   if (us.length) {
@@ -189,7 +190,7 @@ function getCard() {
         if (BUILDINGS[bt].tech && !p.tech.has(bt)) continue;
         const d = BUILDINGS[bt], locked = d.requires && !hasBuilding(G.human, d.requires);
         card.push({
-          icon: bt, label: d.name, key: d.key, sub: costHTML(d.cost) || 'free', tip: d.desc + (costText(d.cost) ? '\nCost: ' + costText(d.cost) : ''), disabled: locked || !canAfford(p, d.cost),
+          icon: bt, label: d.name, key: d.key, ...recipe(d,p,0,d.buildTime,locked?'Requires '+BUILDINGS[d.requires].name:!canAfford(p,d.cost)?'Not enough resources':'',available),
           active: UI.mode && UI.mode.btype === bt,
           run() { if (locked) say('Requires ' + BUILDINGS[d.requires].name); else if (!canAfford(p, d.cost)) say('Not enough resources'); else UI.mode = { type: 'place', btype: bt }; },
         });
@@ -199,15 +200,17 @@ function getCard() {
     card.push({ icon: 'stop', label: 'Stop', key: 's', sub: '', tip: 'Cancel current orders.', run() { cmdStop(us); } });
   } else if (own.length) {
     const def = bs[0].def;
+    const yard = productionTarget(bs);
+    const capacity = available || supply(G.human);
     for (const ut of def.produces || []) {
       const form = UNITS[ut].deploysTo;
       if (form && BUILDINGS[form].tech && !p.tech.has(form)) continue;
-      const d = UNITS[ut], locked = d.requires && !hasBuilding(G.human, d.requires), sup = (d.supply || 0) * (d.count || 1);
+      const d = UNITS[ut], sup = (d.supply || 0) * (d.count || 1);
       card.push({
-        icon: ut, label: d.deploysTo ? BUILDINGS[d.deploysTo].name : d.name, key: d.key, sub: costHTML(d.cost, sup), tip: d.desc + (costText(d.cost, sup) ? '\nCost: ' + costText(d.cost, sup) : ''),
-        disabled: locked || !canAfford(p, d.cost), big: d.supreme,
+        icon: ut, label: orderName(ut), key: d.key, big: d.supreme,
+        ...recipe(d,p,sup,d.buildTime/productionRate(yard),trainBlocker(yard,ut,capacity),capacity,yard),
         run() {
-          const b = bs.filter(x => x.built && x.powered && !(x.switchT > 0)).sort((a, c) => a.queue.length - c.queue.length)[0] || bs[0];
+          const b = productionTarget(bs);
           const err = cmdTrain(b, ut); if (err) say(err);
         },
       });
@@ -298,7 +301,7 @@ function updateHUD() {
     if (e.kind === 'unit' && e.carry) html += `<div>Cargo: ${e.carry} ${e.carryType}</div>`;
     if (e.kind === 'building' && mine(e)) {
       if (!e.built) html += `<div>Under construction ${Math.floor(e.progress * 100)}%</div>`;
-      else if (e.queue.length) html += `<div>Building: ${e.queue.map((q, i) => UNITS[q].name + (i ? '' : ' ' + Math.floor(e.prodT / UNITS[q].buildTime * 100) + '%')).join(', ')}</div>`;
+      else if (e.queue.length) html += '<div>Rally point · right-click to change</div>';
       else if (e.def.produces) html += `<div class="dim">Idle - right-click to set a rally point</div>`;
     }
     if (e.def.desc) html += `<div class="dim">${e.def.desc}</div>`;
@@ -309,26 +312,35 @@ function updateHUD() {
   if ($('info').innerHTML !== html) $('info').innerHTML = html;
 
   // command card - only rebuild the buttons when something actually changed
-  const card = getCard();
+  updateProductionUI();
+  const card = getCard(s);
   // (state, cooldown text and tooltips are updated in place so a press is never lost to a rebuild mid-click)
   const sig = card.map(b => b.key + b.label).join('|'), el = $('card');
   UI.card = card;
   if (sig !== UI.cardSig || el.children.length !== card.length) {
     UI.cardSig = sig;
     el.style.setProperty('--rows', Math.max(3, Math.ceil(card.length / 3)));   // the card is 3 wide; rows shrink so every button shows
-    el.innerHTML = card.map((b, i) => `<button class="cmd" data-i="${i}"><span class="key">${b.key.toUpperCase()}</span><span class="lbl">${b.label}</span><span class="sub"></span></button>`).join('');
+    el.innerHTML = card.map((b, i) => `<button class="cmd" data-i="${i}"><span class="key">${b.key.toUpperCase()}</span><span class="lbl">${b.label}</span><span class="buildTime"></span><span class="sub"></span></button>`).join('');
   }
   card.forEach((b, i) => {
     const btn = el.children[i], sub = btn.lastChild;
     const cls = 'cmd' + (b.disabled ? ' off' : '') + (b.active ? ' on' : '') + (b.ability ? ' ab' : '') + (b.big ? ' big' : '') + (ICONS.has(b.icon) ? '' : ' noic');
     if (btn.className !== cls) btn.className = cls;
-    if (btn.title !== (b.tip || '')) btn.title = b.tip || '';
+    const time=btn.children[2];
+    if (time.textContent !== (b.duration||'')) time.textContent=b.duration||'';
+    if (btn.title !== (b.duration?'':b.tip||'')) btn.title=b.duration?'':b.tip||'';
+    if(b.duration){
+      const label=b.label+', '+b.duration+', '+b.tip;
+      if(btn.getAttribute('aria-label')!==label)btn.setAttribute('aria-label',label);
+    }
     if (btn.dataset.icon !== b.icon) {                                  // picture follows the button's key, not its wording
       btn.dataset.icon = b.icon;
       if (ICONS.has(b.icon)) btn.style.setProperty('--pic', 'url(assets/icons/' + b.icon + '.png)'); else btn.style.removeProperty('--pic');
     }
     if (btn._sub !== b.sub) { btn._sub = b.sub; sub.innerHTML = b.sub || ''; }
   });
+
+  updateRecipePreview();
 
   // event forecast chips (click one to look at it) - kept and re-labelled in place, like the card
   const fc = $('forecast');
