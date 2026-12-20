@@ -203,6 +203,37 @@ function present() {
   } finally {renderer.toneMapping = old;}
 }
 const linearByte = typeof THREE === 'undefined' ? [] : Uint8Array.from({length:256},(_,i)=>Math.round(255*new THREE.Color(i/255,0,0).convertSRGBToLinear().r));
+// GLBs share vertices along panel edges. Split only hard creases once at load,
+// so a flat armor plate cannot drag a cylinder's lighting across its rim.
+function formNormals(g,limit){
+  if(g.attributes.normal||!g.index)return;
+  const p=g.attributes.position,ix=g.index.array,groups=new Array(p.count);
+  const a=new THREE.Vector3(),b=a.clone(),c=a.clone(),normal=a.clone();
+  const source=[],normals=[],indices=new Uint32Array(ix.length);
+  for(let j=0;j<ix.length;j+=3){
+    a.fromBufferAttribute(p,ix[j]);b.fromBufferAttribute(p,ix[j+1]);c.fromBufferAttribute(p,ix[j+2]);
+    normal.crossVectors(b.sub(a),c.sub(a)).normalize();
+    for(let k=j;k<j+3;k++){
+      const id=ix[k],list=groups[id]??=[];
+      let match=list.find(item=>item.direction.dot(normal)>=limit);
+      if(!match){
+        match={index:source.length,direction:normal.clone(),sum:new THREE.Vector3()};
+        list.push(match);source.push(id);
+      }
+      match.sum.add(normal);indices[k]=match.index;
+    }
+  }
+  for(const list of groups)if(list)for(const item of list)item.sum.normalize().toArray(normals,3*item.index);
+  for(const [key,attr] of Object.entries(g.attributes)){
+    const out=new attr.array.constructor(source.length*attr.itemSize);
+    for(let j=0;j<source.length;j++)for(let k=0;k<attr.itemSize;k++)
+      out[j*attr.itemSize+k]=attr.array[source[j]*attr.itemSize+k];
+    g.setAttribute(key,new THREE.BufferAttribute(out,attr.itemSize,attr.normalized));
+  }
+  g.setIndex(new THREE.BufferAttribute(source.length>65535?indices:new Uint16Array(indices),1));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+}
+
 function prepareMesh(n) {
   if (!n.isMesh) return;
   // The exhaust and running lights can share a glTF material, but only exhaust fades.
@@ -295,8 +326,8 @@ async function loadModelFiles() {
         const faction=(UNITS[key]||BUILDINGS[key])?.faction;
         const living=faction==='marrow';
         file.scene.traverse(n=>{
-          if(living && n.isMesh && !n.geometry.attributes.normal) {
-            n.geometry.computeVertexNormals();
+          if(faction && n.isMesh && !n.geometry.attributes.normal) {
+            formNormals(n.geometry,living?.04:faction==='caravan'?.24:.54);
             n.material.flatShading=false;
           }
           prepareMesh(n);
@@ -354,6 +385,7 @@ function loadSky() {
 async function warmScene() {
   const test = new THREE.Group();
   scene.add(test);
+  for(const faction of ["charter","caravan","marrow"]) weaponBatch(faction).visible=true;
   try {
     // Use the same lights, shadow settings, shaders and vertex formats as a match.
     for (const m of Object.values(loadedModels)) {
@@ -404,6 +436,7 @@ async function warmScene() {
       }
     }
   } finally {
+    resetOrdnance();
     scene.remove(test); if(!composer&&!plain)renderer.setSize(VW,VH,false);
   }
 }
@@ -636,7 +669,10 @@ function finishSurface(mesh, rock, living, caravan) {
       // Wet elastic tissue, darker branching seams and drier mineral teeth.
       float tissue=ridges(localPos*6.);
       float cells=ridges(localPos*18.+tissue);
-      float pores=ridges(localPos*67.);
+      float pores=mix(.5,ridges(localPos*67.),1.-smoothstep(.008,.032,length(fwidth(localPos))));
+      float plates=abs(cells+.12*tissue-.58);
+      float fold=1.-smoothstep(.005,.066,plates);
+      diffuseColor.rgb*=1.-.24*fold;
       float capillary=abs(tissue+.19*cells-.57);
       float vein=1.-smoothstep(.005,.036,capillary);
       float flecks=1.-smoothstep(.015,.113,abs(pores-.46));
@@ -645,7 +681,7 @@ function finishSurface(mesh, rock, living, caravan) {
       diffuseColor.rgb*=.42+.49*tissue+.48*cells+.37*pores-.33*vein;
       diffuseColor.rgb*=mix(vec3(1.),vec3(1.,.59,.57),flesh*vein);
       roughnessFactor=clamp(.42-.22*flesh+.17*(cells-.5)+.07*flecks,.14,.58);
-      float ridge=.53*cells+.21*pores-.27*vein;
+      float ridge=.53*cells+.19*pores-.27*vein-.14*fold;
       normal=normalize(normal-vec3(dFdx(ridge),dFdy(ridge),0.)*.54);
       float slime=pow(max(0.,dot(normal,normalize(vec3(-.36,.56,.84)))),28.);
       totalEmissiveRadiance*=.49+.31*cells;
@@ -662,6 +698,12 @@ function finishSurface(mesh, rock, living, caravan) {
       float visible=1.-smoothstep(.26,.82,fwidth(stripe));
       float engraving=visible*(1.-smoothstep(.023,.123,abs(fract(stripe)-.5)));
       float nacre=.5+.5*cos(phase*34.+angle*6.);
+      float veins=phase*37.+.51*sin(q.x*9.-q.z*6.);
+      float lines=(1.-smoothstep(.13,.43,fwidth(veins)))*(1.-smoothstep(.021,.136,abs(fract(veins)-.5)));
+      float lip=visible*(1.-smoothstep(.01,.05,abs(fract(stripe)-.65)));
+      diffuseColor.rgb*=1.-.34*lines;
+      totalEmissiveRadiance+=vec3(.21,.137,.05)*lip;
+      normal=normalize(normal+vec3(dFdx(lines),dFdy(lines),0.)*.105);
       vec3 interference=mix(vec3(.83,1.,.97),vec3(1.,.936,.812),nacre);
       diffuseColor.rgb*=interference*(1.-.67*engraving);
       roughnessFactor+=.14*engraving;
@@ -671,13 +713,14 @@ function finishSurface(mesh, rock, living, caravan) {
       // Blend the geometric flats with the smoothed normals along rounded ribs.
       vec3 facet=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
       float curvature=dot(facet,normal);
-      normal=normalize(mix(facet,normal,.055+.71*smoothstep(.92,.999,curvature)));
+      normal=normalize(mix(facet,normal,.72+.28*smoothstep(.93,.999,curvature)));
       vec2 pt=(localPos.xz+vec2(.17,.77)*localPos.y)*vec2(8.,14.);
       float fade=1.-smoothstep(.22,.75,max(fwidth(pt).x,fwidth(pt).y));
       vec2 seam=abs(fract(pt)-.5);
-      float gap=smoothstep(.42,.499,max(seam.x,seam.y));
+      float gap=smoothstep(.453,.499,max(seam.x,seam.y));
+      float trim=smoothstep(.414,.456,max(seam.x,seam.y))*(1.-gap);
       float panel=grainHash(vec3(floor(pt),1.));
-      diffuseColor.rgb*=1.+fade*(panel*.27-.125-gap*.58);
+      diffuseColor.rgb*=1.+fade*(panel*.225-.103-gap*.68+trim*.21);
       roughnessFactor+=fade*(panel-.5)*.17;
       // Project onto the dominant local plane. Mipmaps remove distant shimmer.
       vec3 n=abs(cross(dFdx(localPos),dFdy(localPos)));
@@ -685,13 +728,13 @@ function finishSurface(mesh, rock, living, caravan) {
       vec3 plate=hasPanels ? texture2D(panelMap,atlasUV*1.87+.36).rgb : vec3(.68);
       float detail=dot(plate,vec3(.25,.62,.13));
       float recess=1.-smoothstep(.12,.58,detail);
-      vec3 tint=clamp(plate*1.68-.12,.15,1.43);
+      vec3 tint=clamp(plate*1.47+.015,.29,1.36);
       diffuseColor.rgb*=mix(vec3(.92),tint,.45+.55*fade);
       totalEmissiveRadiance*=mix(vec3(.63),tint*.69,.59+.41*fade);
       roughnessFactor=clamp(roughnessFactor+.24*recess-.07*detail,.17,.84);
       // Height gradients and a polished rim on service panels.
       vec2 slope=vec2(dFdx(detail),dFdy(detail));
-      normal=normalize(normal-vec3(slope,0.)*(.96*fade));
+      normal=normalize(normal-vec3(slope,0.)*(.56*fade));
       totalEmissiveRadiance+=vec3(.1,.118,.15)*length(slope)*fade;
     `;
     shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',
@@ -940,6 +983,7 @@ function syncEntities() {
     }
     if (u.cargo) u.cargo.visible = e.carry > 0;
     if (u.flame && u.file) {
+      u.flame.visible=false; // No solid exhaust cones over the projected plumes.
       u.flame.scale.x=u.flame.scale.y; u.flame.scale.y=1;
     }
     if(e.held){o.scale.x*=1.85;o.scale.z*=.56;o.rotation.y=-(e.orbA||0);}
@@ -974,10 +1018,11 @@ const seen = (x, y) => G.revealAll || G.fog.visible[fogIndex(x, y)];
 
 function syncEffects() {
   const t = G.time;
-  // missiles and plasma bolts
+  syncOrdnance();
   let n = 0;
   for (const s of G.shots) {
     if (!seen(s.x, s.y)) continue;
+    if(s.kind==="missile"||s.source==="lancer")continue;
     const o = pooled(shotPool, n++, () => new THREE.Mesh(GEO.sph, glow('#ffffff', 2)));
     const plasma = s.kind === 'plasma';
     o.material = plasma ? glow('#bb99ff', 2.2) : glow('#ffb347', 2);
@@ -1409,6 +1454,7 @@ function renderMinimap() {
 
 // called when a match ends or restarts: drop every 3D object of the old game
 function resetRender() {
+  resetOrdnance();
   conduits?.reset();
   for (const [, o] of objs) scene.remove(o); objs.clear();
   for (const [, o] of evObjs) drop(o); evObjs.clear();
@@ -1530,49 +1576,20 @@ function weaponRay(f,p,q,k) {
   flecks(q,10+w*5,k,c,7);
 }
 
-// The outer rockets of a salvo share one warhead and converge at impact.
-// Use the simulation projectile for the centerline, including homing turns.
 function drawPayload(s,arc,p,a){
-  const thorn=s.faction==='marrow', sail=s.faction==='caravan';
-  const rocket=s.kind==='missile'||arc.artillery;
-  const c=thorn?'#c6fa53':sail?'#52ffda':rocket?'#ff9935':'#b58aff';
-  const h=arc.progress, scale=clamp(p.s,.75,2.6);
-  const behind=worldToScreen(s.x-10*Math.cos(a),s.y-10*Math.sin(a),arc.height);
-  const angle=Math.atan2(p.y-behind.y,p.x-behind.x);
-  ctx.save();ctx.translate(p.x,p.y);ctx.rotate(angle);ctx.scale(scale,scale);
-  const spread=s.source==='frigate'||s.source==='cutter'?1:0;
-  for(let j=-spread;j<=spread;j++){
-    const path=v=>j*18*Math.sin(Math.PI*clamp(v,0,1));
-    const d=Math.hypot(s.tx-s.ox,s.ty-s.oy)||1;
-    let prev={x:0,y:path(h),s:1};
-    const len=Math.min(h*d,arc.artillery?78:54);
-    for(let i=1;i<=9;i++){
-      const v=i/9, x=-len*v, y=path(h+x/d)+(arc.artillery?x*.72*Math.cos(Math.PI*h):0);
-      const next={x,y,s:1};
-      if(rocket&&!thorn&&!sail&&i%2)sheet('smoke',next,4+11*v,v*.88,(1-v)*.53);
-      trail(prev,next,c,(1-v)*(rocket?3:8),.85*(1-v));
-      prev=next;
-    }
-    const tip={x:0,y:path(h),s:1};
-    halo(tip,rocket?10:20,c,.88);
-    ctx.save();ctx.translate(0,tip.y);ctx.rotate(Math.atan(j*56*Math.cos(h*Math.PI)/d));
-    ctx.globalAlpha=1;
-    if(rocket){
-      ctx.beginPath();
-      const pts=thorn?[[11,0],[-5,-4],[-2,-1],[-10,0],[-2,1],[-5,4]]:
-        [[9,0],[3,-2],[-4,-2],[-8,-4],[-7,0],[-8,4],[-4,2],[3,2]];
-      for(const [x,y] of pts)ctx.lineTo(x,y);
-      ctx.closePath();ctx.strokeStyle='#271828';ctx.lineWidth=1.2;ctx.stroke();
-      ctx.fillStyle=thorn?'#ff6853':sail?'#8dfff0':'#d5deea';ctx.fill();
-      ctx.fillStyle=c;ctx.fillRect(-6,-1,5,2);
-      ctx.fillStyle='#fff';ctx.fillRect(-11,-.75,6,1.5);
-    }else{
-      for(let n=0;n<2;n++){
-        ctx.beginPath();ctx.ellipse(0,0,11,4,G.time*7+n*1.57,0,Math.PI*2);
-        ctx.strokeStyle=n?c:'#ffffff';ctx.lineWidth=1.15;ctx.stroke();
-      }
-    }
-    ctx.restore();
+  if(s.kind==='missile'||arc.artillery){rocketFX(s,arc);return;}
+  // No graphic symbols on plasma. Its hot core is a lit mesh, with a
+  // chromatic wake and small streaks peeling away from the outer sheath.
+  const color=s.faction==='caravan'?'#44ffde':'#a776ff';
+  const at=(d,z)=>worldToScreen(s.x-d*Math.cos(a)-z*Math.sin(a),s.y-d*Math.sin(a)+z*Math.cos(a),arc.height);
+  const len=Math.min(66,Math.hypot(s.x-s.ox,s.y-s.oy));
+  const w=(5+s.splash*.05)*p.s;
+  halo(p,w*2.6,color,.76);
+  plumeFX(p,at(len,0),w*.77,color,.7);
+  ctx.save();
+  if(!reducedMotion.matches)for(let j=0;j<6;j++){
+    const k=(G.time*2.9+j/6)%1,z=Math.sin(j*7.34)*(.5+k)*7;
+    trail(at(len*k,z),at(len*k+6,z),color,p.s,.72*(1-k));
   }
   ctx.restore();
 }
@@ -1963,6 +1980,7 @@ function moveHull(o,e,t) {
   const dt=clamp(t-(state.lastTime??t),0,.12);
   const turn=e.angle-(state.yaw??e.angle);
   const roll=e.moving?clamp(Math.atan2(Math.sin(turn),Math.cos(turn))*.065/Math.max(.015,dt),-.28,.28):0;
+  updateDrive(state,e,t,dt,roll);
   o.rotation.x+=(roll-o.rotation.x)*(1-Math.exp(-dt*6));
   o.rotation.z=.022*Math.sin(phase+t*1.8);
   o.position.y+=Math.min(1.8,e.r*.13)*Math.sin(t*1.55+phase);
@@ -1983,14 +2001,15 @@ function traffic(e,p,r,t,along) {
   const color=e.def.faction==='marrow'?'#ff6337':e.def.faction==='caravan'?'#53fce1':'#83dcff';
   ctx.save();
   ctx.globalCompositeOperation='lighter';
+  if(e.kind==='unit')engineFX(e,p,r,t,along,objs.get(e.id)?.userData);
   if(wake?.length>1){
     let prev=along(-wakeOffset(e));
     for(let i=wake.length-1;i>=0;i--){
       const v=wake[i], a=1-(t-v.t)/.39;
       const q=worldToScreen(v.x,v.y,v.h);
       if(Math.hypot(q.x-prev.x,q.y-prev.y)<.24)continue;
-      trail(prev,q,color,clamp(r*.48*a,1,24),a*.16);
-      trail(prev,q,color,clamp(r*.17*a,.6,9),a*.59);prev=q;
+      trail(prev,q,color,clamp(r*.48*a,1,24),a*.095);
+      trail(prev,q,color,clamp(r*.17*a,.6,9),a*.26);prev=q;
     }
   }
   if(e.kind==='building'&&e.built&&e.powered&&!e.switchT&&r>14){
