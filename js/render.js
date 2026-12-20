@@ -545,8 +545,10 @@ async function loadModelFiles() {
             formNormals(n.geometry,living?.04:faction==='caravan'?.24:.54);
             n.material.flatShading=false;
           }
+          const feeler=living&&n.isMesh&&(n.name==='feelers'||n.parent.name==='feelers');
+          if(feeler)n.material=n.material.clone(); // paint is also shared with the rigid hull
           prepareMesh(n);
-          if(n.isMesh && (n.material.name==='paint'||n.material.name.startsWith('team')))finishSurface(n,rock,living,faction==='caravan');
+          if(n.isMesh && (n.material.name==='paint'||n.material.name.startsWith('team')))finishSurface(n,rock,living,faction==='caravan',feeler);
         });
         loadedModels[key]=file.scene;
       });
@@ -632,7 +634,12 @@ function tendrilMesh(side){
       #include <begin_vertex>
       organUV=uv;
       float u=uv.x, side=${side.toFixed(1)};
-      float beat=2.8*lashClock+side*1.7;
+      // Each arm has a distinct taper and stroke angle, including within an instance batch.
+      float phase=0.;
+      #ifdef USE_INSTANCING
+        phase=18.*(length(instanceMatrix[2].xyz)/max(.001,length(instanceMatrix[1].xyz))-1.);
+      #endif
+      float beat=3.35*lashClock+side*1.7+phase;
       float wave=beat-u*8.;
       flow=pow(.5+.5*sin(beat*1.55-14.*u),5.);
       transformed.yz*=1.+.22*flow;
@@ -666,8 +673,11 @@ function lashPose(o,e,t,screenRadius){
     const {i,side}=arm.userData,phase=e.id*2.4+i*1.94+side*.4;
     arm.visible=true;
     const length=e.r*(1.62-.19*i+.11*Math.sin(phase))*(travel?1.13:1);
-    arm.scale.set(length*(1-.17*strike),e.r,e.r);
-    arm.rotation.y=side*(.17*i+(travel?-.06:.1)+.13*Math.sin(time*2.1+phase)+.29*strike);
+    const drive=motion?(state.throttle||0):0;
+    const stroke=Math.sin(time*4.5+phase);
+    arm.scale.set(length*(1-.17*strike+.055*drive*stroke),e.r,e.r*(1-.095*i+.054*Math.cos(phase)));
+    arm.position.y=e.r*(.12-.12*i+.035*stroke);
+    arm.rotation.y=side*(.17*i+(travel?-.06:.1)+.13*Math.sin(time*2.1+phase)+.29*strike+.135*drive*stroke);
     arm.rotation.z=.12*Math.cos(time*1.8+phase);
   }
 }
@@ -704,7 +714,7 @@ function buildWarmGroup() {
   // The match assigns the surface map to .map as well, which is part of the shader key: do the same here.
   const star=makeSun(library.sun_surface_1||map); star.map=library.sun_surface_1||map;
   const variants=[addMat(map,.3), glow('#bb99ff',2.2),glow('#ffb347',2),makeShield(),
-    star,makeSun(library.sun_surface_1||map),new THREE.MeshStandardMaterial({map}),fog,flat,
+    star,prominence(),makeSun(library.sun_surface_1||map),new THREE.MeshStandardMaterial({map}),fog,flat,
     new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false}),
     new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false,side:THREE.DoubleSide}),
     new THREE.MeshBasicMaterial({map,transparent:true,blending:THREE.AdditiveBlending,toneMapped:false}),
@@ -794,14 +804,59 @@ void main(){
   vec4 mv=modelViewMatrix*vec4(position,1.);pos=position;coords=uv;
   viewDir=-mv.xyz;norm=normalMatrix*normal;gl_Position=projectionMatrix*mv;
 }`;
-function makeSun(tex){
-  return new THREE.ShaderMaterial({uniforms:{surface:{value:tex},time:artClock},vertexShader:sphereVS,
-    fragmentShader:`varying vec2 coords; varying vec3 viewDir,norm; uniform sampler2D surface;uniform float time;
-    void main(){vec2 uv=coords;
-      uv+=.003*sin(uv.yx*110.+time*1.5)+.004*cos(uv.yx*41.-time);
-      vec3 c=texture2D(surface,uv).rgb;
-      float edge=pow(1.-abs(dot(normalize(viewDir),normalize(norm))),2.);
-      gl_FragColor=vec4(c*(1.85+.16*sin(time*3.+uv.y*26.))+edge*vec3(1.,.48,.1),1.);
+// Share a mipmapped, tileable turbulence field with the distant sky.
+let solarNoise;
+function starUniforms(hue,seed){
+  return {gas:{value:solarNoise??=cloudNoise()},time:marrowClock,
+    phase:{value:seed*.177},tint:{value:new THREE.Color().setHSL(hue/360,.98,.53)}};
+}
+function makeSun(tex,hue=44,seed=0){
+  return new THREE.ShaderMaterial({uniforms:{surface:{value:tex},...starUniforms(hue,seed)},vertexShader:sphereVS,
+    fragmentShader:`varying vec2 coords; varying vec3 viewDir,norm,pos;
+    uniform sampler2D surface,gas;uniform float time,phase;uniform vec3 tint;
+    void main(){
+      vec3 n=normalize(pos);
+      float t=time*.011;
+      // Two oblique projections avoid pinching at the poles and a wrapping longitude seam.
+      vec2 p=n.xy+.41*n.z+phase,q=n.zy-.53*n.x-phase;
+      vec2 drift=texture2D(gas,p*.41+t).rg-.5;
+      vec2 curl=texture2D(gas,q*.85+drift*.42-t).gr-.5;
+      vec2 plasma=texture2D(gas,p*1.7+drift*.38+curl*.26+t).rg;
+      float fleck=texture2D(gas,q*6.8+plasma*.39-t*2.).r;
+      float field=plasma.r+.52*curl.x+.37*drift.y+.31*(fleck-.5);
+      float filament=1.-smoothstep(.008,.055+fwidth(field),abs(field-.61));
+      float mu=clamp(dot(normalize(viewDir),normalize(norm)),0.,1.);
+      vec3 base=texture2D(surface,coords).rgb;
+      vec3 hot=mix(tint,vec3(1.),.62);
+      vec3 c=mix(base,tint,.42)*(.36+1.14*smoothstep(.17,.78,field));
+      c+=hot*(.54*filament*plasma.g+1.65*smoothstep(.65,.98,field));
+      c*=.63+.54*sqrt(mu);
+      gl_FragColor=vec4(c+hot*1.35*pow(1.-mu,5.),1.);
+    }`});
+}
+function prominence(hue=44,seed=0){
+  return new THREE.ShaderMaterial({uniforms:starUniforms(hue,seed),
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    vertexShader:`varying vec2 p;
+    void main(){
+      p=position.xy;
+      vec4 center=modelViewMatrix[3];
+      center.xy+=p*length(modelViewMatrix[0].xyz);
+      gl_Position=projectionMatrix*center;
+    }`,
+    fragmentShader:`varying vec2 p;uniform sampler2D gas;uniform vec3 tint;uniform float phase,time;
+    void main(){
+      float r=length(p),h=max(0.,r-1.);
+      if(r<.98||r>1.47)discard;
+      vec2 dir=p/r;
+      vec2 noise=texture2D(gas,dir*.72+phase+h*.35-time*.019).rg;
+      float ray=texture2D(gas,dir*4.+noise*.24-time*.032).r;
+      float a=atan(p.y,p.x)*1.9098593+phase+time*.036;
+      float wave=.5+.5*sin(floor(a)*31.4159265/6.+phase+time*.68);
+      float arc=length(vec2((fract(a)-.5)*.54,h+.035))-.226*wave+.046*(noise.r-.5);
+      float loop=exp(-abs(arc)*74.)*wave*wave*(.3+ray)*smoothstep(.0,.04,h);
+      float fire=exp(-h*(12.+24.*noise.g))*(.22+2.*ray*ray);
+      gl_FragColor=vec4((tint+.24)*(fire+loop*1.9),1.);
     }`});
 }
 // The high orbit layer has no collision, light sources, minimap markers or simulation entities.
@@ -813,7 +868,7 @@ function createHorizon() {
   const drift = { value:0 }, world = { value:new THREE.Vector3(.8,.78,.1) };
   const uniforms = {
     dims, eye, drift, world, mist:{value:library.veil}, globe:{value:library.planet_1},
-    turbulence:{value:cloudNoise()},phase:{value:new THREE.Vector2()},sector:{value:0},
+    turbulence:{value:solarNoise??=cloudNoise()},phase:{value:new THREE.Vector2()},sector:{value:0},
     shade:{value:new THREE.Color()},lit:{value:new THREE.Color()}, mirrored:{value:0}, zoom:{value:1}
   };
   seedSky=createDeepSky(uniforms);
@@ -956,21 +1011,25 @@ function upgradeSpace(){
   for(const body of spaceGroup.children){
     if(body.children.length){
       const ball=body.children[0], map=ball.material.map;
-      ball.material.dispose();ball.material=makeSun(map);ball.material.map=map;
+
       const star=G.suns.find(s=>s.x===body.position.x && s.y===body.position.z);
-      if(star)for(const corona of body.children.slice(1))corona.material.color.setHSL(star.hue/360,.9,.54);
+      if(!star)continue;
+      ball.material.dispose();ball.material=makeSun(map,star.hue,star.seed);ball.material.map=map;
+      for(const corona of body.children.slice(1))corona.material.color.setHSL(star.hue/360,.9,.54);
+      const rim=new THREE.Mesh(new THREE.PlaneGeometry(3,3),prominence(star.hue,star.seed));
+      rim.scale.setScalar(star.r);rim.renderOrder=4;body.add(rim);
     }
   }
 }
 
 // Local shading for the existing PBR meshes. Derivatives remove subpixel detail at strategic zoom.
 const marrowClock={value:0};
-function finishSurface(mesh, rock, living, caravan) {
+function finishSurface(mesh, rock, living, caravan, feeler=false) {
   const mat=mesh.material;
   if(!rock)mat.userData.coating=true;
   mat.roughness=rock ? .87 : living ? .37 : caravan ? .27 : .34;
   mat.metalness=rock ? .16 : living ? .05 : caravan ? .35 : .48;
-  mat.customProgramCacheKey=()=>rock?'mineral':living?'shell':caravan?'nacre':'alloy';
+  mat.customProgramCacheKey=()=>rock?'mineral':feeler?'feelers':living?'shell':caravan?'nacre':'alloy';
   {
     const g=mesh.geometry;
     if(!g.attributes.normal)g.computeVertexNormals();
@@ -999,11 +1058,28 @@ function finishSurface(mesh, rock, living, caravan) {
       }
     `+shader.fragmentShader;
     const surface=rock?`
-      float detail=ridges(localPos*6.)+.46*ridges(localPos*16.)+.2*ridges(localPos*32.);
-      float seam=smoothstep(.03,.12,abs(detail-.76));
-      diffuseColor.rgb*=max(.27,.24+detail*.94)*(.62+.38*seam);
-      vec3 fine=vec3(dFdx(detail),dFdy(detail),0.);
-      normal=normalize(normal-.68*fine);
+      // Object-space strata and impact bowls, filtered as the camera pulls away.
+      float footprint=length(fwidth(localPos));
+      float closeUp=1.-smoothstep(.035,.16,footprint);
+      float bed=ridges(localPos*3.8);
+      float grit=ridges(localPos*14.+bed);
+      float grain=mix(.5,ridges(localPos*48.),1.-smoothstep(.01,.046,footprint));
+      float fault=abs(bed+.26*grit-.63);
+      float crack=(1.-smoothstep(.006,.033+footprint*.22,fault))*closeUp;
+      float band=.5+.5*sin(localPos.y*32.+bed*13.+grit*3.);
+      vec3 cell=localPos*3.6;
+      vec3 center=vec3(grainHash(floor(cell)),grainHash(floor(cell)+4.),grainHash(floor(cell)-7.));
+      float dist=length(fract(cell)-.32-.36*center)+.045*(grit-.5);
+      float bowl=(1.-smoothstep(.08,.235,dist))*closeUp;
+      float lip=(1.-smoothstep(.005,.058,abs(dist-.225)))*closeUp;
+      float relief=.42*bed+.22*grit+.13*grain+.05*band*closeUp-.15*crack-.21*bowl+.094*lip;
+      vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
+      vec3 u=cross(dy,normal),v=cross(normal,dx);
+      vec3 slope=u*dFdx(relief)+v*dFdy(relief);
+      normal=normalize(normal-1.65*slope*inversesqrt(max(1.e-12,max(dot(u,u),dot(v,v)))));
+      diffuseColor.rgb*=mix(vec3(.68,.74,.84),vec3(1.32,1.16,.98),bed);
+      diffuseColor.rgb*=max(.21,.36+1.48*relief-.32*crack-.22*bowl+.27*lip);
+      roughnessFactor=clamp(.97-.31*grain-.14*lip,.47,1.);
     `:living?`
       // Wet elastic tissue, darker branching seams and drier mineral teeth.
       float tissue=ridges(localPos*6.);
@@ -1089,6 +1165,15 @@ function finishSurface(mesh, rock, living, caravan) {
         float edgeLight=pow(1.-max(0.,dot(normal,normalize(vViewPosition))),3.);
         outgoingLight+=vec3(.082,.155,.27)*edgeLight*(.61+.39*normal.y);
         #include <output_fragment>`);
+    if(feeler){
+      shader.vertexShader='uniform float simTime;\n'+shader.vertexShader.replace('localPos=position;',`
+        localPos=position;
+        float flex=smoothstep(.015,.54,-position.x);
+        float beat=simTime*3.7+position.z*8.+position.x*10.;
+        transformed.y+=.079*flex*sin(beat);
+        transformed.z+=.106*flex*cos(beat*.86+position.y*2.);
+      `);
+    }
     if(!rock)coatShader(shader,living?'marrow':caravan?'caravan':'charter');
   };
 }
@@ -1263,10 +1348,11 @@ const rockPose = typeof THREE !== 'undefined' ? new THREE.Object3D() : null;
 // Fractured blue-grey stone with no luminous mineral deposits.
 function basaltModel(key){
   const phase=Number(key.slice(-1))*2.38;
-  const g=new THREE.IcosahedronGeometry(1,3),v=g.attributes.position;
+  const g=new THREE.IcosahedronGeometry(1,5),v=g.attributes.position;
   for(let i=0;i<v.count;i++){
     const x=v.getX(i),y=v.getY(i),z=v.getZ(i);
-    const scale=.92+.095*Math.sin(4*x+phase)*Math.sin(5*z-3*y)+.081*Math.cos(6*y+3*z+phase);
+    const chips=.035*Math.sin(13*x+phase)*Math.cos(11*y+6*z)+.022*Math.sin(19*z-7*x+phase);
+    const scale=.92+chips+.095*Math.sin(4*x+phase)*Math.sin(5*z-3*y)+.081*Math.cos(6*y+3*z+phase);
     v.setXYZ(i,x*scale,.82*y*scale,z*scale*(.93+.08*Math.cos(phase)));
   }
   g.computeVertexNormals();
@@ -1389,7 +1475,7 @@ function syncEntities() {
     const u = o.userData, t = G.time;
     o.position.set(e.x, e.def.ambush && e.braced ? 4 : flyH(e), e.y);
     if (e.def.ambush) o.scale.y = e.braced ? 0.35 : 1;                                       // a burrowed Lurk lies flat
-    if (e.kind === 'unit') { o.rotation.y = -e.angle; if (u.flame) { u.flame.visible = e.moving; u.flame.scale.y = (u.flameBase || (u.flameBase = u.flame.scale.y)) * (0.85 + 0.25 * Math.sin(t * 40 + e.id)) * (e.hasteUntil > t ? 1.8 : 1); } }
+    if (e.kind === 'unit') { o.rotation.y = -e.angle; if (u.flame) { u.flame.visible = e.moving && e.def.faction!=='marrow'; u.flame.scale.y = (u.flameBase || (u.flameBase = u.flame.scale.y)) * (0.85 + 0.25 * Math.sin(t * 40 + e.id)) * (e.hasteUntil > t ? 1.8 : 1); } }
     else if (e.kind === 'building') {
       o.scale.y = e.built ? 1 : 0.12 + 0.88 * e.progress;                                    // stations rise as they are built
       if (u.head) u.head.rotation.y = -e.angle;
@@ -2279,9 +2365,9 @@ function drawDetails(vis){
       ctx.restore();
     }
     if(e.kind==='unit'){
-      if(e.moving){
+      if(e.moving&&e.def.faction!=='marrow'){
         const fast=e.hasteUntil>t,frost=e.slowUntil>t;
-        const c=frost||fast?'#91eaff':e.def.faction==='marrow'?'#fb553b':e.def.faction==='caravan'?'#57ffdb':'#80dfff';
+        const c=frost||fast?'#91eaff':e.def.faction==='caravan'?'#57ffdb':'#80dfff';
         const q=along(-wakeOffset(e));halo(q,clamp(r*.68,4,34),c,.58);
         if(fast||frost)for(let i=-1;i<=1;i++)trail(along(-e.r,i*e.r*.42),along(-e.r-(fast?86:38)*(1+i*.14),i*e.r*.52),c,1+i%2*.4,.54);
       }
@@ -2366,15 +2452,6 @@ function drawDetails(vis){
     if(b.r===UNITS.worldeater.deathBlast.r){halo(worldToScreen(b.x,b.y,15),b.r*.42*p.s,'#ffb1ec',k);continue;}
     const c=stone?'#ff5ca9':'#ffa14c';
     trail(p,path(Math.max(0,k-.14)),c,5,.47);trail(p,path(Math.max(0,k-.08)),'#fff3df',2,.9);halo(p,34*p.s,c,.87);
-  }
-  for(const s of G.suns){
-    const p=worldToScreen(s.x,s.y,20);if(!p.s)continue;
-    const phase=(t*.28+s.seed*.01)%1;
-    if(phase<.58){
-      const a=t*.28+s.seed,rr=p.s*s.r*.96;
-      ctx.save();ctx.translate(p.x,p.y);ctx.rotate(a);ctx.strokeStyle='#fff2ac';ctx.globalAlpha=Math.sin(phase/.58*Math.PI);ctx.lineWidth=2;
-      ctx.beginPath();ctx.moveTo(.94*rr,-rr*.24);ctx.bezierCurveTo(1.7*rr,-.62*rr,1.32*rr,.6*rr,.92*rr,.24*rr);ctx.stroke();ctx.restore();
-    }
   }
   for(const c of G.clouds){
     const p=worldToScreen(c.x,c.y),r=c.r*p.s;
@@ -2495,7 +2572,7 @@ function moveHull(o,e,t) {
   o.rotation.z=.022*Math.sin(phase+t*1.8);
   o.position.y+=Math.min(1.8,e.r*.13)*Math.sin(t*1.55+phase);
   state.lastTime=t;state.yaw=e.angle;
-  if(!e.moving&&!state.wake)return;
+  if(e.def.faction==='marrow'||(!e.moving&&!state.wake))return;
   const wake=state.wake||(state.wake=[]), last=wake[wake.length-1];
   if(last && Math.hypot(last.x-e.x,last.y-e.y)>e.r*2+65)wake.length=0;
   if(e.moving&&(!last||t-last.t>.036)){
@@ -2510,7 +2587,7 @@ function moveHull(o,e,t) {
 // Wakes: every ship's segments are gathered first and drawn as a few strokes, one per colour, layer (wide glow or
 // bright core), brightness step and width step, instead of two strokes per segment (thousands in a battle).
 // Medium keeps the newest few segments, Low draws none.
-const WAKE_COLORS=['#83dcff','#53fce1','#ff6337'], wakeBins=new Map(), wakeA={x:0,y:0,s:1}, wakeB={x:0,y:0,s:1};
+const WAKE_COLORS=['#83dcff','#53fce1'], wakeBins=new Map(), wakeA={x:0,y:0,s:1}, wakeB={x:0,y:0,s:1};
 function wakeBin(color,layer,a8,w4){
   const key=((color*2+layer)*9+a8)*128+w4;
   let bin=wakeBins.get(key); if(!bin)wakeBins.set(key,bin=[]);
@@ -2520,12 +2597,12 @@ function drawWakes(vis,t){
   if(reducedMotion.matches||!Q.fx)return;
   let any=false;
   for(const e of vis){
-    if(e.kind!=='unit')continue;
+    if(e.kind!=='unit'||e.def.faction==='marrow')continue;
     const wake=objs.get(e.id)?.userData.wake;
     if(!wake||wake.length<2)continue;
     const h=flyH(e), p=projectTo(wakeA,e.x,e.y,h), r=p.s*e.r;
     if(r<6)continue;
-    const color=e.def.faction==='marrow'?2:e.def.faction==='caravan'?1:0, d=wakeOffset(e), dir=e.angle||0;
+    const color=e.def.faction==='caravan'?1:0, d=wakeOffset(e), dir=e.angle||0;
     let prev=projectTo(wakeA,e.x-Math.cos(dir)*d,e.y-Math.sin(dir)*d,h), next=wakeB;
     for(let i=wake.length-1,first=Q.fx<2?Math.max(0,wake.length-6):0;i>=first;i--){
       const v=wake[i], a=1-(t-v.t)/.39;

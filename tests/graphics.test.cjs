@@ -55,3 +55,27 @@ test('settings have one control each and every quality preset sets every effect 
     assert.ok(q.scale>0&&q.scale<=1);
   });
 });
+
+test('Marrow swim with individually posed lashes and never leave engine wakes',()=>{
+  const render=read('js/render.js').toString();
+  const env=vm.createContext({THREE,reducedMotion:{matches:false},clamp:(x,lo,hi)=>Math.min(hi,Math.max(lo,x))});
+  vm.runInContext(read('js/propulsion.js').toString()+
+    render.slice(render.indexOf('const tendrilMeshes'),render.indexOf('function buildWarmGroup'))+
+    render.slice(render.indexOf('function moveHull'),render.indexOf('// Wakes, station')),env);
+  for(const [r,supreme,count] of [[8,false,4],[18,false,6],[52,true,8]]){
+    const mesh=new THREE.Group(), e={id:3,r,def:{faction:'marrow',supreme},angle:0,moving:true};
+    function pose(t){
+      env.moveHull(mesh,e,t);
+      env.lashPose(mesh,e,t,50);
+      return Array.from(mesh.userData.lashes,a=>a.rotation.y);
+    }
+    const first=pose(1),second=pose(1.25);
+    assert.equal(new Set(first).size,count);
+    assert.ok(second.every((v,i)=>Number.isFinite(v)&&v!==first[i]));
+    assert.equal(mesh.userData.wake,undefined);
+    env.engineFX(e,{s:1},50,1,()=>assert.fail('no exhaust'),mesh.userData);
+    env.reducedMotion.matches=true;
+    assert.deepEqual(pose(2),pose(3));
+    env.reducedMotion.matches=false;
+  }
+});

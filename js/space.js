@@ -158,7 +158,7 @@ function buildSpace() {
   // 6. suns
   for (const s of G.suns) {
     const sg = new THREE.Group(); sg.position.set(s.x, 20, s.y);
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(s.r, 40, 28), new THREE.MeshBasicMaterial({ map: sunSurfaceTex(s.hue, s.seed), toneMapped: false }));
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(s.r, 80, 56), new THREE.MeshBasicMaterial({ map: sunSurfaceTex(s.hue, s.seed), toneMapped: false }));
     sg.add(ball); spaceAnim.push({ o: ball, kind: 'spin', rate: 0.05 });
     for (let i = 0; i < 2; i++) {
       const c = flat(SUN.corona * (i ? 5.2 : 3.6), SUN.corona * (i ? 5.2 : 3.6), addMat(glowTex(s.hue, i ? 22 : 12, s.seed + i), i ? 0.55 : 0.9));

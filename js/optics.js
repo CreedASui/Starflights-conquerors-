@@ -171,7 +171,7 @@ function collectOptics(u){
   for(const [id,o] of objs){
     if(u.count.value>=10)return;
     if(!o.visible||!(o.userData.throttle>.12))continue;
-    const e=getEnt(id);if(!e)continue;
+    const e=getEnt(id);if(!e||e.def.faction==='marrow')continue;
     const d=wakeOffset(e)+e.r*.76;
     const p=worldToScreen(e.x-d*Math.cos(e.angle),e.y-d*Math.sin(e.angle),flyH(e));
     add(p,e.r*p.s*.72,e.def.faction==='caravan'?3.4:2.3);
