@@ -887,6 +887,7 @@ function syncEntities() {
       if (loadedModels[variant(e)]) o = useModelFile(e);
       else o = buildModel(e);
       o.userData.type = e.type;
+      if (e.kind === 'unit') o.rotation.order = 'YXZ';   // heading first, so rotation.x banks about the ship's own length (moveHull)
       scene.add(o); objs.set(e.id, o);
     }
     o.visible = true;

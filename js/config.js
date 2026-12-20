@@ -610,8 +610,9 @@ const MODEL_SCALE = {
   tug: 1.25, windjammer: 1.95, sower: 1.9, harpooner: 1.95,
   grub: 1.3, mite: 1.25, fuse: 1.25, lurk: 1.15, larva: 1.35, worldeater: 1.3,
   ark_p: 2, hauler_p: 1.95, foundry_p: 1.85, chartroom_p: 1.95, gunraft_p: 1.8, veil_p: 2.15, sunsail_p: 1.95,
+  market_p: 1.9, corsair_p: 1.9, tender_p: 1.9, tempest_p: 1.9, driftmine: 1.4,
   // stations
-  aegis: 1.45, solar: 1.4, ark: 1.55, gunraft: 1.45, sunsail: 1.4, bore: 1.41, spine: 1.45, sunroot: 1.45,
+  aegis: 1.45, solar: 1.4, ark: 1.2, gunraft: 1.45, sunsail: 1.1, bore: 1.41, spine: 1.45, sunroot: 1.45,
   command: 1.15, chartroom: 1.2, veil: 1.15, heartrock: 1.38, cradle: 1.42, carapace: 1.36, deepvein: 1.39, hatchery: 1.36,
   // rocks and wrecks (anything not listed is drawn at 1)
   ore: 1.25, crystal: 1.35, hulk: 1.2,

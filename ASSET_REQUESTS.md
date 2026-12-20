@@ -152,10 +152,12 @@ that file; replace the function body with a texture load, keeping the code versi
 | D5 | `assets/textures/sun_surface_1.jpg` to `_4.jpg` | 1024 x 512, wraps left to right | Boiling star surface with granulation and a few bright flares, no dark background. Four colours: yellow, orange, red, blue-white | `sunSurfaceTex()` |
 | D6 | `assets/textures/sun_corona.png` | 1024, transparent | Soft round corona with fine irregular rays, white centre, fully transparent edge | `glowTex()` |
 | D7 | `assets/textures/planet_1.jpg` to `planet_8.jpg` | 1024 x 512, wraps left to right | Planet surface maps: four gas giants with bands and storms, four rocky worlds (ice, desert, ocean, lava) | `planetTex()` |
-| D8 | `assets/textures/planet_ring.png` | 1024, transparent | Top-down planetary ring: many thin concentric bands with gaps, empty centre | `ringTex()` |
 | D9 | `assets/textures/dust_1.png` to `dust_3.png` | 1024, transparent | Top-down brown-grey dust cloud, wispy, soft edges | `dustTex()` |
-| D10 | `assets/textures/galaxy.png` | 1024, transparent | Distant spiral galaxy seen at a slight angle, bright core, faint blue arms | `galaxyTex()` |
-| D11 | `assets/textures/nebula_1.png` to `nebula_6.png` | 1024, transparent | Wispy emission nebulae with filaments and dark lanes, each in two related colours, transparent edges | `cloudTex()` |
+
+Not shipped any more (rows D8, D10 and D11 are gone): `planet_ring.png`, `galaxy.png` and `nebula_1.png` to `nebula_6.png`.
+Over http the deep-field sky in `js/render.js` (`assets/textures/veil.webp` plus the planet maps) replaced the ring,
+galaxy and nebula billboards, so nothing loaded those files and they were deleted. From disk the code-drawn
+`galaxyTex()` and `cloudTex()` in `js/space.js` still paint the backdrop.
 
 Also wanted here: a shader for the sun (animated surface, flickering corona, occasional prominence arcs) and an
 atmosphere rim shader for planets. Hook: section 4 and section 6 of `buildSpace()`.
@@ -164,16 +166,16 @@ atmosphere rim shader for planets. Hook: section 4 and section 6 of `buildSpace(
 
 | # | File | Size | Generate |
 | --- | --- | --- | --- |
-| E1 | `assets/textures/skybox_px.jpg`, `_nx`, `_py`, `_ny`, `_pz`, `_nz` | 2048 each | Seamless deep-space cube map. Dense small stars, one soft blue-violet nebula, one distant galaxy. Dark overall: average brightness under 12% so ships stay readable. No planets, no sun |
-| E2 | `assets/textures/nebula_1.png` to `nebula_4.png` | 1024, transparent | Soft cloud sprites in four colours (blue, magenta, teal, amber), fading to fully transparent at the edges |
 | E3 | `assets/textures/glow.png` | 256, transparent | Round soft glow, white centre fading to transparent. Used for engines, shots and lights |
 | E4 | `assets/textures/smoke.png` | 512, transparent | 4 x 4 sheet of smoke puff frames |
 | E5 | `assets/textures/explosion.png` | 1024, transparent | 8 x 8 sheet, 64 frames of a fireball expanding and fading, no ground shadow |
 | E6 | `assets/textures/shield_hex.png` | 512, tileable | White hexagon grid lines on transparent, for the shield dome |
 | E7 | `assets/textures/accretion.png` | 1024, transparent | Top-down black hole accretion disc, orange-white inner edge to purple outer edge, empty black centre |
 
-How these are wired (all in `js/render.js`): the sky (E1) is loaded by `loadSky()` after the menu opens and replaces the
-plain background colour when it arrives. The other textures are listed in `loadModelFiles()` and handed to the
+Rows E1 (the `skybox_*.jpg` cube map) and E2 (the first nebula sprites) are gone: the deep-field sky
+(`assets/textures/veil.webp`) replaced them, nothing loaded the files, and they were deleted.
+
+How these are wired (all in `js/render.js`): the textures are listed in `loadModelFiles()` and handed to the
 backdrop builders in `js/space.js` through `spaceTexture()`; the smoke and explosion sheets are drawn on the 2D
 overlay by `sheet()`. Every one keeps its code-drawn fallback when a file is missing, because the page must still
 work when opened straight from disk.
@@ -181,8 +183,8 @@ work when opened straight from disk.
 Rules for any transparent PNG: save it as **32-bit RGBA** (not a palette / indexed PNG, which bands the soft edges),
 and make the alpha fall to exactly 0 before the border of the image (for a sheet: before the border of every cell),
 or the square outline of the sprite shows in game. `shield_hex.png` is the one exception: it tiles.
-The delivered clouds (`nebula_*`, `dust_*`, `galaxy`) are stored at 512 and the corona at 768: they are soft shapes, and the
-smaller size saves video memory. Textures drawn with additive blending (nebulae, galaxy, glow, corona, accretion disc)
+The delivered dust clouds (`dust_*`) are stored at 512 and the corona at 768: they are soft shapes, and the
+smaller size saves video memory. Textures drawn with additive blending (glow, corona, accretion disc)
 also fade their colour to black toward the edge, which hides the last faint alpha step.
 
 ## F. Lighting

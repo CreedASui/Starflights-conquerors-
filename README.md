@@ -44,9 +44,10 @@ You win when every rival has no stations left. You lose when you have none.
 Open **Research** or press **Tab**. The simulation pauses while you inspect the tree. Choose a station and unlock its blueprint with research points (RP). You still need ore and sometimes crystal to construct it. Research lasts for this match, even if you lose a lab.
 
 * An active headquarters earns 0.2 RP per second. A Research Lab, Chartroom or Deepvein earns 1 RP per second, rising to 1.5 with a link.
-* Each violet research asteroid gives 0.8 RP per second to the only player with an active station within 225. Additional stations at the same site do not multiply this income. Rival stations contest the site until one side loses control. The Marrow can grow a station in a neighboring ordinary rock.
+* Each violet research asteroid gives 0.8 RP per second to the only player with an active station within 225. Additional stations at the same site do not multiply this income. Rival stations contest the site until one side loses control. The Marrow claim a site by growing a station in a neighboring ordinary rock; Bores only eat their rock and never claim or contest one, so every faction has to place a station on purpose.
 * Friendly stations within 360 automatically connect and produce units 10% faster. Power failures, packing up and destruction can sever links. The Charter still needs power fields.
-* Unlock either first station for 40 RP, then its successor for 95 RP. Completing both paths opens a 160 RP network upgrade that raises the linked production bonus to 25%.
+* Unlock either first station for 150 RP, then its successor for 350 RP. Completing both paths opens a 700 RP network upgrade that raises the linked production bonus to 25%. The whole tree costs 1700 RP, about a quarter of an hour of play with one lab and the home research asteroid; once it is complete, research income stops.
+* The income stations (Ore Forge, Drift Market, Sap Gland) are limited to one per headquarters you own (Command Station, Ark, Heartrock), counting ones on order. If you lose a headquarters the extra stations stay, but only the oldest linked ones, one per remaining headquarters, pay out.
 
 | Faction | Industry | Defense | How to build |
 | --- | --- | --- | --- |
@@ -185,7 +186,7 @@ All of these numbers are in `DIFFICULTY` in `js/config.js`.
 | `js/research.js` | Blueprint purchases, connected bases, research income and station effects |
 | `js/conduits.js` | Instanced station links, placement preview and research asteroid markers |
 | `js/research-ui.js` | Research HUD and tech tree |
-| `tests/research.test.cjs` | Run with `node tests/research.test.cjs` from the project root |
+| `tests/research.test.cjs`, `tests/marrow.test.cjs` | Rules and station-link tests: `npm test`, or `node tests/research.test.cjs` from the project root |
 | `js/models.js` | Built-in 3D models, one builder per unit and station type (used from disk, or when a model file is missing) |
 | `js/space.js` | Backdrop (nebulae, planets, galaxy, stars), suns and dust clouds |
 | `js/render.js` | three.js scene, asset loading, camera, lighting, bloom, effects, fog, HUD overlay, minimap |

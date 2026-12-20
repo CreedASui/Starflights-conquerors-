@@ -261,6 +261,7 @@ function updatePower() {
 function placeError(btype, x, y, pid, self) {   // self: the builder being ordered, whose own pending site does not count
   const d = BUILDINGS[btype];
   if (d.tech && !G.players[pid].tech.has(d.tech)) return 'Research ' + d.name + ' first';
+  const capErr = incomeError(pid, btype, self); if (capErr) return capErr;
   const claimed = (px, py, rr) => G.ents.some(e => e.kind === 'unit' && e !== self && !e.dead && e.order && e.order.type === 'build' &&
     Math.hypot(e.order.x - px, e.order.y - py) < rr + BUILDINGS[e.order.btype].radius);
   if (d.needsHost) {
@@ -344,6 +345,7 @@ function cmdTrain(b, utype) {
   const d = UNITS[utype], p = G.players[b.owner], n = d.count || 1;
   if (!b.def.produces?.includes(utype)) return 'Cannot train that here';
   if (d.deploysTo && BUILDINGS[d.deploysTo].tech && !p.tech.has(d.deploysTo)) return 'Research ' + BUILDINGS[d.deploysTo].name + ' first';
+  if (d.deploysTo) { const capErr = incomeError(b.owner, d.deploysTo); if (capErr) return capErr; }
   if (!b.built) return 'Still under construction';
   if (b.switchT > 0) return 'Busy';
   if (!b.powered) return 'No power: build a Reactor nearby';
@@ -400,6 +402,7 @@ function cmdAbility(ents, key, target) {
           const m = e.def.radius + 20;
           if (!roomFor(e.def.deploysTo, e.x, e.y) || e.x < m || e.y < m || e.x > G.size - m || e.y > G.size - m) { err = 'No room to anchor here'; continue; }
           const sunErr = sunError(e.def.deploysTo, e.x, e.y, e); if (sunErr) { err = sunErr; continue; }
+          const capErr = incomeError(e.owner, e.def.deploysTo, e); if (capErr) { err = capErr; continue; }
           setOrder(e, null); e.switchT = A.anchorTime;
         } else {
           while (e.queue.length) cmdCancelLast(e);
@@ -468,7 +471,7 @@ function finishSwitch(e) {
   else if (kind === 'anchor') {
     if (e.kind === 'unit') {
       if (!roomFor(e.def.deploysTo, e.x, e.y)) { if (e.owner === G.human) say('No room to anchor here'); return; }
-      const sunErr = sunError(e.def.deploysTo, e.x, e.y, e); if (sunErr) { if (e.owner === G.human) say(sunErr); return; }
+      const sunErr = sunError(e.def.deploysTo, e.x, e.y, e) || incomeError(e.owner, e.def.deploysTo, e); if (sunErr) { if (e.owner === G.human) say(sunErr); return; }
       morph(e, 'building', e.def.deploysTo);
       if (e.owner === G.human) say(e.def.name + ' anchored');
     } else morph(e, 'unit', e.def.packsTo);
@@ -823,7 +826,8 @@ function updateUnit(u, dt) {
       const bd = BUILDINGS[o.btype], p = G.players[u.owner];
       if (o.host) {                                // Marrow: burrow into the asteroid
         const a = getEnt(o.host);
-        if (!a || !canHost(a) || (bd.needsSun && sunError(o.btype, a.x, a.y, u))) { u.order = null; pay(p, bd.cost, -1); if (u.owner === G.human) say('That asteroid is no longer free'); break; }
+        const capErr = incomeError(u.owner, o.btype, u);
+        if (capErr || !a || !canHost(a) || (bd.needsSun && sunError(o.btype, a.x, a.y, u))) { u.order = null; pay(p, bd.cost, -1); if (u.owner === G.human) say(capErr || 'That asteroid is no longer free'); break; }
         if (moveTo(u, a.x, a.y, dt, a.r + u.r + 8, a.id)) {
           const b = spawn('building', o.btype, u.owner, a.x, a.y);
           b.hp = b.maxHp * 0.1; b.host = a.id; a.host = b.id;
@@ -834,13 +838,14 @@ function updateUnit(u, dt) {
       }
       if (moveTo(u, o.x, o.y, dt, bd.radius + u.r + 12)) {
         u.order = null;                            // (cost already paid when the order was given)
-        if (roomFor(o.btype, o.x, o.y) && (!bd.needsField || fieldAt(u.owner, o.x, o.y)) && !sunError(o.btype, o.x, o.y, u)) {
+        const capErr = incomeError(u.owner, o.btype, u);
+        if (!capErr && roomFor(o.btype, o.x, o.y) && (!bd.needsField || fieldAt(u.owner, o.x, o.y)) && !sunError(o.btype, o.x, o.y, u)) {
           const b = spawn('building', o.btype, u.owner, o.x, o.y);
           b.hp = b.maxHp * 0.1;
           addFx('ring', o.x, o.y, { size: bd.radius, life: 0.6, color: p.color });
         } else {
           pay(p, bd.cost, -1);
-          if (u.owner === G.human) say('Construction site is blocked');
+          if (u.owner === G.human) say(capErr || 'Construction site is blocked');
         }
       }
       break;

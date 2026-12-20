@@ -253,7 +253,7 @@ function updateHUD() {
     }
     const notes = [];
     if (mine(e) && stationOnline(e)) {
-      notes.push(e.linked ? '<span style="color:#82f5d5">Linked' + (e.def.produces ? ' · +' + Math.round(productionBonus(p)*100) + '% production' : '') + '</span>' : 'No link · place another station within 360');
+      notes.push(e.linked ? '<span style="color:#82f5d5">Linked' + (e.def.produces ? ' · +' + Math.round(productionBonus(p)*100) + '% production' : '') + '</span>' : 'No link within ' + LINK_RANGE);
       if (e.researchRate) notes.push('+' + e.researchRate + ' RP/s');
       if (e.def.income && !e.linked) notes.push('Income paused');
     }
@@ -277,7 +277,14 @@ function updateHUD() {
     if (e.kind === 'unit' && e.carry) html += `<div>Cargo: ${e.carry} ${e.carryType}</div>`;
     if (e.kind === 'building' && mine(e)) {
       if (!e.built) html += `<div>Under construction ${Math.floor(e.progress * 100)}%</div>`;
-      else if (e.queue.length) html += `<div>Building: ${e.queue.map((q, i) => UNITS[q].name + (i ? '' : ' ' + Math.floor(e.prodT / UNITS[q].buildTime * 100) + '%')).join(', ')}</div>`;
+      else if (e.queue.length) {
+        // one short line: the ship on the slip, then the rest of the queue counted by type (same names as the buttons)
+        const nm = q => UNITS[q].deploysTo ? BUILDINGS[UNITS[q].deploysTo].name : UNITS[q].name, rest = {};
+        for (const q of e.queue.slice(1)) rest[nm(q)] = (rest[nm(q)] || 0) + 1;
+        const kinds = Object.keys(rest), same = kinds.length === 1 && kinds[0] === nm(e.queue[0]);
+        const next = same ? rest[kinds[0]] + ' more' : kinds.map(n => (rest[n] > 1 ? rest[n] + ' × ' : '') + n).join(', ');
+        html += `<div>Building: ${nm(e.queue[0])} ${Math.floor(e.prodT / UNITS[e.queue[0]].buildTime * 100)}%${next ? (same ? ' · ' : ' · then ') + next : ''}</div>`;
+      }
       else if (e.def.produces) html += `<div class="dim">Idle - right-click to set a rally point</div>`;
     }
     if (e.def.desc) html += `<div class="dim">${e.def.desc}</div>`;
@@ -328,7 +335,10 @@ function updateHUD() {
 /* ---------------- keyboard ---------------- */
 
 function onKey(ev) {
-  if (researchOpen()) return;
+  if (researchOpen()) {                                 // Tab closes the tree it opened; Shift+Tab still walks the dialog
+    if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) { ev.preventDefault(); if (!ev.repeat) closeResearch(); }
+    return;
+  }
   if (G && ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
     ev.preventDefault(); if (!ev.repeat) openResearch(); return;
   }

@@ -165,10 +165,12 @@ function initArteries() {
   const uniforms={seconds:{value:0},motion:{value:1}};
   const material=new THREE.ShaderMaterial({
     uniforms,
+    extensions:{derivatives:true}, // fwidth() on WebGL 1
     vertexShader:`
       uniform float seconds, motion;
+      attribute vec3 tint;
       varying vec4 skin;
-      varying vec3 viewDir, surface;
+      varying vec3 viewDir, surface, team;
       void main() {
         float u=position.x, theta=position.y, strand=position.z;
         float span=length(instanceMatrix[0].xyz);
@@ -193,11 +195,12 @@ function initArteries() {
         surface=normalMatrix*mat3(instanceMatrix)*vec3(0.,dir);
         viewDir=-mv.xyz;
         skin=vec4(d,offset,pulse,strand);
+        team=tint;
         gl_Position=projectionMatrix*mv;
       }`,
     fragmentShader:`
       varying vec4 skin;
-      varying vec3 viewDir,surface;
+      varying vec3 viewDir,surface,team;
       void main(){
         vec3 n=normalize(surface), eye=normalize(viewDir);
         vec3 key=normalize(vec3(-.44,.68,.59));
@@ -211,21 +214,24 @@ function initArteries() {
         vec3 tissue=mix(vec3(.102,.006,.037),vec3(.46,.029,.064),fold);
         tissue=mix(tissue,vec3(.71,.36,.19),rib*(.48+.38*seam));
         tissue*=.78+.32*fiber*close;
-        if(skin.w>.5)tissue=skin.w>1.5?vec3(.115,.011,.065):vec3(.4,.028,.062);
+        // The two outer strands and the pulse wear the owner's colour; the trunk stays tissue.
+        if(skin.w>.5)tissue=mix(skin.w>1.5?vec3(.115,.011,.065):vec3(.4,.028,.062),team*.62,.72);
         float gloss=pow(max(0.,dot(n,normalize(key+eye))),19.);
         float rim=pow(1.-clamp(dot(n,eye),0.,1.),2.);
         vec3 light=tissue*(.37+.92*max(0.,dot(n,key)))+vec3(.54,.18,.161)*gloss;
         light+=vec3(.23,.041,.097)*rim+vec3(.25,.014,.009)*thread;
-        light+=vec3(1.51,.176,.021)*pulse*(.65+.75*thread-.51*rib+.2*close*fiber);
+        light+=mix(vec3(1.51,.176,.021),team*1.5,.62)*pulse*(.65+.75*thread-.51*rib+.2*close*fiber);
         gl_FragColor=vec4(light,1.);
         #include <tonemapping_fragment>
         #include <encodings_fragment>
       }`
   });
   let batch;
-  const delays=new Map(), matrix=new THREE.Matrix4(), data=new THREE.Color();
+  const delays=new Map(), matrix=new THREE.Matrix4(), data=new THREE.Color(), dye=new THREE.Color();
+  let tints;
   function allocate(capacity){
-    if(batch){scene.remove(batch);batch.dispose();}
+    if(batch){scene.remove(batch);batch.dispose();geometry.dispose();} // frees the old tint buffer too
+    geometry.setAttribute('tint',tints=new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3));
     batch=new THREE.InstancedMesh(geometry,material,capacity);
     batch.frustumCulled=false;
     batch.setColorAt(0,data.setRGB(0,0,0));
@@ -261,6 +267,7 @@ function initArteries() {
           matrix.elements[0]=dx;matrix.elements[2]=dz;
           matrix.setPosition(a.x,0,a.y);
           batch.setMatrixAt(batch.count,matrix);
+          dye.set(G.players[a.owner].color).toArray(tints.array,batch.count*3);
           batch.setColorAt(batch.count++,data.setRGB(delay,(a.id*2.7+b.id*.53)%6.28,0));
         }
       }
@@ -268,7 +275,7 @@ function initArteries() {
     for(const a of graph.keys())if(a.type==='heartrock')pump(a);
     for(const a of graph.keys())pump(a); // isolated satellite colonies
     batch.visible=batch.count>0;
-    batch.instanceMatrix.needsUpdate=batch.instanceColor.needsUpdate=true;
+    batch.instanceMatrix.needsUpdate=batch.instanceColor.needsUpdate=tints.needsUpdate=true;
   }
   return {rebuild,reset,delay:id=>delays.get(id)||0,tick(){
     uniforms.seconds.value=reducedMotion.matches?0:G.time;
