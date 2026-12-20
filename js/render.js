@@ -509,7 +509,8 @@ function createHorizon() {
   const drift = { value:0 }, world = { value:new THREE.Vector3(.8,.78,.1) };
   const uniforms = {
     dims, eye, drift, world, mist:{value:library.veil}, globe:{value:library.planet_1},
-    tint:{value:new THREE.Color(1,1,1)}, mirrored:{value:0}, zoom:{value:1}
+    turbulence:{value:cloudNoise()},phase:{value:new THREE.Vector2()},sector:{value:0},
+    shade:{value:new THREE.Color()},lit:{value:new THREE.Color()}, mirrored:{value:0}, zoom:{value:1}
   };
   seedSky=createDeepSky(uniforms);
   horizon = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
@@ -519,9 +520,10 @@ function createHorizon() {
     fragmentShader:`
       varying vec2 uv0;
       uniform vec2 dims,eye;
-      uniform vec3 world,tint;
+      uniform vec3 world;
       uniform float drift,mirrored,zoom;
       uniform sampler2D mist,globe;
+      ${sectorGasShader}
       void main(){
         float aspect=dims.x/dims.y;
         vec2 st=uv0-.5;
@@ -532,7 +534,9 @@ function createHorizon() {
         vec2 flow=.0024*sin(uv.yx*15.+drift*.046)+.004*cos(uv.yx*6.-drift*.026);
         vec3 farGas=texture2D(mist,uv+flow).rgb;
         vec3 nearGas=texture2D(mist,uv*.93+.035+eye*.04-flow*1.6).rgb;
-        vec3 c=(farGas*.65+nearGas*.22)*tint+vec3(.0016,.003,.006);
+        vec3 dust=(farGas*.65+nearGas*.22);
+        float depth=dot(dust,vec3(.32,.53,.15));
+        vec3 c=sectorGas(uv+flow*.45)+depth*mix(shade,lit,.45)*.21+vec3(.0016,.003,.006);
         vec2 q=(uv0-world.xy+eye*vec2(.22,.13))*vec2(aspect,1.)/(world.z*(1.+zoom*.04));
         float rad=length(q);
         if(rad<1.45){
@@ -610,13 +614,18 @@ function positionHorizon(fresh) {
   if(!horizon)return;
   const u=horizon.material.uniforms;
   if(fresh){
-    const R=makeRng((G.seed%2147483646)+1);
-    const p=G.planets[0] || G, side=R()>.5;
-    seedSky(G.seed,side);
+    const {id,seed}=chooseSky(G),R=makeRng(seed);
+    const [name,shade,lit,tile]=sectorSkies[id],side=R()>.5;
+    seedSky(seed,side,tile);
+    u.sector.value=id;
+    u.phase.value.set(R(),R());
+    u.shade.value.setHex(shade).convertSRGBToLinear();
+    u.lit.value.setHex(lit).convertSRGBToLinear();
+    $('seedLabel').title=name;
     u.mirrored.value=side?1:0;
     u.world.value.set(side ? .175 : .825,.68+.12*R(),.084+.052*R());
-    u.globe.value=library['planet_'+(1+(p.seed%8))]||library.planet_1;
-    u.tint.value.setRGB(.9+R()*.27,.91+R()*.17,.91+R()*.2);
+    u.globe.value=library['planet_'+(1+Math.floor(R()*8))]||library.planet_1;
+
   }
   u.drift.value=reducedMotion.matches?0:G.time;
   u.dims.value.set(VW,VH);

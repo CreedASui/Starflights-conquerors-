@@ -169,15 +169,15 @@ function createDeepSky(shared){
       }`
   }));
   mesh.frustumCulled=false;mesh.renderOrder=-85;scene.add(mesh);
-  return (seed,planetOnLeft)=>{
+  return (seed,planetOnLeft,signature)=>{
     const R=makeRng((seed^0x395e391)>>>0);
-    const signature=[0,1,3,4,5,7][Math.floor(R()*6)];
+
     for(let i=0;i<count;i++){
       const kind=i===0?signature:i>29?6:[0,1,2,3,4,5,7][(i+signature)%7];
       const side=planetOnLeft?1:-1;
       const x=i===0?.5+side*(.23+.12*R()):kind===6?.5:(i%6+R())*.31-.43;
       const y=i===0?.63+.18*R():kind===6?.22+R()*.6:(Math.floor(i/6)+R())*.37-.41;
-      const size=(kind===0||kind===7?.27:kind===6?.085:.086)*(i===0?1.46:.65+R());
+      const size=(kind===0||kind===7?.27:kind===6?.085:.086)*(i===0?2.1:.65+R());
       const speed=i===0?.21:kind===6?.16:.36+R()*.67;
       const angle=kind===6?-.43+R()*.86:R()*Math.PI;
       const strength=kind===6?.41:kind===0?.31:kind===7?.21:i===0?.44:.28;
@@ -190,3 +190,121 @@ function createDeepSky(shared){
     geo.attributes.objectData.needsUpdate=geo.attributes.travel.needsUpdate=true;
   };
 }
+
+// A shuffled sky deck independent of the simulation seed. The last draw is
+// excluded on a refill, including across reloads when storage is available.
+const sectorSkies=[
+  // name, shadow gas, lit gas, landmark atlas tile
+  ['Ember Rift',0xae2336,0xffac52,0],
+  ['Glacial Halo',0x245edf,0x62ffeb,4],
+  ['Violet Cyclone',0x672cd9,0xff80c2,1],
+  ['Jade Curtains',0x047774,0x97ff9b,3],
+  ['Binary Echo',0x2c47ae,0xff6951,5],
+  ['Amber Spires',0xb04917,0xffdf8f,2],
+  ['Sapphire Wake',0x1a47af,0x72caff,0],
+  ['Orchid Lobes',0x78268b,0xff9d75,5],
+  ['Verdigris Basin',0x13796b,0xffb268,7],
+  ['Rose Arch',0xa72858,0xffb8ce,3],
+  ['Silver Disc',0x5266a3,0xffedbc,1],
+  ['Ion Front',0x2634bb,0x36fae4,4]
+];
+function skyPicker(storage){
+  const key='starflight.skyDeck.v1',ids=sectorSkies.map((_,i)=>i);
+  let left=[],last=-1;
+  try{
+    const data=JSON.parse(storage.getItem(key));
+    if(data&&ids.includes(data.last)&&Array.isArray(data.left)&&
+       data.left.every(i=>ids.includes(i)&&i!==data.last)&&new Set(data.left).size===data.left.length){
+      left=data.left;last=data.last;
+    }
+  }catch{} // Storage can be disabled in private or embedded browsers.
+  const matches=new WeakMap();
+  return match=>{
+    if(matches.has(match))return matches.get(match);
+    if(!left.length)left=ids.slice();
+    const choices=left.filter(i=>i!==last);
+    last=choices[Math.floor(Math.random()*choices.length)];
+    left.splice(left.indexOf(last),1);
+    try{storage.setItem(key,JSON.stringify({left,last}));}catch{}
+    const selection={id:last,seed:Math.floor(Math.random()*2147483647)};
+    matches.set(match,selection);
+    return selection;
+  };
+}
+const chooseSky=skyPicker((()=>{try{return window.localStorage;}catch{return null;}})());
+
+// Periodic fractal cloud noise. Two independent fields share a single upload
+// and mip chain. No texture allocation or noise generation on map changes.
+function cloudNoise(){
+  const n=512,R=makeRng(86493),bytes=new Uint8Array(n*n*4);
+  for(let ch=0;ch<2;ch++){
+    const a=new Float32Array(n*n);
+    for(let grid=4,amp=.49;grid<=n;grid*=2,amp*=.64){
+      const values=Float32Array.from({length:grid*grid},()=>R()-.5);
+      const step=n/grid;
+      for(let y=0;y<n;y++){
+        const row=Math.floor(y/step)*grid,next=(row+grid)%values.length;
+        let v=(y%step)/step;v=v*v*(3-2*v);
+        for(let x=0;x<n;x++){
+          const col=Math.floor(x/step),right=(col+1)%grid;
+          let u=(x%step)/step;u=u*u*(3-2*u);
+          a[y*n+x]+=amp*((1-v)*((1-u)*values[row+col]+u*values[row+right])+
+            v*((1-u)*values[next+col]+u*values[next+right]));
+        }
+      }
+    }
+    for(let i=0;i<a.length;i++)bytes[4*i+ch]=Math.round(255*Math.min(1,Math.max(0,.5+a[i])));
+  }
+  const t=new THREE.DataTexture(bytes,n,n,THREE.RGBAFormat);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.generateMipmaps=true;
+  t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.needsUpdate=true;
+  return t;
+}
+
+const sectorGasShader=`
+  uniform sampler2D turbulence;
+  uniform vec3 shade,lit;
+  uniform vec2 phase;
+  uniform float sector;
+  vec3 sectorGas(vec2 uv){
+    vec2 p=(uv-.5)*vec2(1.778,1.);
+    vec2 warp=texture2D(turbulence,p*.62+phase).rg-.5;
+    vec2 detail=texture2D(turbulence,p*1.74+warp*.37+phase).rg-.5;
+    vec2 q=p+warp*.23+detail*.066;
+    float x=q.x,y=q.y,r=length(q),d,width=.12;
+    if(sector<.5){ // split diagonal dust lane
+      d=abs(y-.44*x-.11*sin(6.*x))-.135;
+    }else if(sector<1.5){
+      d=length((q-vec2(.27,.14))*vec2(.82,1.))-.345;
+    }else if(sector<2.5){
+      vec2 v=q+vec2(.35,-.12);
+      float a=length(v)*8.;
+      d=dot(v,vec2(cos(a),sin(a)));width=.084;
+    }else if(sector<3.5){
+      d=y-.27-.086*sin(10.*x+sin(22.*x))-.04*sin(33.*x);width=.18;
+    }else if(sector<4.5){
+      d=min(abs(length(q+vec2(.52,.13))-.33),abs(length(q-vec2(.39,.22))-.28));width=.075;
+    }else if(sector<5.5){
+      d=x+.35+.45*y+.13*sin(y*7.+x*15.);width=.085;
+    }else if(sector<6.5){
+      d=abs(y+.15+.23*x)-.19*(x+.88);width=.066;
+    }else if(sector<7.5){
+      d=length(vec2(abs(x-.18)-.32,(y-.32*x)*1.6))-.29;
+    }else if(sector<8.5){
+      d=y+.36-.84*x*x;width=.16;
+    }else if(sector<9.5){
+      d=length(vec2(x+.32,y+.44))-.76;width=.09;
+    }else if(sector<10.5){
+      d=y+.38*x-.14;width=.048+.08*exp(-7.*abs(x+.28));
+    }else{
+      d=abs(x-.38-.19*sin(7.*y))-.052;width=.054;
+    }
+    vec2 dust=texture2D(turbulence,p*4.6+detail*.66+phase).rg-.5;
+    float z=(d+.023*dust.x)/width;
+    float body=exp(-abs(z)*.84);
+    float rim=exp(-abs(z+detail.y*2.7)*5.);
+    float gas=clamp(.52+warp.y+detail.x*1.8+dust.y*.87,0.,1.);
+    vec3 fog=shade*(.11*body+.009)*gas+lit*(.13*rim+.038*body)*gas*gas;
+    return fog*(1.25+smoothstep(.1,.64,r)*2.2);
+  }
+`;
