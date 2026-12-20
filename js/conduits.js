@@ -1,95 +1,280 @@
 'use strict';
 
-// Instance all solid rails, collars, cables and lit cores in two draws.
-// Only rebuild transforms when a visible network changes, never per camera pan.
-const LINK_WIDTH = .75;
 let conduits;
-function initConduits() {
-  const arteries=initArteries();
-  const tube = new THREE.CylinderGeometry(1,1,1,8,1);
-  const matte = new THREE.MeshStandardMaterial({roughness:.39,metalness:.43});
-  const light = new THREE.MeshBasicMaterial({toneMapped:false});
-  const up=new THREE.Vector3(0,1,0), axis=new THREE.Vector3(), pose=new THREE.Object3D(), col=new THREE.Color();
-  const pools=[matte,light].map(mat=>({mat,mesh:null}));
-  function allocate(pool,n) {
-    if (pool.mesh && n<=pool.mesh.instanceMatrix.count) return;
-    if (pool.mesh) {scene.remove(pool.mesh);pool.mesh.dispose();}
-    const mesh=pool.mesh=new THREE.InstancedMesh(tube,pool.mat,Math.max(128,n*2));
-    mesh.frustumCulled=false;
-    mesh.setColorAt(0,col.set('#40415a'));mesh.count=1;
-    scene.add(mesh);
+const BEAT_PERIOD=1.72, BLOOD_SPEED=155;
+function marrowPulse(t) {
+  if(reducedMotion.matches)return 0;
+  const beat=t/BEAT_PERIOD;
+  const phase=beat-Math.floor(beat);
+  const peak=x=>Math.exp(-x*x);
+  return peak((phase-.14)*17)+.47*peak((phase-.33)*22);
+}
+
+// Find a port on an actual triangle of the deployed hull. Keep away from
+// moving turrets, spinning rings, light sprites and articulated accessories.
+function linkPort(e,dx,dz,d,model){
+  const fallback=Math.min(e.r*.33,d*.38);
+  if(!model)return new THREE.Vector3(fallback,0,0);
+  const size=e.def.radius*modelScale(e);
+  const reach=Math.min(e.r*1.35,d*.43)/size;
+  const target=new THREE.Vector3(dx*reach,0,dz*reach);
+  const tri=new THREE.Triangle(),p=new THREE.Vector3(),best=new THREE.Vector3();
+  let score=Infinity;
+  model.updateMatrixWorld(true);
+  model.traverse(mesh=>{
+    if(!mesh.isMesh||!mesh.geometry.index)return;
+    let part=mesh;
+    while(part&&part!==model){
+      if(/^(head|core|spin|flame|legs|slide|gullet|feelers)$/i.test(part.name))return;
+      part=part.parent;
+    }
+    if(/^(hot|lights)$/i.test(mesh.material.name))return;
+    const g=mesh.geometry,v=g.attributes.position,ix=g.index.array;
+    for(let j=0;j<ix.length;j+=3){
+      tri.a.fromBufferAttribute(v,ix[j]).applyMatrix4(mesh.matrixWorld);
+      tri.b.fromBufferAttribute(v,ix[j+1]).applyMatrix4(mesh.matrixWorld);
+      tri.c.fromBufferAttribute(v,ix[j+2]).applyMatrix4(mesh.matrixWorld);
+      tri.closestPointToPoint(target,p);
+      const along=p.x*dx+p.z*dz;
+      const cost=p.distanceToSquared(target)+.6*p.y*p.y+1.25*(dx*p.z-dz*p.x)**2+
+        15*Math.max(0,along-.435*d/size)**2;
+      if(cost<score){score=cost;best.copy(p);}
+    }
+  });
+  if(!Number.isFinite(score))return new THREE.Vector3(fallback,0,0);
+  // Inset the end slightly so that the flared foot intersects the hull.
+  return new THREE.Vector3((dx*best.x+dz*best.z)*size-.85,best.y*size,(dx*best.z-dz*best.x)*size);
+}
+
+// Two halves per strand. Their free ends advance towards the splice without
+// stretching a triangle across the empty gap. Each faction takes one draw.
+function conduitGeometry(){
+  const g=new THREE.BufferGeometry(),v=[],ix=[];
+  for(let k=0;k<3;k++)for(let side=0;side<2;side++){
+    const start=v.length/3,sides=k?6:10,spans=k?14:22;
+    for(let j=0;j<=spans;j++)for(let i=0;i<sides;i++){
+      v.push(j/spans,i*2*Math.PI/sides,k+3*side);
+      if(!j)continue;
+      const a=start+(j-1)*sides+i,b=start+(j-1)*sides+(i+1)%sides;
+      if(side)ix.push(a,a+sides,b,b,a+sides,b+sides);
+      else ix.push(a,b,a+sides,b,b+sides,a+sides);
+    }
   }
-  for(const pool of pools) allocate(pool,1);
-  let stamp='';
-  function sync() {
-    arteries.tick();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));g.setIndex(ix);
+  return g;
+}
+function conduitMaterial(faction,uniforms){
+  return new THREE.ShaderMaterial({uniforms,defines:{[faction.toUpperCase()]:1},
+    vertexShader:`
+      uniform float seconds,motion;
+      attribute vec3 portA,portB;
+      varying vec3 eye,surface;
+      varying vec4 skin;
+      varying vec3 energy;
+      void main(){
+        float strand=mod(position.z,3.);
+        float side=step(3.,position.z);
+        float span=length(instanceMatrix[0].xyz);
+        float gap=max(.1,span-portA.x-portB.x);
+        float seed=instanceColor.g;
+        float age=(seconds-instanceColor.b)/(.52+min(.54,gap*.0028));
+        float grow=mix(1.,smoothstep(0.,1.,age),motion);
+        float x=.5*position.x*grow;
+        float u=mix(x,1.-x,side);
+        float lengthwise=gap*u;
+        float end=min(u,1.-u)*gap;
+        float envelope=4.*u*(1.-u);
+        float socket=1.-smoothstep(1.,min(9.,gap*.32)+1.,end);
+        float t=seconds*motion;
+        float opening=(1.-smoothstep(.82,1.,age))*motion;
+        float tip=smoothstep(.86,1.,position.x)*opening;
+        float weld=motion*exp(-pow(abs(age-1.)*6.,2.))*smoothstep(.69,1.,envelope);
+        float fade=smoothstep(.03,.16,grow);
+        vec2 dir=vec2(cos(position.y),sin(position.y));
+        vec2 axis=mix(portA.yz,portB.yz,smoothstep(0.,1.,u));
+        float wave=sin(6.283185*u+seed);
+        float flex=min(1.,gap/54.);
+        float pulse=0.,radius=1.;
+        float travel=fract((lengthwise-t*76.)/65.+seed);
+        pulse=exp(-pow(abs(travel-.5)*11.,2.))*motion;
+        #ifdef MARROW
+          float phase=fract((seconds-instanceColor.r-span*u/${BLOOD_SPEED.toFixed(1)})/${BEAT_PERIOD});
+          vec2 beats=(phase-vec2(.14,.33))*vec2(17.,22.);
+          pulse=dot(exp(-beats*beats),vec2(1.,.47))*motion;
+          axis+=envelope*vec2(2.2*wave-2.,wave*min(gap*.083,10.)+.67*sin(lengthwise*.13-t*2.7+seed)*motion);
+          float valve=.5+.5*cos(lengthwise*.357+seed);
+          radius=3.32+.85*valve+.36*sin(lengthwise*.21)+1.85*pulse+2.54*socket;
+          if(strand>.5){
+            float a=.052*lengthwise+seed+strand*3.14159;
+            axis+=vec2(cos(a),sin(a))*radius*(1.-socket*.42);
+            radius=.84+.26*valve+.34*pulse;
+          }
+        #elif defined(CARAVAN)
+          axis+=envelope*vec2(2.6+.65*sin(t*1.4+seed),sin(seed)*min(gap*.06,8.));
+          radius=.47+2.83*socket+.65*pulse;
+          if(strand>.5){
+            float a=6.283185*u+strand*3.14159+t*1.12+seed;
+            axis+=vec2(cos(a),sin(a))*envelope*flex*(3.35+.8*sin(t*1.62+seed));
+            radius=.54+.23*pulse+.23*socket;
+          }
+        #else
+          axis+=envelope*vec2(-min(gap*.056,7.),sin(seed)*min(gap*.026,4.));
+          radius=1.44+2.36*socket;
+          if(strand>.5){
+            axis.y+=(strand-1.5)*3.95*(1.-socket*.53);
+            radius=.82+.25*socket;
+          }
+        #endif
+        // Close the growing tips into buds, then blend out the taper at contact.
+        float taper=smoothstep(.91,1.,position.x)*opening;
+        radius*=fade*mix(.63,1.,flex)*(1.-taper);
+        vec3 local=vec3(mix(portA.x,span-portB.x,u)/span,axis+radius*dir);
+        vec4 mv=modelViewMatrix*instanceMatrix*vec4(local,1.);
+        surface=normalMatrix*mat3(instanceMatrix)*vec3(0.,dir);
+        eye=-mv.xyz;
+        skin=vec4(lengthwise,seed,pulse,strand);
+        energy=vec3(socket,tip+weld,end);
+        gl_Position=projectionMatrix*mv;
+      }`,
+    fragmentShader:`
+      varying vec3 eye,surface,energy;
+      varying vec4 skin;
+      void main(){
+        vec3 n=normalize(surface),view=normalize(eye),key=normalize(vec3(-.44,.68,.59));
+        float gloss=pow(max(0.,dot(n,normalize(key+view))),19.);
+        float rim=pow(1.-clamp(dot(n,view),0.,1.),2.);
+        float sun=.36+.87*max(0.,dot(n,key));
+        float d=skin.x,pulse=skin.z,socket=energy.x;
+        float ring=1.-smoothstep(.06,.19,abs(socket-.58));
+        vec3 light,glow;
+        #ifdef MARROW
+          float seam=sin(d*.106+3.*n.x+2.*n.y);
+          float fold=.5+.5*cos(d*.357+skin.y+seam*.62);
+          float rib=smoothstep(.75,.967,fold);
+          float fiber=.5+.5*cos(1.31*d+5.*seam+sin(n.y*16.));
+          float thread=1.-smoothstep(.025,.15,abs(seam+.17*cos(d*.62)));
+          vec3 tissue=mix(vec3(.102,.006,.037),vec3(.46,.029,.064),fold);
+          tissue=mix(tissue,vec3(.71,.36,.19),rib*(.48+.38*seam));
+          tissue*=.78+.32*fiber*(1.-smoothstep(.9,3.2,fwidth(d)));
+          if(skin.w>.5)tissue=skin.w>1.5?vec3(.115,.011,.065):vec3(.4,.028,.062);
+          light=tissue*sun+vec3(.54,.18,.161)*gloss+vec3(.23,.041,.097)*rim+vec3(.25,.014,.009)*thread;
+          glow=vec3(1.51,.176,.021);
+          light+=glow*pulse*(.65+.75*thread-.51*rib+.2*fiber);
+        #elif defined(CARAVAN)
+          glow=vec3(.24,1.46,1.23);
+          light=skin.w<.5?vec3(.1,.51,.48):vec3(.12,.88,.73);
+          light=mix(light,vec3(.93,.56,.22)*sun,socket)+glow*(ring+.8*pulse+.26*rim)+.39*gloss;
+        #else
+          glow=vec3(.18,.81,1.7);
+          float bands=smoothstep(.84,.95,cos(.26*d));
+          vec3 steel=mix(vec3(.105,.17,.25),vec3(.45,.54,.65),max(bands,socket));
+          light=steel*sun+.47*gloss+.12*rim;
+          light+=glow*(ring+.64*pulse+(skin.w<.5?.42:.025)*(1.-socket));
+        #endif
+        #ifdef MARROW
+          light+=energy.y*vec3(1.95,.29,.047);
+        #else
+          light+=energy.y*(glow+vec3(.6));
+        #endif
+        gl_FragColor=vec4(light,1.);
+        #include <tonemapping_fragment>
+        #include <encodings_fragment>
+      }`
+  });
+}
+
+function initConduits(){
+  const uniforms={seconds:{value:0},motion:{value:1}},batches=new Map(),delays=new Map();
+  const matrix=new THREE.Matrix4(),color=new THREE.Color();
+  let previous=new Map(),snapshot=null;
+  function allocate(faction,n){
+    const old=batches.get(faction);
+    if(old&&old.instanceMatrix.count>=n)return old;
+    const capacity=Math.max(32,n*2);
+    const g=conduitGeometry();
+    for(const name of ['portA','portB'])g.setAttribute(name,new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3));
+    const mesh=new THREE.InstancedMesh(g,old?.material||conduitMaterial(faction,uniforms),capacity);
+    if(old){scene.remove(old);old.dispose();old.geometry.dispose();}
+    mesh.frustumCulled=false;mesh.setColorAt(0,color.setRGB(0,0,0));
+    mesh.count=0;mesh.visible=false;
+    batches.set(faction,mesh);scene.add(mesh);return mesh;
+  }
+  for(const f of ['marrow','charter','caravan'])allocate(f,1).visible=true; // warm all three programs
+  const model=e=>typeof loadedModels==='undefined'?null:loadedModels[e.type];
+  const tag=e=>[e.id,e.owner,e.type,e.x,e.y,e.r,model(e)?.uuid].join(':');
+  function sync(){
+    uniforms.seconds.value=reducedMotion.matches?0:G.time;
+    uniforms.motion.value=reducedMotion.matches?0:1;
+    // No per-frame string keys, geometry searches or uploads on stable networks.
+    let cursor=0,changed=!snapshot;
+    for(const {a,b} of G.links){
+      if(!stationOnline(a)||!stationOnline(b)||!isVisible(a)||!isVisible(b))continue;
+      const old=snapshot?.[cursor++];
+      if(!old||old.a!==a||old.b!==b||old.x!==a.x||old.y!==a.y||old.u!==b.x||old.v!==b.y||
+         old.r!==a.r||old.s!==b.r||old.ma!==model(a)||old.mb!==model(b)){changed=true;break;}
+    }
+    if(!changed&&cursor===snapshot.length)return;
     const links=G.links.filter(({a,b})=>stationOnline(a)&&stationOnline(b)&&isVisible(a)&&isVisible(b));
-    const id=links.map(({a,b})=>a.id+'-'+b.id).join(',');
-    if(stamp===id)return;
-    stamp=id;
-    const living=links.filter(({a})=>G.players[a.owner].faction==='marrow');
-    arteries.rebuild(living);
-    for(const pool of pools) { allocate(pool,(links.length-living.length)*32); pool.mesh.count=0; }
-    for(const {a,b,d} of links) {
-      if(d<1)continue;
-      const faction=G.players[a.owner].faction,dx=(b.x-a.x)/d,dz=(b.y-a.y)/d;
-      if(faction==='marrow')continue;
-      function rail(t,u,offset,endOffset,height,endHeight,radius,color,lit=false) {
-        offset*=LINK_WIDTH;endOffset*=LINK_WIDTH;radius*=LINK_WIDTH;
-        height*=LINK_WIDTH;endHeight*=LINK_WIDTH;
-        const m=pools[+lit].mesh;
-        const x=a.x+t*dx-offset*dz,z=a.y+t*dz+offset*dx;
-        axis.set((u-t)*dx-(endOffset-offset)*dz,endHeight-height,(u-t)*dz+(endOffset-offset)*dx);
-        const len=axis.length();
-        pose.position.set(x+axis.x/2,height+axis.y/2,z+axis.z/2);
-        pose.quaternion.setFromUnitVectors(up,axis.normalize());
-        pose.scale.set(radius,len+.25,radius);pose.updateMatrix();
-        m.setMatrixAt(m.count,pose.matrix);
-        m.setColorAt(m.count++,col.set(color).multiplyScalar(lit?2.15:1));
-      }
-      const l=a.r*.52, r=d-b.r*.52;
-      if(r<=l)continue;
-      if(faction==='charter'){
-        for(const s of [-4,4]) rail(l,r,s,s,-2,-2,2.35,'#8297ad');
-        rail(l,r,0,0,-2,-2,1.36,'#58caff',true);
-        const n=Math.max(2,Math.ceil((r-l)/38));
-        for(let j=0;j<=n;j++){
-          const t=l+(r-l)*j/n;
-          rail(t-3,t+3,0,0,-2,-2,6.62,'#455976');
-          rail(t-.84,t+.84,0,0,-2,-2,6.72,'#95eaff',true);
-          if(j<n)rail(t,t+(r-l)/n,-4,4,-3,-3,.92,'#bacbe1');
-        }
-      }else if(faction==='caravan'){
-        // A luminous double helix carries energy between floating irises.
-        const span=r-l, turns=span>135 ? 2 : 1;
-        const angle=v=>v*Math.PI*2*turns;
-        const scale=Math.min(5.2,span*.071);
-        for (const sign of [-1,1]) {
-          const off=v=>sign*scale*Math.sin(angle(v));
-          const y=v=>sign*scale*Math.cos(angle(v));
-          for(let j=0;j<14;j++){
-            const t=j/14,u=(j+1)/14;
-            rail(l+t*span,l+u*span,off(t),off(u),y(t),y(u),.84,sign<0?'#3cbfb7':'#45efd9',true);
+    snapshot=links.map(({a,b})=>({a,b,x:a.x,y:a.y,u:b.x,v:b.y,r:a.r,s:b.r,ma:model(a),mb:model(b)}));
+    delays.clear();
+    const graph=new Map(),counts=new Map(),next=new Map();
+    for(const {a,b} of links){
+      const faction=G.players[a.owner].faction;
+      counts.set(faction,(counts.get(faction)||0)+1);
+      if(!graph.has(a))graph.set(a,[]);
+      if(!graph.has(b))graph.set(b,[]);
+      graph.get(a).push(b);graph.get(b).push(a);
+    }
+    for(const [f] of batches)allocate(f,counts.get(f)||0).count=0;
+    // The simulation supplies a minimum spanning forest. Root each tree at
+    // its HQ so that heartbeat delays propagate in the direction of flow.
+    function pump(root){
+      if(delays.has(root.id))return;
+      const queue=[root];delays.set(root.id,0);
+      for(let i=0;i<queue.length;i++){
+        const a=queue[i],delay=delays.get(a.id);
+        for(const b of graph.get(a)){
+          if(delays.has(b.id))continue;
+          const dx=b.x-a.x,dz=b.y-a.y,d=Math.hypot(dx,dz);
+          if(d<.001)continue;
+          delays.set(b.id,delay+d/BLOOD_SPEED);queue.push(b);
+          const mesh=batches.get(G.players[a.owner].faction);
+          const key=a.id<b.id?tag(a)+'/'+tag(b):tag(b)+'/'+tag(a);
+          let edge=previous.get(key);
+          if(!edge){
+            const ports=new Map();
+            ports.set(a.id,linkPort(a,dx/d,dz/d,d,model(a)));
+            ports.set(b.id,linkPort(b,-dx/d,-dz/d,d,model(b)));
+            edge={ports,start:reducedMotion.matches?G.time-2:G.time};
           }
-        }
-        rail(l,r,0,0,0,0,.83,'#9bc4cb');
-        if(span>26){
-          const mid=(l+r)*.5;
-          for(const sign of [-1,1]) {
-            rail(mid-4,mid+4,sign*6,sign*6,0,0,1.36,'#ffdfa2');
-          }
-          rail(mid-2.5,mid+2.5,0,0,0,0,2.3,'#76ffdb',true);
+          next.set(key,edge);
+          const first=edge.ports.get(a.id),last=edge.ports.get(b.id);
+          const attrs=mesh.geometry.attributes;
+          attrs.portA.setXYZ(mesh.count,first.x,first.y,first.z);
+          attrs.portB.setXYZ(mesh.count,last.x,last.y,-last.z);
+          matrix.makeRotationY(-Math.atan2(dz,dx));
+          matrix.elements[0]=dx;matrix.elements[2]=dz;
+          matrix.setPosition(a.x,0,a.y);
+          mesh.setMatrixAt(mesh.count,matrix);
+          mesh.setColorAt(mesh.count++,color.setRGB(delay,(a.id*2.7+b.id*.53)%6.28,edge.start));
         }
       }
     }
-    for(const {mesh} of pools){
+    for(const b of graph.keys())if(['heartrock','command','ark'].includes(b.type))pump(b);
+    for(const b of graph.keys())pump(b);
+    previous=next;
+    for(const mesh of batches.values()){
       mesh.visible=mesh.count>0;
+      if(!mesh.visible)continue;
+      mesh.geometry.attributes.portA.needsUpdate=mesh.geometry.attributes.portB.needsUpdate=true;
       mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
     }
   }
-  return {sync,delay:arteries.delay,reset(){arteries.reset();stamp=null;for(const p of pools)p.mesh.visible=false;}};
+  return {sync,delay:id=>delays.get(id)||0,reset(){
+    previous.clear();delays.clear();snapshot=null;
+    for(const mesh of batches.values()){mesh.count=0;mesh.visible=false;}
+  }};
 }
-
 function researchOverlay(placing) {
   const p=G.players[G.human];
   const ship=UI.sel.length===1 && mine(UI.sel[0]) && UI.sel[0].def.deploysTo ? UI.sel[0] : null;
@@ -136,145 +321,4 @@ function researchOverlay(placing) {
     ctx.fillText(owned?'+0.8 RP/s':seen&&r.contested?'Contested':'◇ RP',q.x,y);
   }
   ctx.restore();
-}
-
-// The Heartrock drives a wave through each visible tree of stations.
-// Delays are in seconds. Graph traversal only runs when the links change.
-const BEAT_PERIOD=1.72, BLOOD_SPEED=155;
-function marrowPulse(t) {
-  if(reducedMotion.matches)return 0;
-  const beat=t/BEAT_PERIOD;
-  const phase=beat-Math.floor(beat);
-  const peak=x=>Math.exp(-x*x);
-  return peak((phase-.14)*17)+.47*peak((phase-.33)*22);
-}
-
-function initArteries() {
-  // Three strands share a single draw. Local X is distance along the vessel,
-  // Y and Z are radial coordinates. The instance matrix places each strand.
-  const geometry=new THREE.BufferGeometry(), vertices=[],indices=[];
-  for(let k=0;k<3;k++){
-    const start=vertices.length/3, sides=k?5:10, spans=k?24:44;
-    for(let j=0;j<=spans;j++)for(let i=0;i<sides;i++){
-      const angle=i*2*Math.PI/sides;
-      vertices.push(j/spans,angle,k);
-      if(!j)continue;
-      const a=start+(j-1)*sides+i, b=start+(j-1)*sides+(i+1)%sides;
-      indices.push(a,b,a+sides,b,b+sides,a+sides);
-    }
-  }
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-  geometry.setIndex(indices);
-  const uniforms={seconds:{value:0},motion:{value:1}};
-  const material=new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader:`
-      uniform float seconds, motion;
-      varying vec4 skin;
-      varying vec3 viewDir, surface;
-      void main() {
-        float u=position.x, theta=position.y, strand=position.z;
-        float span=length(instanceMatrix[0].xyz);
-        float d=span*u;
-        float phase=fract((seconds-instanceColor.r-d/${BLOOD_SPEED.toFixed(1)})/${BEAT_PERIOD});
-        vec2 waves=(phase-vec2(.14,.33))*vec2(17.,22.);
-        float pulse=dot(exp(-waves*waves),vec2(1.,.47))*motion;
-        float offset=instanceColor.g;
-        float bend=6.28318*u;
-        float wave=sin(bend+offset)*sin(3.14159*u);
-        float ripple=sin(d*.114-seconds*2.7+offset);
-        vec2 axis=vec2(-1.6+2.8*wave,wave*min(span*.094,14.)+ripple*motion*.9);
-        float valve=.5+.5*cos(d*.357+offset);
-        float r=4.72+1.12*valve+.58*sin(.21*d)+3.05*pulse+2.7*pow(abs(2.*u-1.),6.);
-        vec2 dir=vec2(cos(theta),sin(theta));
-        if(strand>.5) {
-          float twist=.043*d+offset+strand*3.14;
-          axis+=vec2(cos(twist),sin(twist))*(r+1.15+1.44*sin(bend*2.));
-          r=1.09+.41*valve+.53*pulse;
-        }
-        vec4 mv=modelViewMatrix*instanceMatrix*vec4(u,(axis+r*dir)*${LINK_WIDTH},1.);
-        surface=normalMatrix*mat3(instanceMatrix)*vec3(0.,dir);
-        viewDir=-mv.xyz;
-        skin=vec4(d,offset,pulse,strand);
-        gl_Position=projectionMatrix*mv;
-      }`,
-    fragmentShader:`
-      varying vec4 skin;
-      varying vec3 viewDir,surface;
-      void main(){
-        vec3 n=normalize(surface), eye=normalize(viewDir);
-        vec3 key=normalize(vec3(-.44,.68,.59));
-        float d=skin.x, pulse=skin.z;
-        float seam=sin(d*.106+3.*n.x+2.*n.y);
-        float fold=.5+.5*cos(d*.357+skin.y+seam*.62);
-        float rib=smoothstep(.75,.967,fold);
-        float fiber=.5+.5*cos(1.31*d+5.*seam+sin(n.y*16.));
-        float close=1.-smoothstep(.9,3.2,fwidth(d));
-        float thread=1.-smoothstep(.025,.15,abs(seam+.17*cos(d*.62)));
-        vec3 tissue=mix(vec3(.102,.006,.037),vec3(.46,.029,.064),fold);
-        tissue=mix(tissue,vec3(.71,.36,.19),rib*(.48+.38*seam));
-        tissue*=.78+.32*fiber*close;
-        if(skin.w>.5)tissue=skin.w>1.5?vec3(.115,.011,.065):vec3(.4,.028,.062);
-        float gloss=pow(max(0.,dot(n,normalize(key+eye))),19.);
-        float rim=pow(1.-clamp(dot(n,eye),0.,1.),2.);
-        vec3 light=tissue*(.37+.92*max(0.,dot(n,key)))+vec3(.54,.18,.161)*gloss;
-        light+=vec3(.23,.041,.097)*rim+vec3(.25,.014,.009)*thread;
-        light+=vec3(1.51,.176,.021)*pulse*(.65+.75*thread-.51*rib+.2*close*fiber);
-        gl_FragColor=vec4(light,1.);
-        #include <tonemapping_fragment>
-        #include <encodings_fragment>
-      }`
-  });
-  let batch;
-  const delays=new Map(), matrix=new THREE.Matrix4(), data=new THREE.Color();
-  function allocate(capacity){
-    if(batch){scene.remove(batch);batch.dispose();}
-    batch=new THREE.InstancedMesh(geometry,material,capacity);
-    batch.frustumCulled=false;
-    batch.setColorAt(0,data.setRGB(0,0,0));
-    batch.setMatrixAt(0,matrix.identity());
-    batch.count=1; // include this shader in the loading pass
-    scene.add(batch);
-  }
-  allocate(32);
-  function reset(){delays.clear();batch.count=0;batch.visible=false;}
-  function rebuild(links){
-    reset();
-    if(!links.length)return;
-    if(links.length>batch.instanceMatrix.count)allocate(links.length*2);
-    batch.count=0;
-    const graph=new Map();
-    for(const {a,b} of links){
-      if(!graph.has(a))graph.set(a,[]);
-      if(!graph.has(b))graph.set(b,[]);
-      graph.get(a).push(b);graph.get(b).push(a);
-    }
-    function pump(root){
-      if(delays.has(root.id))return;
-      const queue=[root];
-      delays.set(root.id,0);
-      for(let i=0;i<queue.length;i++){
-        const a=queue[i], delay=delays.get(a.id);
-        for(const b of graph.get(a)){
-          if(delays.has(b.id))continue;
-          const dx=b.x-a.x,dz=b.y-a.y,d=Math.max(1,Math.hypot(dx,dz));
-          delays.set(b.id,delay+d/BLOOD_SPEED);
-          queue.push(b);
-          matrix.makeRotationY(-Math.atan2(dz,dx));
-          matrix.elements[0]=dx;matrix.elements[2]=dz;
-          matrix.setPosition(a.x,0,a.y);
-          batch.setMatrixAt(batch.count,matrix);
-          batch.setColorAt(batch.count++,data.setRGB(delay,(a.id*2.7+b.id*.53)%6.28,0));
-        }
-      }
-    }
-    for(const a of graph.keys())if(a.type==='heartrock')pump(a);
-    for(const a of graph.keys())pump(a); // isolated satellite colonies
-    batch.visible=batch.count>0;
-    batch.instanceMatrix.needsUpdate=batch.instanceColor.needsUpdate=true;
-  }
-  return {rebuild,reset,delay:id=>delays.get(id)||0,tick(){
-    uniforms.seconds.value=reducedMotion.matches?0:G.time;
-    uniforms.motion.value=reducedMotion.matches?0:1;
-  }};
 }

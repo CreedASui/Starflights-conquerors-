@@ -13,7 +13,7 @@ const ctx = vm.createContext({
 });
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../js/conduits.js'),'utf8'),ctx);
 const net=ctx.initConduits();
-const tube=()=>scene.children.find(m=>m.material.isShaderMaterial);
+const tube=()=>scene.children.find(m=>m.material.defines?.MARROW);
 const station=(id,x,type='bore',owner=0)=>({id,x,y:0,type,owner,r:20});
 const connect=(a,b)=>({a,b,d:Math.abs(b.x-a.x)});
 const root=station(1,0,'heartrock'), fork=station(2,155), end=station(3,310);
