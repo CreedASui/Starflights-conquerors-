@@ -19,7 +19,7 @@ syncMotion();
 function applySettings(){
   syncMusic();syncMotion();
   document.body.classList.toggle('still',reducedMotion.matches);
-  if(renderer)applyQuality();
+  if(renderer){pipeW=0;applyQuality();}   // also re-sizes the optics targets (temporal AA follows the motion setting)
   const box=$('fpsBox'); if(box)box.hidden=!settings.showFps;
   describeGraphics();
 }
@@ -185,3 +185,4 @@ function initFrontMenu(){
   systemMotion.addEventListener?.('change',applySettings);
   reflect();menuPage('home');startAudio();
 }
+

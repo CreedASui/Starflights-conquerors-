@@ -65,6 +65,7 @@ function startRender() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = L.exposure;
   scene = new THREE.Scene(); scene.background = new THREE.Color(L.background);
   camera3 = new THREE.PerspectiveCamera(L.fov, 1, 20, 60000);
+  prismLight.value=new THREE.Color(1,1,1);
   scene.add(new THREE.HemisphereLight(L.skyColor, L.groundColor, L.ambient));
   sun = new THREE.DirectionalLight(L.sunColor, L.sun); sun.position.set(...L.sunDir).multiplyScalar(2100); scene.add(sun);
   const rim = new THREE.DirectionalLight(L.rimColor, L.rim); rim.position.set(-L.sunDir[0], L.sunDir[1] * 0.5, -L.sunDir[2]); scene.add(rim);
@@ -268,7 +269,7 @@ function progress(p, message) {
   splash.querySelector('span').textContent = message;
 }
 const paintFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
-let composer, finishPass, smooth, plain;   // smooth = anti-aliased target the 3D scene is drawn into before bloom; plain = the no-bloom pipeline
+let composer, finishPass, plain;   // plain = the no-bloom pipeline (the HDR scene target lives in js/optics.js)
 const sheets = Object.create(null);             // sprite sheets drawn only on the 2D overlay (never sent to the GPU)
 function loadScript(name) {
   return new Promise((resolve, reject) => {
@@ -314,11 +315,9 @@ async function initBloom() {
   const pipeline = new THREE.EffectComposer(renderer, target);
   pipeline.setPixelRatio(1);                                   // sizes are given in real pixels by scalePipeline
   const scenePass = new THREE.RenderPass(scene, camera3);
-  // Anti-aliasing: draw the scene into its own multi-sample target and copy the resolved image into the bloom chain.
-  // (The composer's own buffer stays single-sample: bloom blends into it after it was resolved.)
-  // With anti-aliasing off (Low) the scene is drawn straight into the composer's buffer.
-  const draw = scenePass.render.bind(scenePass), copy = new THREE.ShaderPass(THREE.CopyShader);
-  scenePass.render = (r, write, read) => { if (smooth) { draw(r, write, smooth); copy.render(r, read, smooth); } else draw(r, write, read); };
+  // The scene is drawn into the optics target (multi-sample when the preset asks for it, with a depth texture) and
+  // resolved into the composer's buffer with contact shadows, heat haze, light shafts and temporal AA (js/optics.js).
+  installOptics(scenePass, makeSmoothTarget(Math.min(Q.msaa, renderer.capabilities.maxSamples || 0)));
   pipeline.addPass(scenePass);
   bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(128,96), L.bloomStrength, L.bloomRadius, L.bloomThreshold);
   pipeline.addPass(bloomPass);
@@ -332,7 +331,7 @@ async function initBloom() {
 function setSmooth() {
   const n = Math.min(Q.msaa, renderer.capabilities.maxSamples || 0);
   if (composer) {
-    if ((smooth ? smooth.samples : 0) !== n) { if (smooth) smooth.dispose(); smooth = n >= 2 ? makeSmoothTarget(n) : null; pipeW = 0; }
+    if (optics && optics.samples !== (n >= 2 ? n : 0)) { optics.samples = n >= 2 ? n : 0; pipeW = 0; }   // resizeOptics remakes the target
   } else if (plain && plain.target.samples !== n) { plain.target.dispose(); plain.target.samples = n; pipeW = 0; }
 }
 // No bloom (no float render targets, or the bloom files did not load): the scene is still drawn into a linear
@@ -370,13 +369,12 @@ function scalePipeline(force) {
   const scale = Math.min(window.devicePixelRatio || 1, 1.5, Q.maxW / VW, Q.maxH / VH) * Q.scale * settings.resolution * auto;
   const w = Math.max(32, Math.round(VW * scale)), h = Math.max(32, Math.round(VH * scale));
   if (!force && w === pipeW && h === pipeH) return;
-  pipeW = w; pipeH = h;
+  pipeW = w; pipeH = h; surfaceLevel.value = Q.detail;
   renderer.setPixelRatio(1); renderer.setSize(w, h, false);
   if (composer) {
     const glow = bloomPass.enabled;
-    if (smooth) smooth.setSize(w, h);
-    // the composer buffer holds the picture only when bloom blends into it, or when there is no anti-aliased target
-    if (glow || !smooth) composer.renderTarget2.setSize(w, h); else composer.renderTarget2.setSize(1, 1);
+    resizeOptics(w, h);                                       // the scene target, its depth and the temporal history
+    composer.renderTarget2.setSize(w, h);                      // the resolved picture that bloom and the finish read
     composer.renderTarget1.setSize(1, 1);
     // bloom: all five blur steps are sized, then the ones this preset skips shrink to one black pixel
     bloomPass.nMips = 5;
@@ -388,25 +386,61 @@ function scalePipeline(force) {
   finishPass.uniforms.texel.value.set(1/w,1/h);
   renderDirty = true;
 }
-function sceneTarget() { return composer ? smooth || composer.readBuffer : plain ? plain.target : null; }
+function sceneTarget() { return composer ? optics.color : plain ? plain.target : null; }
 function present() {
   if (contextLost) return;
   if (!composer && !plain) {renderer.render(scene,camera3);return;}        // WebGL 1 only: straight to the screen
   const old = renderer.toneMapping;
   renderer.toneMapping = THREE.NoToneMapping;
   try {
-    if (composer && bloomPass.enabled) composer.render();
-    else if (composer) {                                                   // no bloom: scene, then the finishing pass, nothing else
-      const target = sceneTarget();
-      renderer.setRenderTarget(target); renderer.render(scene,camera3);
-      finishPass.renderToScreen = true; finishPass.render(renderer, null, target);
-    } else {
+    if (composer) composer.render();                                       // bloom off: the composer skips its pass
+    else {
       renderer.setRenderTarget(plain.target); renderer.render(scene,camera3);
       renderer.setRenderTarget(null); renderer.render(plain.quad,plain.cam);
     }
   } finally {renderer.toneMapping = old;}
 }
 const linearByte = typeof THREE === 'undefined' ? [] : Uint8Array.from({length:256},(_,i)=>Math.round(255*new THREE.Color(i/255,0,0).convertSRGBToLinear().r));
+// GLBs share vertices along panel edges. Split only hard creases once at load,
+// so a flat armor plate cannot drag a cylinder's lighting across its rim.
+function formNormals(g,limit){
+  if(g.attributes.normal||!g.index)return;
+  const p=g.attributes.position,ix=g.index.array,groups=new Array(p.count);
+  const a=new THREE.Vector3(),b=a.clone(),c=a.clone(),normal=a.clone();
+  const source=[],planes=[],normals=[],indices=new Uint32Array(ix.length);
+  for(let j=0;j<ix.length;j+=3){
+    a.fromBufferAttribute(p,ix[j]);b.fromBufferAttribute(p,ix[j+1]);c.fromBufferAttribute(p,ix[j+2]);
+    normal.crossVectors(b.sub(a),c.sub(a)).normalize();
+    for(let k=j;k<j+3;k++){
+      const id=ix[k],list=groups[id]??=[];
+      const ax=Math.abs(normal.x),ay=Math.abs(normal.y),az=Math.abs(normal.z);
+      const plane=ax>Math.max(ay,az)?0:ay>=az?1:2;
+      let match=list.find(item=>item.direction.dot(normal)>=limit);
+      if(!match){
+        match={charts:[],direction:normal.clone(),sum:new THREE.Vector3()};
+        list.push(match);
+      }
+      if(match.charts[plane]===undefined){
+        match.charts[plane]=source.length;source.push(id);planes.push(plane);
+      }
+      match.sum.add(normal);indices[k]=match.charts[plane];
+    }
+  }
+  for(const list of groups)if(list)for(const item of list){
+    item.sum.normalize();
+    item.charts.forEach(index=>item.sum.toArray(normals,3*index));
+  }
+  for(const [key,attr] of Object.entries(g.attributes)){
+    const out=new attr.array.constructor(source.length*attr.itemSize);
+    for(let j=0;j<source.length;j++)for(let k=0;k<attr.itemSize;k++)
+      out[j*attr.itemSize+k]=attr.array[source[j]*attr.itemSize+k];
+    g.setAttribute(key,new THREE.BufferAttribute(out,attr.itemSize,attr.normalized));
+  }
+  g.setIndex(new THREE.BufferAttribute(source.length>65535?indices:new Uint16Array(indices),1));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+  plateUV(g,planes);
+}
+
 function prepareMesh(n) {
   if (!n.isMesh) return;
   // The exhaust and running lights can share a glTF material, but only exhaust fades.
@@ -483,6 +517,8 @@ async function loadModelFiles() {
       try {await initBloom();} finally {initPlain(); if(released)scalePipeline();}
     });
     if (!fromDisk) {
+      queueSurfaces(job);
+      job('Radiance probe',async()=>{makeRadiance();});
       job('Hull plating', async()=>{
         const tex=await new THREE.TextureLoader().loadAsync('assets/textures/titanium.webp');
         tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
@@ -498,8 +534,8 @@ async function loadModelFiles() {
         const faction=(UNITS[key]||BUILDINGS[key])?.faction;
         const living=faction==='marrow';
         file.scene.traverse(n=>{
-          if(living && n.isMesh && !n.geometry.attributes.normal) {
-            n.geometry.computeVertexNormals();
+          if(faction && n.isMesh && !n.geometry.attributes.normal) {
+            formNormals(n.geometry,living?.04:faction==='caravan'?.24:.54);
             n.material.flatShading=false;
           }
           prepareMesh(n);
@@ -528,6 +564,9 @@ async function loadModelFiles() {
         progress(Math.floor(74*++completed/total),'Loading fleet and star maps');
       }
     }));
+    if(skyProbe)for(const model of Object.values(loadedModels))model.traverse(n=>{
+      if(n.material?.userData.coating){n.material.envMap=skyProbe.texture;n.material.envMapIntensity=.49;}
+    });
     if(!released){progress(76,'Uploading textures'); await paintFrame();}
     const textures=Object.values(library);
     for(let i=0;i<textures.length;i++){
@@ -594,6 +633,7 @@ function compileWarm(draw=true) {
   if (!warmGroup || contextLost) return;
   const woken=[];
   scene.add(warmGroup);
+  for(const faction of ['charter','caravan','marrow'])weaponBatch(faction).visible=true;   // the munition meshes compile too
   try {
     for (const key of ['ore_1','crystal_1']) {
       if(loadedModels[key])for(const {mesh} of rockBatch(key))if(!mesh.count||!mesh.visible){woken.push([mesh,mesh.count,mesh.visible]);mesh.count=1;mesh.visible=true;}
@@ -622,6 +662,7 @@ async function warmScene() {
     compileWarm(true);
     await gpuIdle(12000);
   } finally {
+    resetOrdnance();
     if(!composer&&!plain)renderer.setSize(VW,VH,false);
   }
 }
@@ -824,6 +865,7 @@ function upgradeSpace(){
 const marrowClock={value:0};
 function finishSurface(mesh, rock, living, caravan) {
   const mat=mesh.material;
+  if(!rock)mat.userData.coating=true;
   mat.roughness=rock ? .87 : living ? .37 : caravan ? .27 : .34;
   mat.metalness=rock ? .16 : living ? .05 : caravan ? .35 : .48;
   mat.customProgramCacheKey=()=>rock?'mineral':living?'shell':caravan?'nacre':'alloy';
@@ -864,7 +906,10 @@ function finishSurface(mesh, rock, living, caravan) {
       // Wet elastic tissue, darker branching seams and drier mineral teeth.
       float tissue=ridges(localPos*6.);
       float cells=ridges(localPos*18.+tissue);
-      float pores=ridges(localPos*67.);
+      float pores=mix(.5,ridges(localPos*67.),1.-smoothstep(.008,.032,length(fwidth(localPos))));
+      float plates=abs(cells+.12*tissue-.58);
+      float fold=1.-smoothstep(.005,.066,plates);
+      diffuseColor.rgb*=1.-.24*fold;
       float capillary=abs(tissue+.19*cells-.57);
       float vein=1.-smoothstep(.005,.036,capillary);
       float flecks=1.-smoothstep(.015,.113,abs(pores-.46));
@@ -873,7 +918,7 @@ function finishSurface(mesh, rock, living, caravan) {
       diffuseColor.rgb*=.42+.49*tissue+.48*cells+.37*pores-.33*vein;
       diffuseColor.rgb*=mix(vec3(1.),vec3(1.,.59,.57),flesh*vein);
       roughnessFactor=clamp(.42-.22*flesh+.17*(cells-.5)+.07*flecks,.14,.58);
-      float ridge=.53*cells+.21*pores-.27*vein;
+      float ridge=.53*cells+.19*pores-.27*vein-.14*fold;
       normal=normalize(normal-vec3(dFdx(ridge),dFdy(ridge),0.)*.54);
       float slime=pow(max(0.,dot(normal,normalize(vec3(-.36,.56,.84)))),28.);
       totalEmissiveRadiance*=.49+.31*cells;
@@ -890,6 +935,12 @@ function finishSurface(mesh, rock, living, caravan) {
       float visible=1.-smoothstep(.26,.82,fwidth(stripe));
       float engraving=visible*(1.-smoothstep(.023,.123,abs(fract(stripe)-.5)));
       float nacre=.5+.5*cos(phase*34.+angle*6.);
+      float veins=phase*37.+.51*sin(q.x*9.-q.z*6.);
+      float lines=(1.-smoothstep(.13,.43,fwidth(veins)))*(1.-smoothstep(.021,.136,abs(fract(veins)-.5)));
+      float lip=visible*(1.-smoothstep(.01,.05,abs(fract(stripe)-.65)));
+      diffuseColor.rgb*=1.-.34*lines;
+      totalEmissiveRadiance+=vec3(.21,.137,.05)*lip;
+      normal=normalize(normal+vec3(dFdx(lines),dFdy(lines),0.)*.105);
       vec3 interference=mix(vec3(.83,1.,.97),vec3(1.,.936,.812),nacre);
       diffuseColor.rgb*=interference*(1.-.67*engraving);
       roughnessFactor+=.14*engraving;
@@ -899,13 +950,14 @@ function finishSurface(mesh, rock, living, caravan) {
       // Blend the geometric flats with the smoothed normals along rounded ribs.
       vec3 facet=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
       float curvature=dot(facet,normal);
-      normal=normalize(mix(facet,normal,.055+.71*smoothstep(.92,.999,curvature)));
+      normal=normalize(mix(facet,normal,.72+.28*smoothstep(.93,.999,curvature)));
       vec2 pt=(localPos.xz+vec2(.17,.77)*localPos.y)*vec2(8.,14.);
       float fade=1.-smoothstep(.22,.75,max(fwidth(pt).x,fwidth(pt).y));
       vec2 seam=abs(fract(pt)-.5);
-      float gap=smoothstep(.42,.499,max(seam.x,seam.y));
+      float gap=smoothstep(.453,.499,max(seam.x,seam.y));
+      float trim=smoothstep(.414,.456,max(seam.x,seam.y))*(1.-gap);
       float panel=grainHash(vec3(floor(pt),1.));
-      diffuseColor.rgb*=1.+fade*(panel*.27-.125-gap*.58);
+      diffuseColor.rgb*=1.+fade*(panel*.225-.103-gap*.68+trim*.21);
       roughnessFactor+=fade*(panel-.5)*.17;
       // Project onto the dominant local plane. Mipmaps remove distant shimmer.
       vec3 n=abs(cross(dFdx(localPos),dFdy(localPos)));
@@ -913,13 +965,13 @@ function finishSurface(mesh, rock, living, caravan) {
       vec3 plate=hasPanels ? texture2D(panelMap,atlasUV*1.87+.36).rgb : vec3(.68);
       float detail=dot(plate,vec3(.25,.62,.13));
       float recess=1.-smoothstep(.12,.58,detail);
-      vec3 tint=clamp(plate*1.68-.12,.15,1.43);
+      vec3 tint=clamp(plate*1.47+.015,.29,1.36);
       diffuseColor.rgb*=mix(vec3(.92),tint,.45+.55*fade);
       totalEmissiveRadiance*=mix(vec3(.63),tint*.69,.59+.41*fade);
       roughnessFactor=clamp(roughnessFactor+.24*recess-.07*detail,.17,.84);
       // Height gradients and a polished rim on service panels.
       vec2 slope=vec2(dFdx(detail),dFdy(detail));
-      normal=normalize(normal-vec3(slope,0.)*(.96*fade));
+      normal=normalize(normal-vec3(slope,0.)*(.56*fade));
       totalEmissiveRadiance+=vec3(.1,.118,.15)*length(slope)*fade;
     `;
     shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',
@@ -928,6 +980,7 @@ function finishSurface(mesh, rock, living, caravan) {
         float edgeLight=pow(1.-max(0.,dot(normal,normalize(vViewPosition))),3.);
         outgoingLight+=vec3(.082,.155,.27)*edgeLight*(.61+.39*normal.y);
         #include <output_fragment>`);
+    if(!rock)coatShader(shader,living?'marrow':caravan?'caravan':'charter');
   };
 }
 
@@ -995,6 +1048,7 @@ function useModelFile(e) {
     o.userData.flame.visible = false;
     o.userData.nozzle=clamp(-o.userData.flame.position.x*modelScale(e),.45,1.86);
   }
+  if(e.owner>=0)bindHull(o);
   return o;
 }
 
@@ -1204,6 +1258,7 @@ function syncEntities() {
     if (!o.parent && !o.userData.file) scene.add(o);        // model-file objects are drawn through the part batches
     o.userData.pass = pass;
     o.visible = true;
+    updateHullDetail(o,e,view.s*e.r);
     const u = o.userData, t = G.time;
     o.position.set(e.x, e.def.ambush && e.braced ? 4 : flyH(e), e.y);
     if (e.def.ambush) o.scale.y = e.braced ? 0.35 : 1;                                       // a burrowed Lurk lies flat
@@ -1240,6 +1295,7 @@ function syncEntities() {
     }
     if (u.cargo) u.cargo.visible = e.carry > 0;
     if (u.flame && u.file) {
+      u.flame.visible=false; // No solid exhaust cones over the projected plumes.
       u.flame.scale.x=u.flame.scale.y; u.flame.scale.y=1;
     }
     if(e.held){o.scale.x*=1.85;o.scale.z*=.56;o.rotation.y=-(e.orbA||0);}
@@ -1275,10 +1331,11 @@ const seen = (x, y) => G.revealAll || G.fog.visible[fogIndex(x, y)];
 
 function syncEffects() {
   const t = G.time;
-  // missiles and plasma bolts
+  syncOrdnance();
   let n = 0;
   for (const s of G.shots) {
     if (!seen(s.x, s.y)) continue;
+    if(s.kind==="missile"||s.source==="lancer")continue;
     const o = pooled(shotPool, n++, () => new THREE.Mesh(GEO.sph, glow('#ffffff', 2)));
     const plasma = s.kind === 'plasma';
     o.material = plasma ? glow('#bb99ff', 2.2) : glow('#ffb347', 2);
@@ -1601,6 +1658,7 @@ function drawScene() {
     ss.seen=G.time;
     if(redraw){renderer.shadowMap.needsUpdate=true;ss.time=G.time;}
   }
+  updateRegion();
   syncWorld(); conduits.sync(); syncEntities(); syncEffects(); syncEvents();
   present();
 }
@@ -1746,6 +1804,8 @@ function renderMinimap() {
 
 // called when a match ends or restarts: drop every 3D object of the old game
 function resetRender() {
+  invalidateHistory();
+  resetOrdnance();
   conduits?.reset();
   for (const [, o] of objs) if (o.parent) scene.remove(o); objs.clear();
   for (const b of partBatches.values()) { b.n = 0; b.mesh.count = 0; b.mesh.visible = false; }
@@ -1897,49 +1957,20 @@ function weaponRay(f,p,q,k) {
   flecks(q,10+w*5,k,c,7);
 }
 
-// The outer rockets of a salvo share one warhead and converge at impact.
-// Use the simulation projectile for the centerline, including homing turns.
 function drawPayload(s,arc,p,a){
-  const thorn=s.faction==='marrow', sail=s.faction==='caravan';
-  const rocket=s.kind==='missile'||arc.artillery;
-  const c=thorn?'#c6fa53':sail?'#52ffda':rocket?'#ff9935':'#b58aff';
-  const h=arc.progress, scale=clamp(p.s,.75,2.6);
-  const behind=worldToScreen(s.x-10*Math.cos(a),s.y-10*Math.sin(a),arc.height);
-  const angle=Math.atan2(p.y-behind.y,p.x-behind.x);
-  ctx.save();ctx.translate(p.x,p.y);ctx.rotate(angle);ctx.scale(scale,scale);
-  const spread=s.source==='frigate'||s.source==='cutter'?1:0;
-  for(let j=-spread;j<=spread;j++){
-    const path=v=>j*18*Math.sin(Math.PI*clamp(v,0,1));
-    const d=Math.hypot(s.tx-s.ox,s.ty-s.oy)||1;
-    let prev={x:0,y:path(h),s:1};
-    const len=Math.min(h*d,arc.artillery?78:54), n=Q.fx>=2?9:5;   // Low and Medium taper the trail in fewer steps
-    for(let i=1;i<=n;i++){
-      const v=i/n, x=-len*v, y=path(h+x/d)+(arc.artillery?x*.72*Math.cos(Math.PI*h):0);
-      const next={x,y,s:1};
-      if(rocket&&!thorn&&!sail&&i%2)sheet('smoke',next,4+11*v,v*.88,(1-v)*.53);
-      trail(prev,next,c,(1-v)*(rocket?3:8),.85*(1-v));
-      prev=next;
-    }
-    const tip={x:0,y:path(h),s:1};
-    halo(tip,rocket?10:20,c,.88);
-    ctx.save();ctx.translate(0,tip.y);ctx.rotate(Math.atan(j*56*Math.cos(h*Math.PI)/d));
-    ctx.globalAlpha=1;
-    if(rocket){
-      ctx.beginPath();
-      const pts=thorn?[[11,0],[-5,-4],[-2,-1],[-10,0],[-2,1],[-5,4]]:
-        [[9,0],[3,-2],[-4,-2],[-8,-4],[-7,0],[-8,4],[-4,2],[3,2]];
-      for(const [x,y] of pts)ctx.lineTo(x,y);
-      ctx.closePath();ctx.strokeStyle='#271828';ctx.lineWidth=1.2;ctx.stroke();
-      ctx.fillStyle=thorn?'#ff6853':sail?'#8dfff0':'#d5deea';ctx.fill();
-      ctx.fillStyle=c;ctx.fillRect(-6,-1,5,2);
-      ctx.fillStyle='#fff';ctx.fillRect(-11,-.75,6,1.5);
-    }else{
-      for(let n=0;n<2;n++){
-        ctx.beginPath();ctx.ellipse(0,0,11,4,G.time*7+n*1.57,0,Math.PI*2);
-        ctx.strokeStyle=n?c:'#ffffff';ctx.lineWidth=1.15;ctx.stroke();
-      }
-    }
-    ctx.restore();
+  if(s.kind==='missile'||arc.artillery){rocketFX(s,arc);return;}
+  // No graphic symbols on plasma. Its hot core is a lit mesh, with a
+  // chromatic wake and small streaks peeling away from the outer sheath.
+  const color=s.faction==='caravan'?'#44ffde':'#a776ff';
+  const at=(d,z)=>worldToScreen(s.x-d*Math.cos(a)-z*Math.sin(a),s.y-d*Math.sin(a)+z*Math.cos(a),arc.height);
+  const len=Math.min(66,Math.hypot(s.x-s.ox,s.y-s.oy));
+  const w=(5+s.splash*.05)*p.s;
+  halo(p,w*2.6,color,.76);
+  plumeFX(p,at(len,0),w*.77,color,.7);
+  ctx.save();
+  if(!reducedMotion.matches)for(let j=0;j<6;j++){
+    const k=(G.time*2.9+j/6)%1,z=Math.sin(j*7.34)*(.5+k)*7;
+    trail(at(len*k,z),at(len*k+6,z),color,p.s,.72*(1-k));
   }
   ctx.restore();
 }
@@ -2106,7 +2137,9 @@ function drawDetails(vis){
     const p=worldToScreen(e.x,e.y,flyH(e)), r=p.s*e.r;
     if(!p.s)continue;
     const dir=e.angle||0, along=(d,z=0)=>worldToScreen(e.x+Math.cos(dir)*d-Math.sin(dir)*z,e.y+Math.sin(dir)*d+Math.cos(dir)*z,flyH(e));
+    if(e.kind==='unit'&&Q.fx){ctx.save();ctx.globalCompositeOperation='lighter';engineFX(e,p,r,t,along,objs.get(e.id)?.userData);ctx.restore();}
     traffic(e,p,r,t,along);
+    closeDetails(e,r,t,along);
     if(e.type==='bore'&&e.built&&!e.husk){
       const rock=getEnt(e.host);
       if(rock)extraction(e,rock,p,along);
@@ -2331,6 +2364,7 @@ function moveHull(o,e,t) {
   const dt=clamp(t-(state.lastTime??t),0,.12);
   const turn=e.angle-(state.yaw??e.angle);
   const roll=e.moving?clamp(Math.atan2(Math.sin(turn),Math.cos(turn))*.065/Math.max(.015,dt),-.28,.28):0;
+  updateDrive(state,e,t,dt,roll);
   o.rotation.x+=(roll-o.rotation.x)*(1-Math.exp(-dt*6));
   o.rotation.z=.022*Math.sin(phase+t*1.8);
   o.position.y+=Math.min(1.8,e.r*.13)*Math.sin(t*1.55+phase);
@@ -2385,7 +2419,7 @@ function drawWakes(vis,t){
   for(const [key,bin] of wakeBins){
     if(!bin.length)continue;
     const w4=key%128, rest=(key-w4)/128, a8=rest%9, cl=(rest-a8)/9, layer=cl%2;
-    ctx.strokeStyle=WAKE_COLORS[(cl-layer)/2];ctx.globalAlpha=a8/8*(layer?.59:.16);ctx.lineWidth=w4/4;
+    ctx.strokeStyle=WAKE_COLORS[(cl-layer)/2];ctx.globalAlpha=a8/8*(layer?.26:.095);ctx.lineWidth=w4/4;
     ctx.beginPath();
     for(let i=0;i<bin.length;i+=4){ctx.moveTo(bin[i],bin[i+1]);ctx.lineTo(bin[i+2],bin[i+3]);}
     ctx.stroke();bin.length=0;

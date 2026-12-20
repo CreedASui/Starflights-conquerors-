@@ -534,12 +534,15 @@ const LIGHTING = {
      links        'low' = plain station links, 'high' = full detail (read by conduits.js)
      aniso        texture sharpness at a slant
      overlayDpr   most device pixels per CSS pixel for rings, bars and beams
+     occlusion, heat, shafts, temporal   contact shadows, engine/explosion heat haze, sun light
+                  shafts and temporal anti-aliasing (js/optics.js, HDR pipeline only)
+     detail       hull surface detail tier 0-3 (js/surfaces.js)
 ------------------------------------------------------------------- */
 const QUALITY = {
-  low:    { label: 'Low',    scale: 0.6, maxW: 1920, maxH: 1200, msaa: 0, bloom: false, bloomScale: 0.5, bloomMips: 3, shadows: 0,    shadowSoft: false, shadowEvery: 2, lights: [2, 1, 1], sky: 0, stars: 0.5, fx: 0, maxFx: 60,  links: 'low',  aniso: 1,  overlayDpr: 1 },
-  medium: { label: 'Medium', scale: 0.8, maxW: 1920, maxH: 1200, msaa: 2, bloom: true,  bloomScale: 0.5, bloomMips: 3, shadows: 1024, shadowSoft: false, shadowEvery: 2, lights: [4, 2, 2], sky: 1, stars: 1,   fx: 1, maxFx: 160, links: 'high', aniso: 4,  overlayDpr: 1.5 },
-  high:   { label: 'High',   scale: 1,   maxW: 1920, maxH: 1200, msaa: 4, bloom: true,  bloomScale: 1,   bloomMips: 5, shadows: 2048, shadowSoft: true,  shadowEvery: 1, lights: [6, 3, 2], sky: 1, stars: 1,   fx: 2, maxFx: 400, links: 'high', aniso: 8,  overlayDpr: 1.5 },
-  ultra:  { label: 'Ultra',  scale: 1,   maxW: 2560, maxH: 1440, msaa: 4, bloom: true,  bloomScale: 1,   bloomMips: 5, shadows: 4096, shadowSoft: true,  shadowEvery: 1, lights: [8, 6, 3], sky: 1, stars: 1,   fx: 3, maxFx: 999, links: 'high', aniso: 16, overlayDpr: 2 },
+  low:    { label: 'Low',    scale: 0.6, maxW: 1920, maxH: 1200, msaa: 0, bloom: false, bloomScale: 0.5, bloomMips: 3, shadows: 0,    shadowSoft: false, shadowEvery: 2, lights: [2, 1, 1], sky: 0, stars: 0.5, fx: 0, maxFx: 60,  links: 'low',  aniso: 1,  overlayDpr: 1,   occlusion: false, heat: false, shafts: false, temporal: false, detail: 0 },
+  medium: { label: 'Medium', scale: 0.8, maxW: 1920, maxH: 1200, msaa: 2, bloom: true,  bloomScale: 0.5, bloomMips: 3, shadows: 1024, shadowSoft: false, shadowEvery: 2, lights: [4, 2, 2], sky: 1, stars: 1,   fx: 1, maxFx: 160, links: 'high', aniso: 4,  overlayDpr: 1.5, occlusion: false, heat: true,  shafts: false, temporal: false, detail: 1 },
+  high:   { label: 'High',   scale: 1,   maxW: 1920, maxH: 1200, msaa: 4, bloom: true,  bloomScale: 1,   bloomMips: 5, shadows: 2048, shadowSoft: true,  shadowEvery: 1, lights: [6, 3, 2], sky: 1, stars: 1,   fx: 2, maxFx: 400, links: 'high', aniso: 8,  overlayDpr: 1.5, occlusion: true,  heat: true,  shafts: true,  temporal: false, detail: 2 },
+  ultra:  { label: 'Ultra',  scale: 1,   maxW: 2560, maxH: 1440, msaa: 4, bloom: true,  bloomScale: 1,   bloomMips: 5, shadows: 4096, shadowSoft: true,  shadowEvery: 1, lights: [8, 6, 3], sky: 1, stars: 1,   fx: 3, maxFx: 999, links: 'high', aniso: 16, overlayDpr: 2,   occlusion: true,  heat: true,  shafts: true,  temporal: true,  detail: 3 },
 };
 // Auto: where it starts, how far the render scale may drop (share of the window), and how patient it is (seconds).
 const QUALITY_AUTO = { start: 'medium', software: 'low', floor: 0.6, step: 0.1, rise: 0.05, slowFor: 2, calmFor: 4, dropAfter: 6 };

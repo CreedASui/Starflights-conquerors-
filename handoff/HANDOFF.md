@@ -1,3 +1,5 @@
+> **Status 2026-12-20:** the work below was finished and merged with GPT's station/material update (commit after 43e8f31). The sim fixes have tests; the graphics, loading screen and links were checked in a browser (no errors, memory stable over 3 matches and all presets). Not yet independently re-verified: the full performance before/after table and the Electron GPU flags on real hardware.
+
 # Handoff notes (2026-12-20)
 
 These are the results of four read-only investigations of the game as of commit `058a5c1`, written for whoever continues the work. Nothing in this folder is loaded by the game.
