@@ -356,7 +356,8 @@ function stationKit(o,e){
         const barrel=part(parent,'barrel',bio?'tissue':'core',size*.2,.083*size,z,.64*size,.096*size,.08*size);
         barrel.rotation.y=-side*(sail?.14:.045);
         if(tint==='charter')(parent.userData.barrels??=[]).push(barrel);
-        part(parent,'barrel',tint,.506*size,.083*size,z+side*size*(sail?.042:.013),.025*size,.027*size,.024*size);
+        const lip=part(parent,'barrel',tint,.506*size,.083*size,z+side*size*(sail?.042:.013),.025*size,.027*size,.024*size);
+        (parent.userData.tips??=[]).push(lip);
         for(let j=0;j<3;j++){
           const x=(j*.112-.1)*size;
           const scale=size*(1-j*.16);
@@ -454,7 +455,7 @@ function stationKit(o,e){
   for(const slot of ['gun','heavyGun']){
     const gun=group.userData[slot];if(!gun)continue;
     const target=getEnt(e[slot+'Aim']);
-    gun.rotation.y=target?e.angle-Math.atan2(target.y-e.y,target.x-e.x):.35*Math.sin(t+gun.position.z);
+    gun.rotation.y=target?(e.kind==='unit'?e.angle:0)-Math.atan2(target.y-e.y,target.x-e.x):.35*Math.sin(t+gun.position.z);
   }
   const ring=group.userData.ring;
   if(ring){

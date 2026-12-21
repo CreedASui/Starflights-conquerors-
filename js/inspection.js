@@ -149,10 +149,6 @@ function fitExterior(o,e){
       socket.rotation.y=conduit.rotation.y=panel.rotation.y;
       panel.userData.internals=[socket,conduit];
     }
-    if(bio&&!station){
-      const jaw=add('shell','alloy',.78,.08,side*.29,.4,.072,.091,'jaw');
-      jaw.rotation.z=.11;
-    }
   }
   if(sail){
     add('seat','core',0,.4,0,.215,.144,.215,'orbit');
@@ -190,7 +186,6 @@ function poseExterior(o,e,r){
     switch(pose){
       case 'rib':m.rotation.x=side*(.44+.16*b);m.position.y=y+.036*b;break;
       case 'lung':m.scale.y=h*(1+.22*b);break;
-      case 'jaw':m.rotation.y=side*(.18+.1*b-.58*shot);break;
       case 'pulse':m.scale.z=d*(1+.43*b+1.7*shot);break;
       case 'float':m.position.set(x,y+.044*b,z*(.61+.39*open+.043*b));m.rotation.x=side*(.28+.13*b);break;
       case 'tether':m.scale.x=w*(.69+.31*open+.14*b);break;

@@ -52,12 +52,13 @@ test('salvos batch by faction, respect visibility and leave simulation shots int
   })));
   const scene=new THREE.Scene();
   const context={THREE,scene,G:{shots,time:1},seen:()=>true,reducedMotion:{matches:false},
-    shotCurve:()=>({originX:0,originY:0,height:47,progress:.5})};
+    shotCurve:()=>({originX:0,originY:0,x:37,y:3,height:47,progress:.5})};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../js/propulsion.js'),'utf8'),context);
   context.syncOrdnance();
   assert.deepEqual(scene.children.map(m=>m.count),[108,108,36]);
   for(const mesh of scene.children){
     assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
+    assert.equal(mesh.instanceMatrix.array[12],37); // use the visual arc, leaving the simulated shot at x=30
     assert.ok(mesh.instanceMatrix.count>=mesh.count);
   }
   context.seen=()=>false;

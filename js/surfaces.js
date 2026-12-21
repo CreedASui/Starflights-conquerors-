@@ -241,6 +241,14 @@ function coatShader(s,key){
         diffuseColor.rgb*=1.+micro*(.46*(grain.r-.5)+sharp*(.46*bolt-.49*line));
         roughnessFactor=clamp(roughnessFactor+micro*(.22*(grain.r-.5)+.15*line*sharp),.16,.84);
       `}
+      // Oxide in seams, burnished contact edges and mottled organic skin.
+      vec3 wear=texture2D(strata,panelUV*1.93+vec2(.32,.67)).rgb;
+      float cavity=smoothstep(.42,.85,reliefMark+.32*(1.-wear.g));
+      float patina=(wear.r-.5)*micro;
+      float polish=smoothstep(.61,.88,wear.r+.16*wear.b)*micro;
+      diffuseColor.rgb*=1.+patina*.46-.28*cavity*micro;
+      diffuseColor.rgb+=polish*${key==='marrow'?'vec3(.062,.016,.009)':key==='caravan'?'vec3(.026,.066,.074)':'vec3(.071,.061,.052)'};
+      roughnessFactor=clamp(roughnessFactor+.19*micro*cavity+.21*patina-.16*polish,.11,.98);
       vec3 dx2=dFdx(-vViewPosition),dy2=dFdy(-vViewPosition);
       vec2 s2=dFdx(detailUV),t2=dFdy(detailUV);
       vec3 tu=cross(dy2,normal)*s2.x+cross(normal,dx2)*t2.x;

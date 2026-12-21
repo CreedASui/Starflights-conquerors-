@@ -93,7 +93,12 @@ function checks() {
     assert.equal(worker.hp,shipHP+(f==='marrow'?0:heal));
     assert.equal(h.hp,stationHP+(f==='marrow'?heal:0));
     game(f);assert.equal(G.players[0].tech.size,0);assert.equal(G.players[0].rp,0);
+    // An undefended Marrow HQ can now fall before the first 150 RP.
+    // Keep the dummy opponent alive for the entire research observation.
+    const dummy=G.ents.find(b=>b.owner===0&&b.type===F.hq);
+    dummy.hp=dummy.maxHp=1000000;
     for(let i=0;i<30*330;i++)stepGame(1/30);
+    assert(!G.over);
     assert(G.players[1].tech.size>=1);
     assert(G.players[1].rpSources.labs>0);
     assert(G.players.every(q=>Number.isFinite(q.res.ore+q.res.crystal+q.rp)));

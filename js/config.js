@@ -13,18 +13,17 @@ const MAP_SIZES = {
   colossal: { label: 'Colossal', size: 17000, fields: 50, maxAI: 7 },
 };
 
-/* AI difficulty. Deliberately gentle: the AI gets no head start and attacks late.
+/* AI difficulty. Attack readiness depends on the assembled force.
      gather   - resource multiplier (1 = same as the player)
-     grace    - seconds before it may launch its first attack
      wave     - fleet supply it gathers before the first attack (later waves grow by waveGrow, up to waveMax)
      think    - seconds between decisions (higher = slower to react)
      yards    - most warship factories it will build;  workers - most harvesters
-     fleet0 / fleetRate / fleetMax - the fleet supply it may have at the start, how much that allowance grows per minute, and its ceiling
+     fleetMax - standing fleet supply ceiling excluding supreme ships
      abilities / supremeAt - whether it uses active abilities, and from when it may build a supreme unit (0 = never) */
 const DIFFICULTY = {
-  easy:   { label: 'Easy',   gather: 0.7, grace: 600, wave: 10, waveGrow: 3, waveMax: 26, think: 2.5, yards: 1, workers: 14, fleet0: 6, fleetRate: 1.5, fleetMax: 30, abilities: false, supremeAt: 0 },
-  normal: { label: 'Normal', gather: 0.9, grace: 420, wave: 12, waveGrow: 4, waveMax: 38, think: 1.2, yards: 2, workers: 20, fleet0: 10, fleetRate: 2.5, fleetMax: 70, abilities: true,  supremeAt: 960 },
-  hard:   { label: 'Hard',   gather: 1.1, grace: 300, wave: 14, waveGrow: 5, waveMax: 50, think: 0.8, yards: 3, workers: 26, fleet0: 12, fleetRate: 4, fleetMax: 999, abilities: true,  supremeAt: 660 },
+  easy:   { label: 'Easy',   gather: 0.7, wave: 10, waveGrow: 3, waveMax: 26, think: 2.5, yards: 1, workers: 14, fleetMax: 30, abilities: false, supremeAt: 0 },
+  normal: { label: 'Normal', gather: 0.9, wave: 12, waveGrow: 4, waveMax: 38, think: 1.2, yards: 2, workers: 20, fleetMax: 70, abilities: true,  supremeAt: 960 },
+  hard:   { label: 'Hard',   gather: 1.1, wave: 14, waveGrow: 5, waveMax: 50, think: 0.8, yards: 3, workers: 26, fleetMax: 999, abilities: true,  supremeAt: 660 },
 };
 
 /* Map generator options shown in the menu. `v` is the value the generator uses. */

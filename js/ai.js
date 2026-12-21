@@ -15,7 +15,7 @@ function aiThink(p) {
   const packed = units.filter(u => u.def.deploysTo);
   if (!blds.length && !packed.length) return;
   const workers = units.filter(u => u.def.carry || u.def.builder);
-  const army = units.filter(u => (u.def.dmg || u.def.support) && !u.def.mine && !u.def.temp && !u.def.carry && !u.def.deploysTo);
+  const army = units.filter(u => (u.def.dmg || u.def.support) && !u.def.mine && !u.def.temp && !u.wingUntil && !u.def.carry && !u.def.deploysTo);
   const hqs = blds.filter(b => b.type === F.hq && b.built);
   const home = hqs[0] || blds[0] || packed[0];
   const dropoffs = blds.filter(isDropoff);
@@ -139,9 +139,9 @@ function aiThink(p) {
   const saving = F.rule === 'burrow' ? essential : (want && essential && !wantOk);
   if (!saving && !sunSave && !oreHold) {
     let supremes = units.filter(u => u.def.supreme).length + blds.reduce((n, b) => n + b.queue.filter(q => q === role.supreme).length, 0);
-    // the fleet is only allowed to grow at a set pace, so the AI cannot snowball far past a human player
+    // Production is constrained by actual income, supply, yards and difficulty.
     let fleetSup = army.reduce((n, u) => n + (u.def.supreme ? 0 : u.def.supply), 0) + blds.reduce((n, b) => n + b.queue.reduce((m, q) => m + (UNITS[q].dmg && !UNITS[q].supreme ? UNITS[q].supply * (UNITS[q].count || 1) : 0), 0), 0);
-    const fleetCap = Math.min(D.fleetMax, D.fleet0 + D.fleetRate * G.time / 60);
+    const fleetCap = D.fleetMax;
     let supFree = sup.cap - sup.used;
     for (const y of blds) {
       if ((y.type !== role.yard && !y.def.factory) || !y.built || !y.powered || y.switchT > 0 || y.queue.length >= 2) continue;
@@ -151,6 +151,12 @@ function aiThink(p) {
         if (p.res.iridium >= SU.cost.iridium && p.res.ore > SU.cost.ore * 0.6 && p.res.crystal > (SU.cost.crystal || 0) * 0.6 && army.length >= 8) continue;      // close: save up instead of spending
       }
       if (fleetSup >= fleetCap) continue;
+      // Bring a ranged escort before adding more fragile rush ships.
+      const escort=UNITS[role.mid];
+      if(army.length>=3&&army.filter(u=>u.type===role.mid).length<Math.floor(army.length/4)&&
+          canAfford(p,escort.cost)&&!cmdTrain(y,role.mid)){
+        fleetSup+=escort.supply*(escort.count||1);continue;
+      }
       let r = G.rand(), pick = role.light;
       if (G.rand() < 0.3) {                         // sometimes a specialist instead; never more than two of each unarmed kind
         const x = F.extras[Math.floor(G.rand() * F.extras.length)], xd = UNITS[x];
@@ -187,49 +193,127 @@ function aiThink(p) {
     }
   }
 
-  // --- fleet control
-  const c = G.size / 2, hd = Math.hypot(c - home.x, c - home.y) || 1;
-  const rallyX = home.x + (c - home.x) / hd * 260, rallyY = home.y + (c - home.y) / hd * 260;
-  const armySupply = army.reduce((n, u) => n + u.def.supply, 0);
-  const free = u => !u.fleeUntil || G.time > u.fleeUntil;
+  aiFleet(p,home,army,blds);
+}
 
-  if (s.attacking) {
-    let t = s.target && getEnt(s.target);
-    if (!t) { t = aiPickTarget(p, home); s.target = t ? t.id : null; }
-    if (!t || armySupply < s.wave * 0.25) {
-      s.attacking = false;
-      if (army.length) cmdMove(army.filter(free), rallyX, rallyY, false);
-    } else {
-      const idle = army.filter(u => !u.order && !u.braced && free(u));
-      if (idle.length) cmdMove(idle, t.x, t.y, true);
-    }
-  } else {
-    const threatened = p.alert && G.time - p.alert.time < 4;
-    if (threatened) {
-      const avail = army.filter(u => (!u.order || u.order.type === 'move') && free(u));
-      if (avail.length) cmdMove(avail, p.alert.x, p.alert.y, true);
-    } else {
-      const stray = army.filter(u => !u.order && !u.braced && free(u) && Math.hypot(u.x - rallyX, u.y - rallyY) > 220);
-      if (stray.length) cmdMove(stray, rallyX, rallyY, true);
-    }
-    if (armySupply >= s.wave && G.time > s.grace) {
-      const t = aiPickTarget(p, home);
-      if (t) {
-        s.attacking = true; s.target = t.id;
-        s.wave = Math.min(s.wave + D.waveGrow, D.waveMax);
-        cmdMove(army.filter(free), t.x, t.y, true);
-      }
+const fleetWeight=u=>u.def.dmg ? u.def.supply*clamp(u.hp/u.maxHp,.25,1) : 0;
+const combatPower=ships=>ships.reduce((total,u)=>total+fleetWeight(u),0);
+
+// Remember forces seen by our ships, not the human player's fog of war.
+// An old report gradually loses weight, so a single sighting can't deter us forever.
+function aiIntel(p,army,bases){
+  const reports=p.ai.reports??=new Map();
+  for(const [id,r] of reports)if(G.time-r.at>100)reports.delete(id);
+  for(const eye of [...army,...bases]){
+    if(eye.dead||eye.jammed||eye.kind==='building'&&!stationOnline(eye))continue;
+    const range=eye.def.sight||320;
+    for(const e of near(eye.x,eye.y,range)){
+      if(e.owner<0||e.owner===p.id||e.dead||dist(e,eye)>range||hiddenFrom(e,eye))continue;
+      const power=e.kind==='unit'?fleetWeight(e):e.def.shield?5:e.def.dmg?4:0;
+      if(power)reports.set(e.id,{x:e.x,y:e.y,owner:e.owner,power,at:G.time});
     }
   }
 }
-
-function aiPickTarget(p, home) {
-  let best = null, bd = Infinity;
-  for (const e of G.ents) {
-    if (e.owner < 0 || e.owner === p.id || e.dead || !isBase(e)) continue;
-    const d = dist(e, home) * (e.def.raidWeight || 1); if (d < bd) { bd = d; best = e; }
+function aiResistance(p,t,radius=620){
+  let total=0;
+  for(const r of p.ai.reports.values())if(r.owner===t.owner&&dist(t,r)<radius)
+    total+=r.power*(1-(G.time-r.at)/100);
+  return total;
+}
+function aiPickTarget(p,home){
+  let best=null,score=Infinity;
+  const raider=p.ai.personality==='Raider';
+  for(const e of G.ents){
+    if(e.owner<0||e.owner===p.id||e.dead||!isBase(e))continue;
+    const economy=e.def.dropoff||e.def.income||e.def.sunYield;
+    const value=raider&&economy?.66:e.def.produces?.83:e.def.shield||e.def.dmg?1.24:1;
+    const retry=p.ai.avoid===e.id&&p.ai.avoidUntil>G.time?1.9:1;
+    const risk=aiResistance(p,e);
+    const cost=(dist(home,e)+risk*(raider?140:82))*value*retry*(e.def.raidWeight||1);
+    if(cost<score){score=cost;best=e;}
   }
   return best;
+}
+function aiFleet(p,home,army,bases){
+  const s=p.ai,D=s.diff,raider=s.personality==='Raider',fort=s.personality==='Bastion';
+  aiIntel(p,army,bases);
+  const free=u=>!(u.fleeUntil>G.time||u.switchT>0||u.armT>0);
+  const fresh=army.filter(free);
+  const c=G.size/2,a=Math.atan2(c-home.y,c-home.x);
+  const rally={x:home.x+260*Math.cos(a),y:home.y+260*Math.sin(a)};
+  const danger=p.alert&&G.time-p.alert.time<8&&dist(home,p.alert)<750;
+  const group=s.sortie;
+  const reserves=fresh.filter(u=>!group?.ids.has(u.id));
+  // Newly trained ships always form the next group. Never send singles across the map.
+  const guard=reserves.filter(u=>!u.braced&&(!u.order||u.order.type==='move'));
+  if(danger){
+    const local=guard.filter(u=>dist(u,home)<850);
+    if(local.length)cmdMove(local,p.alert.x,p.alert.y,true);
+  }else{
+    const stray=guard.filter(u=>!u.order&&dist(u,rally)>175);
+    if(stray.length)cmdMove(stray,rally.x,rally.y,false);
+  }
+  if(group){
+    const members=army.filter(u=>group.ids.has(u.id));
+    const active=members.filter(free),power=combatPower(active);
+    let t=getEnt(s.target);
+    const center={x:0,y:0};
+    for(const u of active){center.x+=u.x/active.length;center.y+=u.y/active.length;}
+    // Exploit a breach with the current group only. An intact strike force
+    // can finish nearby objectives without marching home between stations.
+    if(!t&&!danger&&power>=group.initial*.7&&active.length>=4){
+      const next=aiPickTarget(p,center);
+      if(next&&dist(center,next)<850&&aiResistance(p,next)<power*1.2){
+        t=next;s.target=t.id;group.best=dist(center,t);group.progress=G.time;
+        cmdMove(active.filter(u=>!u.braced),t.x,t.y,true);
+      }
+    }
+    const remaining=t?dist(center,t):0;
+    if(remaining<group.best-75){group.best=remaining;group.progress=G.time;}
+    const fighting=active.some(u=>G.time-u.firedAt<3||G.time-u.lastHit<3);
+    const outmatched=t&&remaining<900&&aiResistance(p,t)>power*(fort?1.35:1.7);
+    const recall=danger&&combatPower(reserves)<Math.max(4,power*.3);
+    if(!t||t.owner===p.id||recall||power<group.initial*.45||active.length<3||
+        outmatched||(!fighting&&G.time-group.progress>36)||G.time-group.progress>115){
+      if(t&&!recall){s.avoid=t.id;s.avoidUntil=G.time+120;}
+      for(const u of members){
+        delete u.marchSpeed;
+        if(u.braced&&hasAbility(u,'brace'))cmdAbility([u],'brace');
+      }
+      cmdMove(active,recall?p.alert.x:rally.x,recall?p.alert.y:rally.y,!!recall);
+      s.sortie=null;s.attacking=false;s.target=null;
+      return;
+    }
+    // Cruise at the escort's pace until the group reaches engagement range.
+    // Release the speed limit immediately for combat or emergency evasion.
+    const cruise=!fighting&&remaining>620;
+    const speed=cruise?Math.min(...active.map(u=>u.def.speed)):Infinity;
+    for(const u of members)u.marchSpeed=cruise&&free(u)?speed:Infinity;
+    const idle=active.filter(u=>!u.order&&!u.braced);
+    if(idle.length)cmdMove(idle,t.x,t.y,true);
+    return;
+  }
+  if(danger)return;
+  const ready=fresh.filter(u=>dist(u,rally)<410&&!u.braced&&u.hp>=u.maxHp*.55&&
+    (!u.order||u.order.type==='move'));
+  const armed=ready.filter(u=>u.def.dmg);
+  if(armed.length<(raider?5:7))return;
+  const target=aiPickTarget(p,home);if(!target)return;
+  const reserve=fort?3:raider?1:2;
+  // Leave a guard on the approach and require a credible fighting force even
+  // when a single capital ship or several support ships supply most of the mass.
+  const watch=new Set(armed.slice().sort((a,b)=>a.def.supply-b.def.supply).slice(0,reserve));
+  const squad=ready.filter(u=>!watch.has(u));
+  const power=combatPower(squad);
+  const resistance=aiResistance(p,target);
+  const needed=Math.min(D.waveMax,Math.max(s.wave,Math.ceil(resistance*(raider?1:1.25))));
+  if(power<needed||squad.filter(u=>u.def.dmg).length<4)return;
+  s.attacking=true;s.target=target.id;
+  s.sortie={ids:new Set(squad.map(u=>u.id)),initial:power,best:dist(rally,target),progress:G.time};
+  s.wave=Math.min(s.wave+D.waveGrow,D.waveMax);
+  const speed=Math.min(...squad.map(u=>u.def.speed));
+  for(const u of squad)u.marchSpeed=speed;
+  cmdMove(squad,target.x,target.y,true);
 }
 
 /* ---- Charter: a miner constructs it, inside the power field ---- */

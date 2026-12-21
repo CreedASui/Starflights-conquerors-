@@ -529,6 +529,7 @@ async function loadModelFiles() {
     release();
   },LOAD_CAP);
   try {
+    prepareCues();library.strata=strataMap();
     ensureSunLights();
     conduits=initConduits();
     if(!fromDisk)job('deep field',async()=>{
@@ -565,6 +566,7 @@ async function loadModelFiles() {
           prepareMesh(n);
           if(n.isMesh && (n.material.name==='paint'||n.material.name.startsWith('team')))finishSurface(n,rock,living,faction==='caravan',feeler);
         });
+        if(faction)measureGun(key,file.scene);
         loadedModels[key]=file.scene;
       });
       const family=(name,n)=>Array.from({length:n},(_,i)=>name+'_'+(i+1));
@@ -751,7 +753,7 @@ function buildWarmGroup() {
     item.castShadow=m.isMeshStandardMaterial===true;
   }
   test.add(new THREE.Line(GEO.box,new THREE.LineBasicMaterial()));
-  warmBattleArt(test);
+  warmBattleArt(test);prepareFragments(test);
   // Retain one reference per program across match resets.
   warmScene.samples=test.children.filter(o=>o.material).map(o=>o.material);
   return test;
@@ -1088,6 +1090,7 @@ function finishSurface(mesh, rock, living, caravan, feeler=false) {
     mat.flatShading=false;
   }
   mat.onBeforeCompile=shader=>{
+    shader.uniforms.strata={value:library.strata};
     shader.uniforms.simTime=living?marrowClock:artClock;
     shader.uniforms.panelMap={value:library.titanium||null};
     shader.uniforms.hasPanels={value:!!library.titanium};
@@ -1095,7 +1098,7 @@ function finishSurface(mesh, rock, living, caravan, feeler=false) {
       '#include <begin_vertex>\n localPos=position;');
     shader.fragmentShader=`varying vec3 localPos;
       uniform float simTime;
-      uniform sampler2D panelMap;
+      uniform sampler2D strata,panelMap;
       uniform bool hasPanels;
       float grainHash(vec3 p){
         p=fract(p*vec3(.1031,.11369,.13787));p+=dot(p,p.yzx+19.19);
@@ -1109,6 +1112,10 @@ function finishSurface(mesh, rock, living, caravan, feeler=false) {
            mix(grainHash(i+vec3(0,1,1)),grainHash(i+1.),f.x),f.y),f.z);
       }
     `+shader.fragmentShader;
+    if(rock){
+      shader.vertexShader='attribute float fissure; varying float stress;\n'+shader.vertexShader.replace('localPos=position;', 'localPos=position;stress=fissure;');
+      shader.fragmentShader='varying float stress;\n'+shader.fragmentShader;
+    }
     const surface=rock?`
       // Object-space strata and impact bowls, filtered as the camera pulls away.
       float footprint=length(fwidth(localPos));
@@ -1125,7 +1132,16 @@ function finishSurface(mesh, rock, living, caravan, feeler=false) {
       dist*=1.+.82*center.y;
       float bowl=(1.-smoothstep(.08,.235,dist))*closeUp;
       float lip=(1.-smoothstep(.005,.058,abs(dist-.225)))*closeUp*(.42+.58*grain);
-      float relief=.42*bed+.22*grit+.13*grain+.05*band*closeUp-.15*crack-.21*bowl+.094*lip;
+      // Triplanar ridged stone, with dark seams that gradually open under stress.
+      vec3 projected=localPos*.83+bed*.065;
+      vec3 weights=abs(cross(dFdx(localPos),dFdy(localPos)));
+      weights*=weights;weights/=max(1.e-16,dot(weights,vec3(1.)));
+      vec3 rockMap=texture2D(strata,projected.yz).rgb*weights.x+
+        texture2D(strata,projected.zx).rgb*weights.y+texture2D(strata,projected.xy).rgb*weights.z;
+      float seam=(1.-smoothstep(.035,.19+.17*stress,rockMap.g))*closeUp;
+      float split=smoothstep(.34,.97,stress)*seam;
+      float gritHeight=rockMap.r*.29+rockMap.b*.13-.24*seam;
+      float relief=(gritHeight-.21)*closeUp+.42*bed+.22*grit+.13*grain+.05*band*closeUp-.15*crack-.21*bowl+.094*lip;
       vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
       vec3 u=cross(dy,normal),v=cross(normal,dx);
       vec3 slope=u*dFdx(relief)+v*dFdy(relief);
@@ -1134,8 +1150,11 @@ function finishSurface(mesh, rock, living, caravan, feeler=false) {
       diffuseColor.rgb*=max(.21,.36+1.48*relief-.32*crack-.22*bowl+.27*lip);
       roughnessFactor=clamp(.97-.31*grain-.14*lip,.47,1.);
       // Exposed veins catch oblique light, leaving the surrounding stone matte.
+      diffuseColor.rgb*=1.-.52*seam;
       float ore=smoothstep(.06,.29,diffuseColor.r-diffuseColor.b);
       float ice=smoothstep(.14,.43,diffuseColor.b-diffuseColor.r);
+      vec3 core=mix(vec3(2.7,.68,.14),vec3(.17,1.25,2.7),ice);
+      totalEmissiveRadiance+=core*split*split;
       float mineral=max(ore,ice);
       float glint=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
       roughnessFactor=mix(roughnessFactor,.24+.19*grain,mineral);
@@ -1435,7 +1454,12 @@ function rockBatch(key) {
     model.updateMatrixWorld();
     model.traverse(n => {
       if (!n.isMesh) return;
-      const mesh = new THREE.InstancedMesh(n.geometry,n.material,256);
+      // Each batch owns the per-instance attribute, including its upload lifecycle.
+      const geometry=new THREE.BufferGeometry();
+      for(const [name,attr] of Object.entries(n.geometry.attributes))geometry.setAttribute(name,attr);
+      geometry.setIndex(n.geometry.index);
+      geometry.setAttribute('fissure',new THREE.InstancedBufferAttribute(new Float32Array(256),1).setUsage(THREE.DynamicDrawUsage));
+      const mesh = new THREE.InstancedMesh(geometry,n.material,256);
       mesh.count=0;
       mesh.frustumCulled=false;
       mesh.receiveShadow=true;
@@ -1463,6 +1487,7 @@ function submitRock(e,key){
   rockPose.scale.set(e.held?r*1.85:r,r*(1-.49*depth),e.held?r*.56:r);
   rockPose.updateMatrix();
   for(const {mesh,offset,matrix} of group){
+    mesh.geometry.attributes.fissure.setX(mesh.count,1-clamp(e.type==='basalt'?e.hp/e.maxHp:e.amount/(e.maxAmount||1),0,1));
     mesh.setMatrixAt(mesh.count++,matrix.multiplyMatrices(rockPose.matrix,offset));
   }
   return true;
@@ -1471,6 +1496,7 @@ function flushRocks() {
   for(const group of rockBatches.values())for(const {mesh} of group){
     mesh.visible=mesh.count>0;
     if(mesh.visible){
+      mesh.geometry.attributes.fissure.needsUpdate=true;
       mesh.instanceMatrix.updateRange.count=mesh.count*16;
       mesh.instanceMatrix.needsUpdate=true;
     }
@@ -1518,7 +1544,7 @@ function syncEntities() {
     const pad=(e.r+80)*view.s+40;
     const show=!!view.s&&view.x>=-pad&&view.x<=VW+pad&&view.y>=-pad&&view.y<=VH+pad&&inSight(e);
     if(show&&e.type==='basalt'&&submitRock(e,'basalt_'+(1+e.id%6)))continue;
-    if (show && (e.type==='ore'||e.type==='crystal') && loadedModels[variant(e)] && submitRock(e,variant(e))) continue;
+    if (show && (e.type==='ore'||e.type==='crystal'||e.type==='iridium') && loadedModels[variant(e)] && submitRock(e,variant(e))) continue;
     let o = objs.get(e.id);
     if (o && (o.userData.type !== e.type||o.userData.owner!==e.owner)) { if (o.parent) scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
     if (!show) {
@@ -1592,10 +1618,14 @@ function syncEntities() {
     if(u.legs){u.legs.scale.z=.32+.68*(e.braced?1-change:change);u.legs.visible=e.braced||change>0;}
     for(const n of [u.sails,u.booms]) if(n)n.scale.z=e.kind==='building'?1-.7*change:1+.65*change;
     if(e.kind==='unit') articulate(o,e,t);
+    poseMounts(o,e);
     if(living&&e.kind==='unit')lashPose(o,e,t,view.s*e.r);
     if(u.core && e.armT>0) u.core.scale.multiplyScalar(1.3+.36*Math.sin(t*37));
     if(u.core && e.boostUntil>t)u.core.scale.multiplyScalar(1.32);
-    if(u.carry && !e.carry) bursts.push({x:e.x,y:e.y,t,size:22,label:u.carry});
+    if(u.carry && !e.carry){
+      bursts.push({x:e.x,y:e.y,t,size:22,label:u.carry});
+      if(onScreen&&cam.zoom>.7)playCue('cargo',view);
+    }
     u.carry=e.carry&&e.owner===G.human?'+'+Math.round(e.carry*e.carryMult*G.players[e.owner].gather)+' '+e.carryType:null;
     if(e.def.ambush && u.buried!==undefined && u.buried!==hidden(e))bursts.push({x:e.x,y:e.y,t,size:32});
     u.buried=!!e.def.ambush&&hidden(e);
@@ -1606,7 +1636,7 @@ function syncEntities() {
     u.entity=e;
     if (u.file) submitParts(o);
   }
-  battleWorld();driftPanels();flushRocks(); flushParts();
+  battleWorld();fractureWorld();driftPanels();flushRocks(); flushParts();
   for (const [id, o] of objs) if (o.userData.pass !== pass) {
     const e=o.userData.entity;
     if(e?.exploded && o.visible && seen(e.x,e.y) && !reducedMotion.matches){
@@ -1633,7 +1663,7 @@ function syncEffects() {
     const plasma = s.kind === 'plasma';
     o.material = plasma ? glow('#bb99ff', 2.2) : glow('#ffb347', 2);
     const arc=shotCurve(s);
-    o.position.set(s.x, arc.height, s.y); o.rotation.y = -(s.angle || 0);
+    o.position.set(arc.x, arc.height, arc.y); o.rotation.y = -(s.angle || 0);
     plasma ? o.scale.setScalar((5 + (s.splash || 0) * 0.05)*(1+.17*Math.sin(t*21))) : o.scale.set(8, 2, 2);
   }
   hideRest(shotPool, n);
@@ -2132,12 +2162,17 @@ function shotCurve(s) {
   let e=trajectories.get(s);
   if(!e) {
     e={originX:s.ox??s.x,originY:s.oy??s.y,artillery:s.source==='lancer'};
+    const src=getEnt(s.srcId);
+    e.start=src&&isVisible(src)?muzzlePoint(src,s.port,s.slot):{x:e.originX,y:e.originY,h:18};
     trajectories.set(s,e);
   }
   const a=Math.hypot(s.x-e.originX,s.y-e.originY),b=Math.hypot(s.tx-s.x,s.ty-s.y);
   const k=a/(a+b||1);
   e.progress=k;
-  e.height=18+Math.sin(k*Math.PI)*(e.artillery?110:s.kind==='missile'?29:0);
+  // Keep simulation time of flight and interception rules unchanged.
+  e.x=s.x+(e.start.x-e.originX)*(1-k);
+  e.y=s.y+(e.start.y-e.originY)*(1-k);
+  e.height=18+(e.start.h-18)*(1-k)+Math.sin(k*Math.PI)*(e.artillery?110:s.kind==='missile'?29:0);
   return e;
 }
 function flashPool(t) {
@@ -2152,11 +2187,17 @@ function flashPool(t) {
   }
   for(const f of G.fx) {
     if(!seen(f.x,f.y))continue;
-    if(f.type==='laser'&&!reducedMotion.matches)lights.push([f.x,f.y,f.color,f.wide?3.5:1.45, f.wide?430:170]);
+    if((f.type==='laser'||f.type==='muzzle')&&!reducedMotion.matches){
+      const e=getEnt(f.srcId),m=e&&isVisible(e)?muzzlePoint(e,f.port,f.slot):f;
+      lights.push([m.x,m.y,f.color||'#bb99ff',f.source==='sovereign'?7:f.wide?3.5:1.45,f.wide?430:170]);
+    }
+    if(f.type==='shatter'&&f.t>.14&&f.t<.48&&!reducedMotion.matches)lights.push([f.x,f.y,fractureTints[f.rock],5*(.48-f.t)/.34,240]);
     if(f.type==='explosion')lights.push([f.x,f.y,'#ff9948',LIGHTING.explosionLight*(1-f.t/f.life)*Math.min(3,f.size/20),300+f.size*8]);
     if(f.type==='ring' && f.size>=240 && (f.color==='#ff8a7a'||f.life===.6))lights.push([f.x,f.y,f.shrink?'#ff352c':'#59eaff',4*(1-f.t/f.life),620]);
   }
-  for(const s of G.shots)if(seen(s.x,s.y))lights.push([s.x,s.y,s.kind==='plasma'?'#ab68ff':'#ffb166',1.45,190]);
+  for(const s of G.shots)if(seen(s.x,s.y)){
+    const arc=shotCurve(s);lights.push([arc.x,arc.y,s.kind==='plasma'?'#ab68ff':'#ffb166',1.45,190]);
+  }
   lights.sort((a,b)=>(Math.abs(a[0]-cam.x)+Math.abs(a[1]-cam.y))-(Math.abs(b[0]-cam.x)+Math.abs(b[1]-cam.y)));
   flashLights.forEach((l,i)=>{
     const a=i<Q.lights[0]?lights[i]:null;if(!a){l.intensity=0;return;}
@@ -2254,7 +2295,7 @@ function weaponRay(f,p,q,k) {
       }
     }
   }else{
-    beam(at(.05),q,c,w,alpha);
+    beam(p,q,c,w,alpha);
     if(prism){
       for(let side=-1;side<=1;side+=2){
         const pts=[p], n=Q.fx>=2?10:5;
@@ -2272,8 +2313,8 @@ function drawPayload(s,arc,p,a){
   // No graphic symbols on plasma. Its hot core is a lit mesh, with a
   // chromatic wake and small streaks peeling away from the outer sheath.
   const color=s.faction==='caravan'?'#44ffde':'#a776ff';
-  const at=(d,z)=>worldToScreen(s.x-d*Math.cos(a)-z*Math.sin(a),s.y-d*Math.sin(a)+z*Math.cos(a),arc.height);
-  const len=Math.min(66,Math.hypot(s.x-s.ox,s.y-s.oy));
+  const at=(d,z)=>worldToScreen(arc.x-d*Math.cos(a)-z*Math.sin(a),arc.y-d*Math.sin(a)+z*Math.cos(a),arc.height);
+  const len=Math.min(66,Math.hypot(arc.x-arc.start.x,arc.y-arc.start.y));
   const w=(5+s.splash*.05)*p.s;
   halo(p,w*2.6,color,.76);
   plumeFX(p,at(len,0),w*.77,color,.7);
@@ -2287,16 +2328,21 @@ function drawPayload(s,arc,p,a){
 function artFx(f) {
   const k=f.t/f.life,p=worldToScreen(f.x,f.y,16),fresh=!visitedFx.has(f);
   visitedFx.add(f);
-  if(fresh && p.s && p.x>=0 && p.x<VW && p.y>=0 && p.y<VH && (f.type==='laser'||f.type==='explosion'))playCue(f.type,p);
+  if(fresh&&p.s&&p.x>=0&&p.x<VW&&p.y>=0&&p.y<VH)playCue(effectSound(f),p);
   ctx.save();
+  if(f.type==='shatter'){drawFracture(f);ctx.restore();return true;}
+  if(f.type==='muzzle'){drawMuzzle(f,k);ctx.restore();return true;}
   if(f.type==='laser') {
     const target=getEnt(f.target), src=getEnt(f.srcId);
-    if(src&&isVisible(src))Object.assign(p,worldToScreen(src.x,src.y,flyH(src)));
+    if(src&&isVisible(src)){
+      const m=muzzlePoint(src,f.port,f.slot);
+      f.muzzle=m;Object.assign(p,worldToScreen(m.x,m.y,m.h));
+    }else if(f.muzzle)Object.assign(p,worldToScreen(f.muzzle.x,f.muzzle.y,f.muzzle.h));
     const q=target&&isVisible(target)?worldToScreen(target.x,target.y,flyH(target)):worldToScreen(f.x2,f.y2,16);
     if(!q.s||!p.s){ctx.restore();return false;}
     if(fresh) {
       const sender=src&&isVisible(src)?src:null;
-      if(sender?.type==='harpooner'||sender?.type==='leech'||sender?.frenzyUntil>G.time)bursts.push({x:f.x,y:f.y,x2:f.x2,y2:f.y2,t:G.time,weapon:sender.type,color:f.color,angle:sender.angle});
+      if(sender?.type==='harpooner'||sender?.type==='leech'||sender?.frenzyUntil>G.time)bursts.push({x:f.muzzle.x,y:f.muzzle.y,x2:f.x2,y2:f.y2,t:G.time,weapon:sender.type,color:f.color,angle:sender.angle});
       if(f.wide&&f.color==='#78ffdc')bursts.push({x:f.x,y:f.y,x2:f.x2,y2:f.y2,t:G.time,weapon:'devour'});
     }
     if(f.source) weaponRay(f,p,q,k);
@@ -2539,7 +2585,7 @@ function drawDetails(vis){
   }
   for(const s of G.shots) {
     if(!seen(s.x,s.y))continue;
-    const e=shotCurve(s),a=s.angle||0,p=worldToScreen(s.x,s.y,e.height);
+    const e=shotCurve(s),a=s.angle||0,p=worldToScreen(e.x,e.y,e.height);
     if(!p.s)continue;
     drawPayload(s,e,p,a);
   }
@@ -2622,7 +2668,7 @@ function articulate(o,e,t) {
   const mine=e.order?.phase==='mine', work=mine || !!e.repId;
   if(u.slide){
     u.restX??=u.slide.position.x;
-    u.slide.position.x=u.restX+.021*Math.sin(time*2+phase)-.19*shot;
+    u.slide.position.x=u.restX+.021*Math.sin(time*2+phase)-.071*shot;
   }
   if(u.finl&&u.finr){
     const sail=e.def.faction==='caravan';

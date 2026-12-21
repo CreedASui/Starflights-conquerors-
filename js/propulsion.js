@@ -78,7 +78,7 @@ function syncOrdnance(){
       const offset=side*span*wave, lateral=side*span*bend;
       const size=arc.artillery?1.32:side?.81:1;
       dir.set(dx-dz*lateral,height*bend,dz+dx*lateral).normalize();
-      pose.position.set(s.x-offset*dz,arc.height,s.y+offset*dx);
+      pose.position.set(arc.x-offset*dz,arc.height,arc.y+offset*dx);
       pose.quaternion.setFromUnitVectors(forward,dir);
       pose.rotateX(reducedMotion.matches?0:arc.progress*4+side);
       pose.scale.setScalar(size);pose.updateMatrix();

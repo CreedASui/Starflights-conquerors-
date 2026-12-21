@@ -36,8 +36,8 @@ function initFrontier(){
     if(!p.isAI)continue;
     const ai=p.ai;
     ai.personality=['Raider','Bastion','Admiral'][(p.id+G.seed)%3];
-    if(ai.personality==='Raider'){ai.wave=Math.max(4,Math.round(ai.wave*.7));ai.grace*=.83;}
-    if(ai.personality==='Bastion'){ai.wave+=5;ai.grace*=1.18;}
+    if(ai.personality==='Raider'){ai.wave=Math.max(4,Math.round(ai.wave*.7));}
+    if(ai.personality==='Bastion'){ai.wave+=5;}
     if(ai.personality==='Admiral')p.pattern='Wedge';
   }
   for(const e of G.ents){
@@ -254,9 +254,10 @@ function battery(b,slot,range,rocket){
   b[slot]=G.time+(t?(rocket?2.6:1.45):.35);
   if(!t)return;
   b[slot+'Aim']=t.id;
-  if(rocket)G.shots.push({source:b.type,faction:b.def.faction,ox:b.x,oy:b.y,x:b.x,y:b.y,tid:t.id,speed:430,dmg:48,owner:b.owner,srcId:b.id,kind:'missile',tx:t.x,ty:t.y,splash:62});
+  if(rocket)addFx('muzzle',b.x,b.y,{slot,source:b.type,srcId:b.id,weapon:'missile',faction:b.def.faction,life:.13});
+  if(rocket)G.shots.push({slot,source:b.type,faction:b.def.faction,ox:b.x,oy:b.y,x:b.x,y:b.y,tid:t.id,speed:430,dmg:48,owner:b.owner,srcId:b.id,kind:'missile',tx:t.x,ty:t.y,splash:62});
   else{
-    addFx('laser',b.x,b.y,{x2:t.x,y2:t.y,color:G.players[b.owner].color,life:.19});
+    addFx('laser',b.x,b.y,{slot,srcId:b.id,source:b.type,target:t.id,faction:b.def.faction,x2:t.x,y2:t.y,color:G.players[b.owner].color,life:.19});
     damage(t,range>400?85:32,b);
   }
 }

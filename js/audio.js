@@ -37,23 +37,102 @@ function panNode(ac,pan){
   node.connect(ac.destination);
   return node;
 }
+// Mono one-shots are rendered once, before launch. Each layer describes
+// onset, duration, starting and ending pitch, level and filtered noise mix.
+// A local RNG keeps sound design independent of the match seed.
+const patches={
+  menu:[[0,.09,540,780,.09],[.017,.095,1080,1210,.026]],
+  link:[[0,.18,490,660,.06],[.062,.24,880,990,.042]],
+  unlink:[[0,.17,770,480,.06],[.05,.24,460,246,.042]],
+  cargo:[[0,.082,1460,620,.038,.72],[.035,.16,336,425,.035]],
+  complete:[[0,.28,173,93,.11,.48],[.069,.19,390,392,.064],[.136,.24,589,587,.052]],
+  jump:[[0,.25,110,970,.08,.22],[.052,.44,1700,81,.19,.9],[.08,.52,95,54,.13]],
+  launch:[[0,.34,160,550,.08,.42],[.06,.35,86,156,.12]],
+  arrival:[[0,.44,820,132,.19,.64],[.11,1.38,91,34,.4],[.13,.75,205,88,.18,.14],[.19,1.2,210,45,.28,1]],
+  cannon:[[0,.13,2180,330,.27,.52],[.016,.72,146,46,.31],[.02,.49,620,77,.21,.46],[.07,.82,270,54,.22,1]],
+  siege:[[0,.12,3200,270,.26,.88],[.011,.57,266,79,.23,.25],[.02,1.64,89,32,.47],
+         [.047,1.09,172,64,.2],[.082,1.35,390,43,.39,1],[.22,.85,96,42,.14,.32]],
+  plasma:[[0,.31,920,130,.16,.12],[.01,.41,188,62,.19],[.025,.44,710,90,.13,.93]],
+  missile:[[0,.1,530,120,.17,.6],[.02,.52,1900,320,.19,.98],[.04,.28,250,94,.12]],
+  laser:[[0,.126,1190,235,.091],[0,.083,2440,470,.042,.25],[.01,.16,780,130,.062,.77]],
+  prism:[[0,.21,1660,410,.078],[.005,.26,1110,269,.06],[.026,.34,810,365,.045,.4]],
+  bite:[[0,.082,1510,183,.16,.93],[.018,.25,324,78,.12,.36],[.067,.19,580,168,.082,.65]],
+  drain:[[0,.34,316,116,.13,.49],[.038,.32,168,502,.072],[.095,.17,910,430,.06,.64]],
+  shield:[[0,.14,930,260,.09,.32],[0,.27,285,119,.1],[.013,.27,529,350,.043]],
+  collapse:[[0,.45,1930,102,.22,.44],[.04,.56,740,135,.13],[.07,.72,185,43,.24]],
+  hit:[[0,.082,2980,700,.095,.87],[.005,.13,410,160,.07,.36]],
+  explosion:[[0,.108,2420,284,.16,.92],[.009,.58,138,44,.22],[.02,.61,710,62,.29,1]],
+  shatter:[[0,.068,3910,960,.21,.91],[.05,.074,2110,620,.19,.74],[.114,.082,3130,680,.18,.87],
+           [.14,.85,137,43,.31],[.16,.94,670,65,.34,.98],[.23,.35,945,183,.095,.77]],
+  crystal:[[0,.099,4200,1530,.18,.81],[.039,.37,1810,1720,.076],[.095,.47,2650,2470,.051],
+           [.14,.67,175,52,.23],[.15,.78,1000,112,.25,1]]
+};
+const sampleRateFX=32000, samples=new Map();
+function prepareCues(){
+  if(samples.size)return;
+  const rand=makeRng(371923);
+  for(const [name,layers] of Object.entries(patches)){
+    const data=new Float32Array(Math.ceil(Math.max(...layers.map(r=>r[0]+r[1]))*sampleRateFX));
+    for(const [delay,length,from,to,level,noise=0] of layers){
+      const offset=Math.floor(delay*sampleRateFX),n=Math.floor(length*sampleRateFX);
+      let phase=0,low=0;
+      for(let i=0;i<n;i++){
+        const t=i/sampleRateFX,k=i/n,frequency=to+(from-to)*(1-k)**5;
+        phase+=2*Math.PI*frequency/sampleRateFX;
+        low+=(rand()*2-1-low)*Math.min(.98,frequency*.00048);
+        const envelope=Math.min(1,t/.003)*(1-k)**3;
+        data[offset+i]+=level*envelope*((1-noise)*Math.sin(phase)+noise*low*1.85);
+      }
+    }
+    // Gentle peak saturation preserves the short attack of the loudest impacts.
+    for(let i=0;i<data.length;i++)data[i]=Math.tanh(data[i]*1.25);
+    samples.set(name,data);
+  }
+}
+let cueBus;
+const buffers=new Map(),cueTimes=new Map(),cueRandom=makeRng(13217);
 function playCue(type,point){
-  if(!settings.volume||!audioBus||document.hidden)return;
-  const ui=type==='menu', ac=audioBus,t=ac.currentTime;
-  if(!ui&&(ac.state!=='running'||t-lastCue<.085||UI.paused||menuOpen()))return;
-  if(!ui)lastCue=t;
-  // 'link' / 'unlink': a soft rising or falling chime when one of your station links locks on or breaks
-  const blast=type==='explosion', tie=type==='link'||type==='unlink', length=blast?.34:ui?.105:tie?.22:.135;
-  const osc=ac.createOscillator(), envelope=ac.createGain();
-  osc.type=blast?'triangle':'sine';
-  osc.frequency.setValueAtTime(blast?134:ui?480:tie?(type==='link'?520:700):990,t);
-  osc.frequency.exponentialRampToValueAtTime(blast?31:ui?725:tie?(type==='link'?880:330):170,t+length);
+  if(!settings.volume||!audioBus||document.hidden||!patches[type])return;
+  const ac=audioBus,t=ac.currentTime,ui=type==='menu';
+  if(!ui&&(ac.state!=='running'||UI.paused||menuOpen()||researchOpen()||matchLoading))return;
+  const heavy=['cannon','siege','arrival','collapse','shatter','crystal'].includes(type);
+  const last=cueTimes.get(type)??-1;
+  const gap=type==='cargo'?.38:heavy?.15: type==='explosion'?.093:.07;
+  if(!ui&&(t-last<gap||!heavy&&type!=='explosion'&&t-lastCue<.026))return;
+  cueTimes.set(type,t);if(!heavy&&!ui)lastCue=t;
+  if(!cueBus){
+    cueBus=ac.createDynamicsCompressor();cueBus.threshold.value=-12;cueBus.knee.value=8;
+    cueBus.ratio.value=6;cueBus.attack.value=.003;cueBus.release.value=.18;cueBus.connect(ac.destination);
+  }
+  if(!buffers.has(type)){
+    prepareCues();
+    const data=samples.get(type),b=ac.createBuffer(1,data.length,sampleRateFX);
+    b.getChannelData(0).set(data);buffers.set(type,b);
+  }
   const pan=point?clamp(2*point.x/VW-1,-1,1):0;
-  const level=ui?1:.28+.68*cam.zoom*(1-.38*Math.abs(pan));
-  envelope.gain.setValueAtTime(0,t);
-  envelope.gain.linearRampToValueAtTime(settings.volume*level*(blast?.21:ui?.12:tie?.03:.05),t+(tie?.03:.006));
-  envelope.gain.exponentialRampToValueAtTime(.0001,t+length);
-  osc.connect(envelope).connect(panNode(ac,pan));osc.start(t);osc.stop(t+length);
+  const gain=ac.createGain(),voice=ac.createBufferSource();
+  voice.buffer=buffers.get(type);
+  voice.playbackRate.value=ui?1:1+(cueRandom()-.5)*(heavy?.084:.19);
+  gain.gain.value=settings.volume*(ui?1:clamp(.25+.57*cam.zoom,.2,1)*(1-.28*Math.abs(pan)));
+  voice.connect(gain);
+  if(ac.createStereoPanner){
+    const stereo=ac.createStereoPanner();stereo.pan.value=pan;gain.connect(stereo).connect(cueBus);
+  }else gain.connect(cueBus);
+  voice.start(t);
+}
+function effectSound(f){
+  if(f.cue)return f.cue;
+  if(f.type==='ring'&&f.color==='#8bfbff')return 'jump';
+  if(f.type==='explosion')return f.source==='sovereign'||f.capital?'siege':'explosion';
+  if(f.type==='hit')return 'hit';
+  if(f.type==='shatter')return f.rock==='crystal'||f.rock==='iridium'?'crystal':'shatter';
+  if(f.type==='laser'||f.type==='muzzle'){
+    if(f.source==='sovereign')return 'cannon';
+    if(f.faction==='marrow')return f.drain?'drain':'bite';
+    if(f.weapon==='missile')return 'missile';
+    if(f.weapon==='plasma')return 'plasma';
+    return f.faction==='caravan'?'prism':'laser';
+  }
 }
 
 // One persistent voice per family. Dominant nearby sources crossfade, so

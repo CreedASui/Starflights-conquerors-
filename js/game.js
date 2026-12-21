@@ -64,7 +64,7 @@ function newGame(opts) {
       id: i, color: PLAYER_COLORS[i], name: PLAYER_NAMES[i], isAI: i > 0, alive: true, faction,
       res: { ore: val('startRes'), crystal: 0, iridium: 0 }, gather: i > 0 ? diff.gather : 1,
       alert: null, start: { x: px, y: py },
-      ai: { t: R() * diff.think, think: diff.think, wave: Math.round(diff.wave * F.ai.waveMult), grace: diff.grace, diff, attacking: false, target: null, lastSling: 0 },
+      ai: { t: R() * diff.think, think: diff.think, wave: Math.round(diff.wave * F.ai.waveMult), diff, attacking: false, target: null, lastSling: 0 },
     });
     const hq = spawn('building', F.hq, i, px, py);
     hq.built = true; hq.progress = 1;
@@ -251,7 +251,7 @@ function spawn(kind, type, owner, x, y, random=G.rand) {
     angle: random() * 6.28, dead: false, cd: 0, lastHit: -99,
     abReady: {}, offUntil: 0, hasteUntil: 0, guardUntil: 0, switchT: 0, powered: true,
   };
-  if (kind === 'unit') {setUnitFields(e);if(def.supreme)e.launchedAt=G.time;}
+  if (kind === 'unit') {setUnitFields(e);if(def.supreme){e.launchedAt=G.time;addFx('ring',x,y,{size:e.r*2,life:1.05,color:'#a7eaff',cue:'arrival'});}}
   else if (kind === 'building') { setBuildingFields(e, false); G.drops = null; }
   else {
     e.amount = e.maxAmount = Math.round(def.amount * (G.rich || 1));
@@ -639,7 +639,7 @@ function morph(e, kind, type) {
   e.powered = true;          // shield strength and its collapse timer carry over a re-anchor
 }
 
-const speedOf = u => u.def.speed * (u.pulseUntil>G.time?0:1)*(u.driveOut>G.time?.45:1)*(u.accelerated>G.time?1.38:1)*(u.refit==='siege'?.75:1)* (u.hasteUntil > G.time ? ABILITIES.slipstream.speed : 1) * (u.slowUntil > G.time ? ABILITIES.becalm.slow : 1);
+const speedOf = u => Math.min(u.def.speed,u.fleeUntil>G.time?Infinity:(u.marchSpeed??Infinity)) * (u.pulseUntil>G.time?0:1)*(u.driveOut>G.time?.45:1)*(u.accelerated>G.time?1.38:1)*(u.refit==='siege'?.75:1)* (u.hasteUntil > G.time ? ABILITIES.slipstream.speed : 1) * (u.slowUntil > G.time ? ABILITIES.becalm.slow : 1);
 const rangeOf = e => (e.def.range+(e.refit==='siege'?320:0)) * (e.braced && !e.def.ambush ? ABILITIES.brace.rangeMult : 1);
 function takenMult(t) {
   let m = 1;
@@ -873,6 +873,7 @@ const isWorker = e => e.kind === 'unit' && (e.def.carry || e.def.builder);
 function fire(src, t, rate) {
   if(src.gunOut>G.time||src.boarding)return;
   const d = src.def;
+  src.port=(src.port||0)+1;
   const concealed=hidden(src);src.firedAt=G.time;src.revealUntil=G.time+HIDE.shown;
   src.heat=Math.min(1.6,Math.max(0,(src.heat||0)-(G.time-(src.hotAt||0))*.34)+.27);src.hotAt=G.time;
   src.cd = d.cooldown / (rate || 1)*(src.delayed>G.time?1.55:1)*(src.refit==='siege'?1.35:1); src.aim = t.id;
@@ -890,13 +891,15 @@ function fire(src, t, rate) {
       others.sort((a, b) => dist(src, a) - dist(src, b));
       for (const o of others) { if (targets.length >= d.salvo) break; targets.push(o); }
     }
+    let port=src.port;
     for (const o of targets) {
-      addFx('laser', src.x, src.y, { x2: o.x, y2: o.y, color: G.players[src.owner].color, life: d.lifesteal || d.supreme || src.type==='harpooner' ? .32 : .17, wide: d.supreme, source:src.type, srcId:src.id, target:o.id, faction:d.faction, drain:!!d.lifesteal });
+      addFx('laser', src.x, src.y, { port:port++, x2: o.x, y2: o.y, color: G.players[src.owner].color, life: d.lifesteal || d.supreme || src.type==='harpooner' ? .32 : .17, wide: d.supreme, source:src.type, srcId:src.id, target:o.id, faction:d.faction, drain:!!d.lifesteal });
       const dealt = damage(o, hitDmg(o), src) || 0;                      // hull damage actually done
       if (d.lifesteal) src.hp = Math.min(src.maxHp, src.hp + dealt * d.lifesteal);
     }
   } else {
-    G.shots.push({ penetration:src.refit==='lance'?.4:0,source:src.type, faction:d.faction, ox:src.x, oy:src.y, x: src.x, y: src.y, tid: t.id, speed: d.shotSpeed, dmg, owner: src.owner, srcId: src.id, kind: d.weapon, tx: t.x, ty: t.y, splash: d.splash || 0 });
+    addFx('muzzle',src.x,src.y,{source:src.type,faction:d.faction,weapon:d.weapon,srcId:src.id,port:src.port,life:d.supreme?.23:.125});
+    G.shots.push({ port:src.port,penetration:src.refit==='lance'?.4:0,source:src.type, faction:d.faction, ox:src.x, oy:src.y, x: src.x, y: src.y, tid: t.id, speed: d.shotSpeed, dmg, owner: src.owner, srcId: src.id, kind: d.weapon, tx: t.x, ty: t.y, splash: d.splash || 0 });
   }
 }
 /* ---- shield generators: a bubble soaks up damage for everything of its owner inside, then collapses and reboots ---- */
@@ -954,12 +957,12 @@ function damage(t, amt, src, pierce, impact=src) {
     sh.shieldHp -= soak; sh.shieldHit = G.time; amt = amt-soak+bypass;
     if (sh.shieldHp <= 0) {
       sh.shieldDownUntil = G.time + sh.def.shield.down*(G.players[sh.owner].tech?.has('restart')?.7:1);
-      addFx('ring', sh.x, sh.y, { size: sh.def.shield.radius, life: 0.7, color: '#ff8a7a', shrink: true });
+      addFx('ring', sh.x, sh.y, { size: sh.def.shield.radius, life: 0.7, color: '#ff8a7a', shrink: true,cue:'collapse' });
       if (sh.owner === G.human) say('A shield has collapsed!');
     }
     if (amt <= 0) {
       const a = Math.atan2(sh.impact[1],sh.impact[0]);
-      if (G.rand() < 0.5) addFx('spark', sh.x + Math.cos(a) * sh.def.shield.radius, sh.y + Math.sin(a) * sh.def.shield.radius, { life: 0.3, color: '#7fd4ff' });
+      if (G.rand() < 0.5) addFx('spark', sh.x + Math.cos(a) * sh.def.shield.radius, sh.y + Math.sin(a) * sh.def.shield.radius, { life: 0.3, color: '#7fd4ff',cue:'shield' });
       return;
     }
   }
@@ -982,9 +985,9 @@ function kill(e, mode) {
   if (e.dead) return;
   e.dead = true; G.byId.delete(e.id);
   if (e.kind === 'asteroid') {
-    if(e.type==='basalt'&&mode!=='quiet'){
-      addFx('explosion',e.x,e.y,{size:e.r,life:.55});
-      addFx('breakup',e.x,e.y,{size:e.r,life:1.35});
+    if(mode!=='quiet'&&['basalt','ore','crystal','iridium'].includes(e.type)){
+      const scale=e.type==='basalt'?1:(MODEL_SCALE[e.type]||1)*(.6+.4*clamp(e.amount/(e.maxAmount||1),0,1));
+      addFx('shatter',e.x,e.y,{id:e.id,rock:e.type,radius:e.r,spin:e.spin,size:e.r*scale,life:1.54});
     }
     const b = e.host && getEnt(e.host);
     if (b) { b.host = null; b.husk = true; }
@@ -1003,7 +1006,7 @@ function kill(e, mode) {
   }
   if(e.type==='reactor'&&(e.boostUntil>G.time||e.oc))addBlast({x:e.x,y:e.y,r:205,t:1.25,dmg:600,owner:-1,kind:'meteor'});
   if(e.def.supreme||e.mega||e.def.supply>=4)addFx('breakup',e.x,e.y,{size:e.r,life:4.5,capital:!!e.def.supreme,faction:e.def.faction});
-  addFx('explosion', e.x, e.y, { size: e.r, life: 0.5 + e.r / 60 });
+  addFx('explosion', e.x, e.y, { size: e.r, life: 0.5 + e.r / 60,capital:!!e.def.supreme });
   if (e.def.deathBlast && mode !== 'nowreck') addBlast({ x: e.x, y: e.y, r: e.def.deathBlast.r, dmg: e.def.deathBlast.dmg, owner: e.owner, t: 1.5, kind: 'meteor' });
   const ore = ((e.def.cost || {}).ore || 0) / (e.def.count || 1);
   if (mode !== 'nowreck' && ore >= 100 && !e.def.needsHost) {
@@ -1057,7 +1060,7 @@ function applyBlast(b) {
     if (dist(e, b) > b.r + e.r * 0.5) continue;
     damage(e, b.dmg * (e.kind === 'building' ? (b.vsStation || 1) : 1), null);
   }
-  addFx('explosion', b.x, b.y, { size: b.r * 0.55, life: 0.6 });
+  addFx('explosion', b.x, b.y, { size: b.r * 0.55, life: 0.6,capital:b.origin?.type==='sovereign'||b.r>=120 });
   addFx('ring', b.x, b.y, { size: b.r, life: 0.5, color: '#ffd27a' });
 }
 function updateBlasts(dt) {
@@ -1224,7 +1227,10 @@ function updateBuilding(b, dt) {
     b.hp = Math.min(b.maxHp, b.hp + b.maxHp * 0.9 * dt / d.buildTime);
     if (b.progress >= 1) {
       b.built = true; b.progress = 1;
-      if (b.owner === G.human) say(d.name + ' complete');
+      if (b.owner === G.human) {
+        say(d.name + ' complete');
+        addFx('ring',b.x,b.y,{size:b.r*1.2,life:.52,color:p.color,cue:'complete'});
+      }
     }
     return;
   }
@@ -1261,6 +1267,7 @@ function updateBuilding(b, dt) {
         const a = a0 + (i - (n - 1) / 2) * 0.5;
         const u = spawn('unit', type, b.owner, b.x + Math.cos(a) * (b.r + ud.radius + 4), b.y + Math.sin(a) * (b.r + ud.radius + 4));
         u.angle = a;
+        if(!i&&!ud.supreme)addFx('ring',u.x,u.y,{size:u.r+6,color:p.color,life:.32,cue:'launch'});
         const rt = b.rally && b.rally.target && getEnt(b.rally.target);
         if (ud.carry && rt && rt.kind === 'asteroid') cmdHarvest([u], rt);
         else if (b.rally) u.order = { type: 'move', x: b.rally.x + (i ? 20 : 0), y: b.rally.y };
@@ -1295,7 +1302,7 @@ function updateShots(dt) {
           if (o !== t && o.owner >= 0 && o.owner !== s.owner && Math.hypot(o.x - s.tx, o.y - s.ty) <= s.splash + o.r) damage(o, s.dmg * 0.5, null);
         }
       }
-      addFx('explosion', s.tx, s.ty, { size: s.kind === 'plasma' ? 14 + s.splash * 0.4 : 15, life: 0.3, impact:s.faction });
+      addFx('explosion', s.tx, s.ty, { size: s.kind === 'plasma' ? 14 + s.splash * 0.4 : 15, life: 0.3, impact:s.faction,source:s.source });
     } else { s.x += dx / d * step; s.y += dy / d * step; }
   }
   keep(G.shots, s => !s.done);

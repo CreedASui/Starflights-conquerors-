@@ -220,21 +220,28 @@ Every game generates a new random map. The **Map layout** section of the menu co
 
 The seed of the current map is shown in the top bar. **Randomize options** rolls every layout option at once.
 
+## Sound and combat detail
+
+Use **Settings → Effects volume** to adjust weapons, impacts, mining, construction and ambient sounds. The Sovereign has distinct deployment, cannon and impact cues. The game synthesizes these sounds during loading. Weapon flashes track moving barrels and Marrow claws. The visual paths follow those mounts while damage, flight time and interception still use the combat simulation.
+
+Basalt fractures under weapons fire. Ore, crystal and iridium crack as they are mined and break apart on depletion. The fragments are visual and do not block navigation or grant extra resources. Reduced motion suppresses flying fragments and the expanding shockwave.
+
 ## AI difficulty
 
 The AI plays all three factions by the same rules as the player, with no free units.
-It is deliberately held back: its fleet may only grow at a set pace, and it does not attack before a grace period ends.
+Bots launch when enough healthy combat ships have gathered near home. Raiders prefer smaller strikes against economic targets. Bastions keep more defenders at home. Admirals favor a wedge. Reports of enemy ships, shields and guns influence the target and the force required, then fade over 100 seconds.
+
+An attacking fleet moves at escort speed until it closes on the enemy. Newly built units gather for the next attack. A fleet that takes heavy losses, stalls or faces overwhelming defense falls back. A raid on home stations can trigger a recall.
 
 | | Easy | Normal | Hard |
 | --- | --- | --- | --- |
 | Income compared with the player | 70% | 90% | 110% |
-| First attack no earlier than | 10 min | 7 min | 5 min |
-| Fleet allowance (supply) | 6, +1.5 per minute, at most 30 | 10, +2.5 per minute, at most 70 | 12, +4 per minute |
+| Starting attack strength before faction and personality modifiers | 10 | 12 | 14 |
+| Regular fleet production ceiling (supply) | 30 | 70 | Global supply limit |
 | Uses abilities | No | Yes | Yes |
 | Builds a supreme unit | Never | After 16 min | After 11 min |
 
-Measured against a player who builds nothing, the first attack arrived at about 10:25, 7:25 and 5:25 with roughly 16 to 30 ships.
-All of these numbers are in `DIFFICULTY` in `js/config.js`.
+Attack strength is the sum of combat ship supply weighted by remaining hull. Support vessels travel with the group and do not count toward the threshold. See `DIFFICULTY` in `js/config.js` for the base values.
 
 ## Code layout
 
@@ -245,6 +252,7 @@ All of these numbers are in `DIFFICULTY` in `js/config.js`.
 | `js/features.js` | Suns, dust clouds, debris, and the specialist unit rules (repair, marking, mines, hidden units, spawners) |
 | `js/events.js` | Space events |
 | `js/ai.js` | Computer opponents |
+| `js/impact.js` | Weapon mounts, surface detail and asteroid fracture effects |
 | `js/research.js` | Blueprint purchases, connected bases, research income and station effects |
 | `js/conduits.js` | Instanced station links, placement preview and placement guidance |
 | `js/research-ui.js` | Research HUD and tech tree |

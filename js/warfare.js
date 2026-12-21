@@ -117,7 +117,7 @@ function updateBoarding(u){
   if(G.time<u.boarding.until)return;
   u.boarding=null;u.boardAt=G.time+50;
   const old=t.owner;
-  setOrder(t,null);t.owner=u.owner;t.boarding=null;t.aim=null;t.braced=false;t.switchT=0;
+  setOrder(t,null);delete t.marchSpeed;t.owner=u.owner;t.boarding=null;t.aim=null;t.braced=false;t.switchT=0;
   t.offUntil=G.time+2;t.revealUntil=G.time+5;
   // A captured ship cannot stay a friendly target of an order or homing shot.
   for(const a of G.ents)if(a.owner===t.owner){
