@@ -59,7 +59,7 @@ function startRender() {
     if (!s || !s.software || softwareGL) return;
     softwareGL = true; autoState.level = null; applySettings();
   });
-  qualityName = activeQuality(); Q = QUALITY[qualityName];
+  qualityName = activeQuality(); Q = QUALITY[qualityName]; surfaceLevel.value = Q.detail;
   watchContext();
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = L.exposure;
@@ -163,7 +163,7 @@ function touchMaterials() {
 function applyQuality() {
   if (!renderer || !scene) return;
   const name = activeQuality(), fresh = name !== qualityName;
-  Q = QUALITY[name]; qualityName = name;
+  Q = QUALITY[name]; qualityName = name; surfaceLevel.value = Q.detail;
   if (fresh) {
     autoState.scale = autoState.minScale = 1; autoState.atFloor = autoState.slow = autoState.calm = 0;
     setLightPools();
@@ -186,7 +186,7 @@ function setHaze() {
 }
 function setSky() {
   if (seedSky && seedSky.mesh) seedSky.mesh.visible = Q.sky > 0;
-  if (pinlights) pinlights.geometry.setDrawRange(0, Q.stars >= 1 ? Infinity : Math.round(2040 * Q.stars));
+  if (pinlights) pinlights.geometry.setDrawRange(0, Q.detail===3 ? Infinity : Q.stars>=1 ? 2160 : Math.round(2040 * Q.stars));
 }
 function setBloom() {
   if (!bloomPass) return;
@@ -381,7 +381,7 @@ function scalePipeline(force) {
   const scale=Math.min(base*Q.scale*settings.resolution*auto,limit/VW,limit/VH);
   const w = Math.max(32, Math.round(VW * scale)), h = Math.max(32, Math.round(VH * scale));
   if (!force && w === pipeW && h === pipeH) return;
-  pipeW = w; pipeH = h; surfaceLevel.value = Q.detail;
+  pipeW = w; pipeH = h;
   renderer.setPixelRatio(1); renderer.setSize(w, h, false);
   if (composer) {
     const glow = bloomPass.enabled;
@@ -716,6 +716,10 @@ function buildWarmGroup() {
   }
   for(const faction of ['charter','caravan','marrow']){
     const kit=moduleKit(faction);
+    if(faction!=='charter'){
+      const lens=new THREE.InstancedMesh(kit.shell,glassFor(faction),1);
+      lens.receiveShadow=true;test.add(lens);
+    }
     const sample=new THREE.InstancedMesh(kit.barrel,kit.core,1);
     sample.receiveShadow=true;test.add(sample);
   }
@@ -884,7 +888,7 @@ function createHorizon() {
   const uniforms = {
     dims, eye, drift, world, mist:{value:library.veil}, globe:{value:library.planet_1},
     turbulence:{value:solarNoise??=cloudNoise()},phase:{value:new THREE.Vector2()},sector:{value:0},
-    shade:{value:new THREE.Color()},lit:{value:new THREE.Color()}, mirrored:{value:0}, zoom:{value:1}
+    skyTier:surfaceLevel,shade:{value:new THREE.Color()},lit:{value:new THREE.Color()}, mirrored:{value:0}, zoom:{value:1}
   };
   seedSky=createDeepSky(uniforms);
   horizon = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
@@ -895,7 +899,7 @@ function createHorizon() {
       varying vec2 uv0;
       uniform vec2 dims,eye;
       uniform vec3 world;
-      uniform float drift,mirrored,zoom;
+      uniform float drift,mirrored,zoom,skyTier;
       uniform sampler2D mist,globe;
       ${sectorGasShader}
       void main(){
@@ -911,17 +915,41 @@ function createHorizon() {
         vec3 dust=(farGas*.65+nearGas*.22);
         float depth=dot(dust,vec3(.32,.53,.15));
         vec3 c=sectorGas(uv+flow*.45)+depth*mix(shade,lit,.45)*.21+vec3(.0016,.003,.006);
+        if(skyTier>1.5){
+          // Front-to-back integration through tilted layers of the distant cloud.
+          float trans=1.;
+          vec3 cloud=vec3(0.);
+          for(int i=0;i<5;i++){
+            float z=float(i)*.2;
+            vec2 at=uv+eye*(.012+.046*z)+vec2(.029,-.04)*z+flow*(1.+z);
+            vec2 gas=texture2D(turbulence,at*1.83+phase).rg;
+            float rho=smoothstep(.49,.85,gas.x+.13*gas.y)*.19;
+            cloud+=trans*rho*mix(shade,lit,gas.y)*.18;
+            trans*=1.-rho;
+          }
+          c=c*trans+cloud;
+          // A distant binary in the sky layer has no gameplay collection rings.
+          vec2 center=mix(vec2(.79,.76),vec2(.21,.76),step(.5,world.x));
+          vec2 delta=(uv0-center+.046*eye)*vec2(aspect,1.);
+          float a=drift*.061+phase.x;
+          vec2 orbit=vec2(cos(a),.49*sin(a))*.043;
+          float hot=length(delta+orbit*.36),cool=length(delta-orbit*.64);
+          c+=vec3(1.,.59,.19)*(.000058/(.000025+hot*hot)+.082*exp(-hot*19.));
+          c+=vec3(.22,.6,1.)*.000024/(.000009+cool*cool);
+        }
         vec2 q=(uv0-world.xy+eye*vec2(.22,.13))*vec2(aspect,1.)/(world.z*(1.+zoom*.04));
         float rad=length(q);
         if(rad<1.45){
           vec3 light=normalize(vec3(mix(-.9,.9,mirrored),.52,-.39));
           float edgeLight=max(0.,dot(light.xy,q/max(.001,rad)));
           float fringe=exp(-abs(rad-1.)*48.)+.18*exp(-abs(rad-1.)*9.);
-          vec3 haze=vec3(.135,.35,.57)*fringe*(.055+edgeLight*edgeLight);
+          vec3 haze=mix(vec3(.135,.35,.57),lit,.28)*fringe*(.055+edgeLight*edgeLight);
           if(rad<1.){
             vec3 n=vec3(q,sqrt(max(0.,1.-rad*rad)));
             vec2 coord=vec2(atan(n.x,n.z)*.15915494+.5+drift*.0018,asin(n.y)*.31831+.5);
             vec3 land=texture2D(globe,coord).rgb;
+            float cloudCover=smoothstep(.57,.79,texture2D(turbulence,coord*vec2(3.,2.)+phase+vec2(.002*drift,0.)).r);
+            land=mix(land,vec3(.77,.87,.94),cloudCover*.32);
             float lightness=dot(n,light);
             float terminator=smoothstep(-.17,.22,lightness);
             vec3 dark=vec3(.002,.005,.011)+land*.009;
@@ -940,7 +968,7 @@ function createHorizon() {
   horizon.renderOrder=-100; horizon.frustumCulled=false; scene.add(horizon);
   // One buffer for the stars and the nearer, drifting ice grains.
   const rng=makeRng(3971), data=[];
-  for(let i=0;i<2160;i++)data.push(rng(),rng(),rng(),i<2040?Math.pow(rng(),4):1+rng());
+  for(let i=0;i<4800;i++)data.push(rng(),rng(),rng(),i<2040?Math.pow(rng(),4):i<2376?1+rng():.45*Math.pow(rng(),5));
   const geo=new THREE.BufferGeometry();
   pinlights = new THREE.Points(geo,new THREE.ShaderMaterial({
     uniforms:{dims,eye,drift,world,zoom:uniforms.zoom,pixelRatio:{value:1}},
@@ -960,7 +988,8 @@ function createHorizon() {
         float r=length((loc-world.xy+eye*vec2(.22,.13))*vec2(dims.x/dims.y,1.));
         float coverage=smoothstep(world.z*(1.+zoom*.04),world.z*(1.+zoom*.04)+.005,r);
         float pulse=.78+.22*sin(6.28*seed+drift*(.32+1.1*seed));
-        float flux=mix((.19+intensity*1.94)*coverage,.18*intensity,grain)*pulse;
+        float scattering=.048+.17*exp(-4.*abs(r-world.z))*(.3+.7*seed);
+        float flux=mix((.19+intensity*1.94)*coverage,scattering*intensity,grain)*pulse;
         hue=mix(vec3(.48,.72,1.),vec3(1.,.72,.45),smoothstep(.74,.98,seed))*flux;
         glint=(1.-grain)*smoothstep(.89,1.,intensity);
         gl_Position=vec4(loc*2.-1.,mix(.9997,.997,grain),1.);
@@ -1466,6 +1495,7 @@ function flushParts() {
 
 let syncPass = 0;
 function syncEntities() {
+  inspectionLeft=inspectionLimit;
   for(const group of rockBatches.values())for(const {mesh} of group)mesh.count=0;
   const pass = ++syncPass;                          // objects not stamped with this number afterwards belong to entities that are gone
   for (const e of G.ents) {
@@ -1495,6 +1525,11 @@ function syncEntities() {
     o.userData.pass = pass;
     o.visible = true;
     updateHullDetail(o,e,view.s*e.r);
+    // The culling margin also includes ships just outside the viewport.
+    // Reserve the extra triangle budget for hulls actually in the picture.
+    const radius=view.s*e.r;
+    const onScreen=view.x>=-radius&&view.x<=VW+radius&&view.y>=-radius&&view.y<=VH+radius;
+    inspectHull(o,e,onScreen?radius:0);
     if(G.front)stationKit(o,e);
     const u = o.userData, t = G.time;
     o.position.set(e.x, e.def.ambush && e.braced ? 4 : flyH(e), e.y);
@@ -1552,13 +1587,17 @@ function syncEntities() {
     u.buried=!!e.def.ambush&&hidden(e);
     if(e.kids && u.kids!==undefined && e.kids.length>u.kids)bursts.push({x:e.x,y:e.y,t,size:20,pink:true});
     u.kids=e.kids?.length||0;                                   // undefined only on first sight: no puff then
+    poseExterior(o,e,onScreen?radius:0);
     u.entity=e;
     if (u.file) submitParts(o);
   }
-  flushRocks(); flushParts();
+  driftPanels();flushRocks(); flushParts();
   for (const [id, o] of objs) if (o.userData.pass !== pass) {
     const e=o.userData.entity;
-    if(e?.dead && e.def.supreme && o.visible)bursts.push({x:e.x,y:e.y,t:G.time,size:e.r,supreme:true,angle:e.angle,pink:e.type==='worldeater'});
+    if(e?.exploded && o.visible && seen(e.x,e.y) && !reducedMotion.matches){
+      for(const m of o.userData.exterior?.plates||[])if(m.visible&&m.parent.visible)detachPanel(m,e);
+    }
+    if(e?.exploded && e.def.supreme && o.visible && seen(e.x,e.y))bursts.push({x:e.x,y:e.y,t:G.time,size:e.r,supreme:true,angle:e.angle,pink:e.type==='worldeater'});
     if (o.parent) scene.remove(o); objs.delete(id);
   }
 }
@@ -1922,7 +1961,7 @@ function drawOverlay() {
   ctx.lineJoin = 'round';
   selSet.clear(); for (const e of UI.sel) selSet.add(e.id);
   const vis = visList; vis.length = 0;
-  for (const e of G.ents) if (inSight(e) && onScreen(e.x, e.y, e.r)) vis.push(e);
+  for (const e of G.ents) if (!e.dead && inSight(e) && onScreen(e.x, e.y, e.r)) vis.push(e);
 
   // Charter power fields: shown while placing a station that needs one, or with a field source selected
   const placing = UI.mode && UI.mode.type === 'place' ? BUILDINGS[UI.mode.btype] : null;
@@ -2052,6 +2091,7 @@ function renderMinimap() {
 
 // called when a match ends or restarts: drop every 3D object of the old game
 function resetRender() {
+  shards.length=0;
   invalidateHistory();
   resetOrdnance();
   conduits?.reset();
@@ -2388,6 +2428,7 @@ function drawDetails(vis){
     if(e.kind==='unit'&&Q.fx){ctx.save();ctx.globalCompositeOperation='lighter';engineFX(e,p,r,t,along,objs.get(e.id)?.userData);ctx.restore();}
     traffic(e,p,r,t,along);
     closeDetails(e,r,t,along);
+    breachFX(e,r,along);
     if(e.type==='bore'&&e.built&&!e.husk){
       const rock=getEnt(e.host);
       if(rock)extraction(e,rock,p,along);

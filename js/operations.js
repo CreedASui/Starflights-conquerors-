@@ -308,6 +308,7 @@ function stationKit(o,e){
         const z=side*(sail?.158:.123)*size;
         const barrel=part(parent,'barrel',bio?'tissue':'core',size*.2,.083*size,z,.64*size,.096*size,.08*size);
         barrel.rotation.y=-side*(sail?.14:.045);
+        if(tint==='charter')(parent.userData.barrels??=[]).push(barrel);
         part(parent,'barrel',tint,.506*size,.083*size,z+side*size*(sail?.042:.013),.025*size,.027*size,.024*size);
         for(let j=0;j<3;j++){
           const x=(j*.112-.1)*size;
@@ -379,6 +380,11 @@ function stationKit(o,e){
   }
   const {deck,frame}=group.userData;
   if(deck){
+    if(deck.userData.barrels){
+      const heat=Math.max(0,(e.heat||0)-(G.time-(e.hotAt??0))*.34);
+      const metal=moduleKit('charter');
+      for(const barrel of deck.userData.barrels)barrel.material=heat>.56?metal.signal:heat>.17?metal.tissue:metal.core;
+    }
     const [port,starboard]=group.userData.plates;
     port.visible=e.hp>e.maxHp*.62;starboard.visible=e.hp>e.maxHp*.31;
     const target=getEnt(e.aim);
@@ -542,17 +548,24 @@ function drawOperations(vis){
   }
   if(!reducedMotion.matches)for(const f of G.fx){
     if(f.type!=='breakup'||!seen(f.x,f.y))continue;
-    const age=f.t/f.life;
+    const age=f.t/f.life,organic=f.faction==='marrow';
     for(let burst=0;burst<(f.capital?5:2);burst++){
       const v=(age-burst*.092)*3.2;
       if(v<0||v>1)continue;
       const q=worldToScreen(f.x+Math.cos(burst*2.4)*burst*f.size*.26,f.y+Math.sin(burst*2.4)*burst*f.size*.26,18);
-      if(q.s)halo(q,q.s*f.size*(.5+v*2),burst%2?'#ff893e':'#ffedb9',1-v);
+      if(q.s)halo(q,q.s*f.size*(.5+v*2),organic?'#cbf749':burst%2?'#ff893e':'#ffedb9',1-v);
     }
     for(let j=0;j<18;j++){
       const pod=j%4===0,a=j*2.4,d=f.size*(pod?6:3)*Math.sqrt(age)*(.52+j%5*.12);
       const p=worldToScreen(f.x+d*Math.cos(a),f.y+d*Math.sin(a),20+j%3*9);if(!p.s)continue;
       ctx.save();ctx.translate(p.x,p.y);ctx.rotate(a+(pod?0:age*11));ctx.globalAlpha=1-age;
+      if(organic){
+        ctx.fillStyle=j%2?'#952244':'#cb984a';ctx.beginPath();
+        ctx.ellipse(0,0,2+4*(1-age),2,0,0,Math.PI*2);ctx.fill();
+        ctx.strokeStyle='#dc385b';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(0,0);
+        ctx.quadraticCurveTo(-9,Math.sin(j+age*8)*8,-16*(1-age),0);ctx.stroke();
+        ctx.restore();continue;
+      }
       ctx.fillStyle=pod?'#b1eaff':'#786c62';ctx.fillRect(-4,-1.5,8,3);
       ctx.fillStyle=pod?'#36bcff':'#ff994a';ctx.fillRect(-5,-1,3,2);ctx.restore();
     }

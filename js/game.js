@@ -972,8 +972,9 @@ function kill(e, mode) {
   }
   if (e.kind === 'building' && e.host) { const a = getEnt(e.host); if (a) a.host = null; }
   if (mode === 'quiet') return;
+  e.exploded=true;
   if(e.type==='reactor'&&(e.boostUntil>G.time||e.oc))addBlast({x:e.x,y:e.y,r:205,t:1.25,dmg:600,owner:-1,kind:'meteor'});
-  if(e.def.supreme||e.mega||e.def.supply>=4)addFx('breakup',e.x,e.y,{size:e.r,life:4.5,capital:!!e.def.supreme});
+  if(e.def.supreme||e.mega||e.def.supply>=4)addFx('breakup',e.x,e.y,{size:e.r,life:4.5,capital:!!e.def.supreme,faction:e.def.faction});
   addFx('explosion', e.x, e.y, { size: e.r, life: 0.5 + e.r / 60 });
   if (e.def.deathBlast && mode !== 'nowreck') addBlast({ x: e.x, y: e.y, r: e.def.deathBlast.r, dmg: e.def.deathBlast.dmg, owner: e.owner, t: 1.5, kind: 'meteor' });
   const ore = ((e.def.cost || {}).ore || 0) / (e.def.count || 1);
