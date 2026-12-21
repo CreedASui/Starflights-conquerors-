@@ -26,8 +26,13 @@ function boot(response = 1) {
       constructor(options) {
         super();
         assert.equal(options.webPreferences.preload, path.join(desktop, 'preload.js'));
+        calls.window=this;
+        this.fullscreen=options.fullscreen;
         this.webContents = contents;
       }
+      show(){calls.shown=true;}
+      isFullScreen(){return this.fullscreen;}
+      setFullScreen(value){this.fullscreen=value;}
       isDestroyed() { return false; }
       setProgressBar(value) { calls.progress.push(value); }
       loadURL() {}
@@ -75,4 +80,13 @@ test('unknown totals, cancellation, failure, retry and Restart now', async () =>
   updater.emit('update-downloaded', { version: '2' });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.installs, 1);
+});
+
+test('desktop opens fullscreen and F11 toggles once per press',()=>{
+  const {calls,contents}=boot(),w=calls.window;
+  w.emit('ready-to-show');assert(calls.shown);assert.equal(w.isFullScreen(),true);
+  const press=repeat=>contents.emit('before-input-event',{preventDefault(){}},{key:'F11',type:'keyDown',isAutoRepeat:repeat});
+  press(false);assert.equal(w.isFullScreen(),false);
+  press(true);assert.equal(w.isFullScreen(),false);
+  press(false);assert.equal(w.isFullScreen(),true);
 });

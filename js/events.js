@@ -65,7 +65,7 @@ const EVENT_IMPL = {
           if (d < C.pull) { const s = C.pullSpeed * (1 - d / C.pull) * dt; e.x += dx / d * s; e.y += dy / d * s; }
         } else if (e.kind === 'building') {
           if (d < C.burnR + e.r) damage(e, C.burn * dt / takenMult(e), null, true);   // gravity ignores shields
-        } else if (d < C.capture && !e.host && !e.held && !e.ember && e.type !== 'relic' && e.type !== 'iridium') {      // a sun keeps its ember rocks; research sites and iridium veins stay put
+        } else if (d < C.capture && !e.host && !e.held && !e.ember && e.type !== 'basalt' && e.type !== 'iridium') {      // a sun keeps its ember rocks; iridium veins stay put
           if (e.amount < C.swallowBelow || e.type === 'wreck') { kill(e); addFx('ring', e.x, e.y, { size: 20, life: 0.4, color: '#c06bff', shrink: true }); }
           else { e.held = true; e.orbA = Math.atan2(e.y - ev.y, e.x - ev.x); ev.rocks.push(e.id); }
         }
@@ -110,7 +110,7 @@ const EVENT_IMPL = {
         ev.dropped += C.every;
         if (inMap(ev.x, ev.y, 80) && farFromStarts(ev.x, ev.y, 700) && clearOfObstacles(ev.x, ev.y, 60)) {
           const a = spawn('asteroid', 'crystal', -1, ev.x, ev.y);
-          a.amount = a.maxAmount = Math.round(C.amount * G.rich); a.coolUntil = G.time + C.cool; a.r *= 0.8;
+          a.amount = a.maxAmount = Math.round(C.amount * G.rich); a.coolUntil = G.time + C.cool; a.surgeUntil = a.coolUntil + C.bonus; a.r *= 0.8;
         }
       }
     },
@@ -141,13 +141,24 @@ const EVENT_IMPL = {
     place(ev, R) {
       const S = G.size, minD = Math.max(2000, S * 0.45);
       const ok = (x, y) => farFromStarts(x, y, 900) && clearOfObstacles(x, y, 260);
-      for (let i = 0; i < 60; i++) {
-        const ax = 300 + R() * (S - 600), ay = 300 + R() * (S - 600), bx = 300 + R() * (S - 600), by = 300 + R() * (S - 600);
-        if (Math.hypot(ax - bx, ay - by) < minD || !ok(ax, ay) || !ok(bx, by)) continue;
-        ev.m = [{ x: ax, y: ay }, { x: bx, y: by }];
-        return true;
+      // Sample mouths independently so one obstructed end doesn't discard
+      // a good exit. Favor long shortcuts with traffic near both ends.
+      const mouths=[];
+      let high=-1;
+      for(let i=0;i<120;i++){
+        const x=300+R()*(S-600),y=300+R()*(S-600);
+        if(!ok(x,y))continue;
+        const busy=near(x,y,850).some(e=>e.owner>=0 && Math.hypot(e.x-x,e.y-y)<850);
+        const m={x,y,busy};
+        for(const other of mouths){
+          const span=dist(m,other);
+          if(span<minD)continue;
+          const score=span/S+Number(busy)+Number(other.busy);
+          if(score>high){high=score;ev.m=[other,m];}
+        }
+        mouths.push(m);
       }
-      return false;
+      return high>=0;
     },
     start(ev) { ev.t = EVENTS.wormhole.dur; },
     tick(ev) {
@@ -160,6 +171,7 @@ const EVENT_IMPL = {
           // an order aimed at the mouth itself is done: otherwise the ship flies back overland and loops
           const od = u.order;
           if (od && (od.type === 'move' || od.type === 'amove' || od.type === 'build') && Math.hypot(od.x - m.x, od.y - m.y) <= C.mouth) setOrder(u, null);
+          u.nav = u.mv = null;
           u.wormLock = G.time + C.lock; u.offUntil = Math.max(u.offUntil, G.time + C.offline);
           addFx('ring', m.x, m.y, { size: 40, life: 0.4, color: C.color, shrink: true });
           addFx('ring', o.x, o.y, { size: 40, life: 0.4, color: C.color });
@@ -173,15 +185,23 @@ const EVENT_IMPL = {
   meteors: {
     place(ev, R) {
       const C = EVENTS.meteors, S = G.size;
+      // Prefer occupied lanes without compromising the protected starts.
+      const traffic=G.ents.filter(e=>!e.dead && e.owner>=0);
+      let high=-1;
       for (let i = 0; i < 60; i++) {
         const x = 900 + R() * (S - 1800), y = 900 + R() * (S - 1800), a = R() * 3.1416;
         const ux = Math.cos(a), uy = Math.sin(a);
         const pts = [[0, 0], [1, 0], [-1, 0], [0.5, 0], [-0.5, 0]].map(([k]) => [x + ux * C.halfLen * k, y + uy * C.halfLen * k]);
         if (!pts.every(([px, py]) => farFromStarts(px, py, 900 + C.halfWid) && inMap(px, py, 100))) continue;
-        Object.assign(ev, { x, y, a, acc: 0 });
-        return true;
+        let score=R();
+        for(const e of traffic){
+          const dx=e.x-x,dy=e.y-y;
+          if(Math.abs(dx*ux+dy*uy)<C.halfLen && Math.abs(dy*ux-dx*uy)<C.halfWid)
+            score+=e.kind==='building'?3:1;
+        }
+        if(score>high){high=score;Object.assign(ev,{x,y,a,acc:0});}
       }
-      return false;
+      return high>=0;
     },
     start(ev) { ev.t = EVENTS.meteors.dur; },
     point(ev, R) {
@@ -227,32 +247,58 @@ const EVENT_IMPL = {
       return true;
     },
     start(ev) {
-      if (clearOfObstacles(ev.x, ev.y, 60)) spawn('asteroid', 'hulk', -1, ev.x, ev.y);
-      ev.t = 20;                                   // keep the marker up for a moment
+      const h=ev.hulk=spawn('asteroid','hulk',-1,ev.x,ev.y);
+      h.archive=true;h.study=0;
+      if(G.front)G.front.sites.push(h);
+      ev.t=120;
     },
-    tick() {},
+    tick(ev,dt) {
+      const h=ev.hulk,C=EVENTS.hulk;
+      ev.x=h.x;ev.y=h.y;
+      if(h.dead||h.claimed){ev.t=0;return;}
+      let owner=null;
+      h.contested=false;
+      for(const u of near(h.x,h.y,C.radius)){
+        if(u.kind!=='unit'||u.owner<0||u.def.mine||dist(u,h)>C.radius)continue;
+        if(owner!==null&&owner!==u.owner){h.contested=true;return;}
+        owner=u.owner;
+      }
+      if(owner===null){h.study=0;return;}
+      if(h.researcher!==owner){h.researcher=owner;h.study=0;}
+      if((h.study+=dt)>=C.hold){
+        const p=G.players[owner];
+        p.archives=(p.archives||0)+1;h.claimed=true;ev.t=0;
+        say(p.name+' secured a targeting archive · +5% weapon damage');
+      }
+    },
+    end(ev){if(!ev.hulk.claimed)ev.hulk.expired=true;},
   },
 
   /* One asteroid field gives double yield for a while. */
   surge: {
     place(ev, R) {
+      let high=-1;
       for (let i = 0; i < 60; i++) {
         const x = 300 + R() * (G.size - 600), y = 300 + R() * (G.size - 600);
         let best = null, bd = 900;
         for (const a of G.ents) {
-          if (a.kind !== 'asteroid' || a.held || a.type === 'relic' || a.type === 'iridium' || a.def.gives) continue;
+          if (a.kind !== 'asteroid' || a.held || a.type === 'basalt' || a.type === 'iridium' || a.def.gives) continue;
           const d = Math.hypot(a.x - x, a.y - y); if (d < bd) { bd = d; best = a; }
         }
         if (!best || !farFromStarts(best.x, best.y, 900)) continue;
-        ev.x = best.x; ev.y = best.y;
-        return true;
+        const score=near(best.x,best.y,EVENTS.surge.radius).reduce((n,e)=>{
+          if(dist(best,e)>EVENTS.surge.radius)return n;
+          if(e.type==='bore'||e.order?.type==='harvest')return n+10;
+          return n+(e.kind==='asteroid'&&!e.def.gives&&e.type!=='basalt'&&e.type!=='iridium'?1:0);
+        },R()*4);
+        if(score>high){high=score;ev.x=best.x;ev.y=best.y;}
       }
-      return false;
+      return high>=0;
     },
     start(ev) {
       const C = EVENTS.surge;
       ev.t = C.dur;
-      for (const a of G.ents) if (a.kind === 'asteroid' && a.type !== 'relic' && a.type !== 'iridium' && Math.hypot(a.x - ev.x, a.y - ev.y) <= C.radius) a.surgeUntil = G.time + C.dur;
+      for (const a of G.ents) if (a.kind === 'asteroid' && !a.def.gives && !a.held && a.type !== 'basalt' && a.type !== 'iridium' && Math.hypot(a.x - ev.x, a.y - ev.y) <= C.radius) a.surgeUntil = Math.max(a.surgeUntil||0,G.time+C.dur);
     },
     tick() {},
   },

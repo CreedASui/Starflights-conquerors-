@@ -24,7 +24,7 @@ function installOptics(scenePass,msaa){
     uniforms:{
       tDiffuse:{value:null},depthMap:{value:null},previous:{value:null},
       pixel:{value:new THREE.Vector2(1/128,1/96)},eye:{value:new THREE.Vector2()},
-      reprojection:{value:new THREE.Matrix4()},occlusion:{value:false},reuse:{value:false},
+      reprojection:{value:new THREE.Matrix4()},ultra:{value:false},occlusion:{value:false},reuse:{value:false},
       clock:{value:0},star:{value:new THREE.Vector4()},sunColor:{value:new THREE.Color()},
       jets:{value:Array.from({length:10},()=>new THREE.Vector4())},count:{value:0}
     },
@@ -34,7 +34,7 @@ function installOptics(scenePass,msaa){
     uniform sampler2D tDiffuse,depthMap,previous;
     uniform vec2 pixel,eye;
     uniform mat4 reprojection;
-    uniform bool occlusion,reuse;
+    uniform bool occlusion,reuse,ultra;
     uniform float clock;
     uniform vec4 star,jets[10];
     uniform vec3 sunColor;
@@ -50,6 +50,58 @@ function installOptics(scenePass,msaa){
         offset=mat2(-.7374,.6755,-.6755,-.7374)*offset;
       }
       return 1.-.059*sum;
+    }
+    vec3 eyePos(vec2 p,float z){return vec3((p*2.-1.)*eye,-1.)*z;}
+    // Integrate the visible cosine-weighted arc between paired depth horizons.
+    float sliceArc(float h,float n){
+      return .25*(cos(n)+2.*h*sin(n)-cos(2.*h-n));
+    }
+    float horizonAO(vec2 p,vec3 pos,vec3 N){
+      vec3 V=normalize(-pos);
+      vec2 axis=vec2(.92388,.382683);
+      float visibility=0.;
+      float reach=clamp(8./(-pos.z*pixel.y*eye.y),3.,19.);
+      for(int i=0;i<3;i++){
+        vec3 B=normalize(cross(V,vec3(axis,0.))),T=cross(B,V);
+        vec3 pn=N-B*dot(N,B);
+        float n=atan(dot(pn,T),max(.001,dot(pn,V)));
+        vec2 horizons=vec2(-1.);
+        for(int j=1;j<=3;j++){
+          vec2 offset=axis*pixel*reach*(float(j*j)/9.);
+          vec2 left=p-offset,right=p+offset;
+          vec3 a=eyePos(left,distanceAt(texture2D(depthMap,left).r))-pos;
+          vec3 b=eyePos(right,distanceAt(texture2D(depthMap,right).r))-pos;
+          vec2 d=max(vec2(.0001),vec2(length(a),length(b)));
+          vec2 slope=vec2(dot(a,V),dot(b,V))/d-.043;
+          horizons=max(horizons,mix(slope,vec2(-1.),smoothstep(6.,24.,d)));
+        }
+        vec2 h=clamp(vec2(-1.,1.)*acos(clamp(horizons,-1.,1.)),n-1.570796,n+1.570796);
+        visibility+=length(pn)*(sliceArc(h.x,n)+sliceArc(h.y,n));
+        axis=mat2(.5,.8660254,-.8660254,.5)*axis;
+      }
+      return mix(.56,1.,clamp(visibility/3.,0.,1.));
+    }
+    // Trace a short reflected ray against opaque scene depth. Misses retain
+    // the material's radiance probe. Fade at screen edges and discontinuities.
+    vec3 reflection(vec3 pos,vec3 N){
+      vec3 I=normalize(pos),R=reflect(I,N);
+      float grazing=1.-max(0.,dot(-I,N));
+      if(grazing<.17||R.z>.5)return vec3(0.);
+      float lastGap=-1.;
+      for(int i=1;i<=9;i++){
+        float stepLen=float(i*i)*.59;
+        vec3 q=pos+N*.52+R*stepLen;
+        vec2 uv=.5-.5*q.xy/(q.z*eye);
+        vec2 edge=min(uv,1.-uv);
+        if(min(edge.x,edge.y)<.002)break;
+        float gap=-q.z-distanceAt(texture2D(depthMap,uv).r);
+        if(lastGap<0.&&gap>=0.&&gap<.8+.58*float(i)){
+          float fade=smoothstep(.002,.058,min(edge.x,edge.y))*(1.-stepLen/55.);
+          return min(texture2D(tDiffuse,uv).rgb,vec3(2.))*fade*grazing*grazing*.21;
+        }
+        lastGap=gap;
+      }
+      return vec3(0.);
     }
     // Integrate a bounded, optically thin corona up to the first opaque surface.
     vec3 scatter(vec2 p,float z){
@@ -85,6 +137,23 @@ function installOptics(scenePass,msaa){
       float raw=texture2D(depthMap,p).r;
       float depth=distanceAt(raw);
       vec3 rgb=texture2D(tDiffuse,p).rgb;
+      // History already contains contact shadows and scattering. Compute
+      // these once on the new frame, before blending in the previous one.
+      vec3 P=eyePos(p,depth);
+      vec3 face=cross(dFdx(P),dFdy(P));
+      float shade=1.;
+      if(occlusion&&depth<7500.){
+        shade=contact(p,depth);
+        if(ultra&&depth<2800.&&dot(face,face)>1.e-12){
+          vec3 N=normalize(face);
+          if(dot(N,-P)>0.){
+            shade*=horizonAO(p,P,N);
+            rgb+=reflection(P,N)*(1.-smoothstep(.66,1.8,max(rgb.r,max(rgb.g,rgb.b))));
+          }
+        }
+      }
+      vec3 fog=star.w>0.?scatter(p,depth):vec3(0.);
+      rgb=rgb*shade+fog;
       if(reuse){
         vec4 clip=reprojection*vec4(p*2.-1.,raw*2.-1.,1.);
         vec3 prev=clip.xyz/clip.w*.5+.5;
@@ -94,15 +163,16 @@ function installOptics(scenePass,msaa){
           vec3 lo=rgb,hi=rgb;
           for(int i=0;i<4;i++){
             vec2 d=i==0?vec2(1,0):i==1?vec2(0,1):i==2?vec2(-1,0):vec2(0,-1);
-            vec3 c=texture2D(tDiffuse,p+pixel*d).rgb;
+            vec3 c=texture2D(tDiffuse,p+pixel*d).rgb*shade+fog;
             lo=min(lo,c);hi=max(hi,c);
           }
           vec3 saved=clamp(old.rgb,lo,hi);
-          rgb=mix(rgb,saved,.77/(1.+2.5*length(rgb-saved)));
+          float change=length(rgb-saved)/(.12+length(rgb)+length(saved));
+          float confidence=(1.-smoothstep(.002,.016,diff))*(1.-smoothstep(.06,.42,change));
+          rgb=mix(rgb,saved,.76*confidence);
         }
       }
-      if(occlusion&&depth<7500.)rgb*=contact(p,depth);
-      if(star.w>0.)rgb+=scatter(p,depth);
+
       gl_FragColor=vec4(rgb,log2(depth));
     }`
   });
@@ -127,7 +197,7 @@ function installOptics(scenePass,msaa){
       u.eye.value.set(1/proj.elements[0],1/proj.elements[5]);
       u.reuse.value=temporal&&o.valid;
       u.previous.value=u.reuse.value?history.texture:null;
-      u.occlusion.value=Q.occlusion;
+      u.ultra.value=Q.detail===3;u.occlusion.value=Q.occlusion;
       u.depthMap.value=color.depthTexture;
       collectOptics(u);
       draw(r,write,color);
@@ -170,8 +240,14 @@ function collectOptics(u){
   }
   for(const [id,o] of objs){
     if(u.count.value>=10)return;
-    if(!o.visible||!(o.userData.throttle>.12))continue;
-    const e=getEnt(id);if(!e)continue;
+    if(!o.visible)continue;
+    const e=getEnt(id);if(!e||e.def.faction==='marrow')continue;
+    if(e.def.faction==='caravan'&&(e.def.supreme||e.type==='ark'||e.type==='foundry')){
+      const core=worldToScreen(e.x,e.y,flyH(e)+e.r*.45);
+      add(core,e.r*core.s*.45,1.24);
+      if(u.count.value>=10)return;
+    }
+    if(!(o.userData.throttle>.12))continue;
     const d=wakeOffset(e)+e.r*.76;
     const p=worldToScreen(e.x-d*Math.cos(e.angle),e.y-d*Math.sin(e.angle),flyH(e));
     add(p,e.r*p.s*.72,e.def.faction==='caravan'?3.4:2.3);

@@ -148,27 +148,18 @@ function updateDrive(state,e,t,dt,roll){
   state.steer=roll;
 }
 function engineFX(e,p,r,t,along,state){
-  if(!state||!p.s||r<4||reducedMotion.matches)return;
-  const drive=state.throttle||0, bio=e.def.faction==='marrow', sail=e.def.faction==='caravan';
-  const color=bio?'#ff6229':sail?'#40f4d7':'#56baff';
+  if(e.def.faction==='marrow'||!state||!p.s||r<4||reducedMotion.matches)return;
+  const drive=state.throttle||0, sail=e.def.faction==='caravan';
+  const color=sail?'#40f4d7':'#56baff';
   const phase=t*11+e.id*2.43, distance=wakeOffset(e);
   const width=clamp(r*.115,1.3,8.5);
   if(drive>.035){
-    const dual=!bio&&r>10&&(e.def.supply>=2||e.def.deploysTo||e.def.carry);
+    const dual=r>10&&(e.def.supply>=2||e.def.deploysTo||e.def.carry);
     const offset=e.r*(sail?.28:e.type==='miner'?.33:.39);
     const reach=e.r*drive*(.94+.068*Math.sin(phase)+.04*Math.sin(phase*3.5));
     for(const side of dual?[-1,1]:[0]){
       const nozzle=along(-distance,offset*side);
-      if(bio){
-        const beat=.5+.5*Math.sin(t*6+e.id);
-        halo(nozzle,width*4,color,.35+.44*beat);
-        for(let j=0;j<8;j++){
-          const a=(t*1.64+j/8+e.id*.113)%1;
-          const spore=along(-distance-reach*a*1.64,Math.sin(j*23+phase*.26)*e.r*(.06+.36*a));
-          ctx.fillStyle=j%3?color:'#ffd479';ctx.globalAlpha=Math.min(1,(1-a)*drive);
-          ctx.beginPath();ctx.arc(spore.x,spore.y,width*(.14+.24*beat)*(1-a*.65),0,Math.PI*2);ctx.fill();
-        }
-      }else if(sail){
+      if(sail){
         let prev=nozzle;
         halo(nozzle,width*3.6,color,.74);
         for(let j=1;j<=10;j++){
@@ -182,7 +173,7 @@ function engineFX(e,p,r,t,along,state){
       }
     }
   }
-  if(!bio&&r>9)for(const side of [-1,1]){
+  if(r>9)for(const side of [-1,1]){
     const power=Math.max(state.brake||0,clamp(side*(state.steer||0)*3,0,1));
     if(power>.09)plumeFX(along(e.r*.39,e.r*.36*side),along(e.r*(.4+.42*power),side*e.r*(.37+.39*power)),width*.45,color,power);
   }

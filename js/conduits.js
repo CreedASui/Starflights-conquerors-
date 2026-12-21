@@ -496,33 +496,11 @@ function researchOverlay(placing) {
     if(valid){
       const pos=worldToScreen(plan.x,plan.y);
       let note=nearest?'Link available':'No station link';
-      if(G.relics.some(r=>isVisible(r)&&dist(plan,r)<=RESEARCH_RANGE)) note+='  ·  Research range';
       ctx.font='bold 12px Manrope';ctx.textAlign='center';
       const w=ctx.measureText(note).width+20;
       ctx.fillStyle='#06111fe6';ctx.fillRect(pos.x-w/2,pos.y+35,w,23);
       ctx.fillStyle=nearest?'#8ce8ff':'#f5c894';ctx.fillText(note,pos.x,pos.y+51);
     }
-  }
-  for(const r of G.relics){
-    if(!isVisible(r))continue;
-    const q=worldToScreen(r.x,r.y);
-    if(!q.s || q.x<-300 || q.y<-300 || q.x>VW+300 || q.y>VH+300)continue;
-    const seen=G.revealAll || G.fog.visible[fogIndex(r.x,r.y)];
-    const owned=seen && r.collector?.owner===p.id;
-    const color=owned?'#96ffda':seen&&r.contested?'#ff946f':'#c19bff';
-    if(plan || UI.sel.includes(r)){
-      ctx.lineWidth=1.3;ctx.setLineDash([6,6]);ctx.strokeStyle=color+'aa';
-      gCircle(r.x,r.y,RESEARCH_RANGE);ctx.stroke();ctx.setLineDash([]);
-    }
-    if(owned && stationOnline(r.collector)){
-      const b=r.collector;
-      const u=reducedMotion.matches ? .5 : (G.time*.46)%1;
-      ctx.lineWidth=1;ctx.strokeStyle='#bc8aff80';gLine(r.x,r.y,b.x,b.y);ctx.stroke();
-      halo(worldToScreen(r.x+(b.x-r.x)*u,r.y+(b.y-r.y)*u),7,'#d4b3ff',.85);
-    }
-    const y=q.y-r.r*q.s-17;
-    ctx.font='bold 11px Space';ctx.textAlign='center';ctx.fillStyle=color;
-    ctx.fillText(owned?'+0.8 RP/s':seen&&r.contested?'Contested':'◇ RP',q.x,y);
   }
   ctx.restore();
 }

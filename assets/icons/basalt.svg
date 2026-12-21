@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+ <linearGradient id="s" x2=".27" y2="1"><stop stop-color="#d2def1"/><stop offset=".45" stop-color="#7088aa"/><stop offset="1" stop-color="#223451"/></linearGradient>
+ <filter id="t"><feTurbulence type="fractalNoise" baseFrequency=".36" numOctaves="4" stitchTiles="stitch"/><feComposite in2="SourceGraphic" operator="in"/><feBlend in2="SourceGraphic" mode="multiply"/></filter>
+</defs>
+<g filter="url(#t)" fill="url(#s)">
+ <path d="M4 30 10 16 22 9 37 6 49 11 59 26 56 43 41 56 26 58 11 49Z"/>
+ <path d="m10 16 12-7 15-3-9 13-15 9Z" fill="#c6d8f4"/>
+ <path d="m28 19 9-13 12 5-5 10-9 3Z" fill="#7e95b8"/>
+ <path d="m44 21 5-10 10 15-7 6Z" fill="#516685"/>
+ <path d="m4 30 9-2 9 11-11 10Z" fill="#54627b"/>
+ <path d="m11 49 11-10 14 5-10 14Z" fill="#36445e"/>
+ <path d="m36 44 16-12 7-6-3 17-15 13-15 2Z" fill="#283955"/>
+ <path d="m13 28 15-9 7 5 9-3-9 6-7-5Z" fill="#303e57"/>
+ <path d="m22 39 6-17 2 9 6 4-8-2Z" fill="#405675"/>
+</g></svg>

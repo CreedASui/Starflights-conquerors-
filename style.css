@@ -359,7 +359,7 @@ option {background:#0d1a29}
 #rtFeedback {height:25px;color:#a4eed7;font-size:12px;padding-top:6px;text-align:center}
 #researchTree footer {padding:20px 30px 23px;border-top:1px solid #b3cceb24}
 #researchTree footer .rt-eyebrow span {color:#a1b2c7}
-#rtSources {display:grid;grid-template-columns:repeat(3,1fr);gap:28px;margin-top:13px}
+#rtSources {display:grid;grid-template-columns:1fr;margin-top:13px}
 #rtSources>div {display:grid;grid-template-columns:auto 1fr auto;gap:5px 9px}
 #rtSources strong,#rtSources svg {color:var(--tone)}
 #rtSources p {grid-column:2/4;margin:0;font-size:12px;color:#adbed2}
@@ -678,3 +678,28 @@ body:has(#hud[style*="display: block"]) #updateDownload {
 }
 body:has(#hud[style*="display: block"]) #updateDownload progress {width:136px;height:4px}
 body:has(#hud[style*="display: block"]) #updateDownload small {display:none}
+
+#rtPages{display:flex;gap:8px;padding:15px 26px 0}
+#rtPages button{flex:1;display:flex;align-items:center;justify-content:center;gap:10px;padding:9px;color:#a5b6c8;font:600 14px Space;background:#050f1c88;border:1px solid #bacbe633}
+#rtPages button[aria-pressed=true]{color:var(--tone);background:color-mix(in srgb,var(--tone) 8%,transparent);border-color:var(--link)}
+#rtPages button span{font-size:11px;color:#cdd9ea}
+#rtPages .available span:before{content:"";display:inline-block;margin-right:5px;background:#71f7c4;border-radius:50%;width:6px;height:6px}
+.rt-library{min-width:0}
+@media(max-height:680px) and (min-width:801px){
+  #rtPages{padding:8px 14px 0}
+  #researchTree .rt-chart{padding:12px 16px 9px}
+  #researchTree .rt-node{grid-template-columns:42px 1fr;padding:4px 9px}
+  #researchTree .rt-node b{font-size:14px}
+  #researchTree .rt-node .rt-art,#researchTree .rt-node img{height:36px;width:36px}
+  #researchTree footer{padding:8px 20px}
+  #rtSources{margin-top:4px}
+  .rt-details p{font-size:13px}
+}
+@media(max-width:700px){
+  #rtPages{padding:10px 8px 0}
+  #rtPages button{font-size:12px;gap:4px}
+  .rt-node{padding:5px}
+}
+.fleet-controls{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+#opsList .fleet-controls button{margin:0;text-align:center;padding:8px 2px}
+#opsPanel nav button{text-align:center}

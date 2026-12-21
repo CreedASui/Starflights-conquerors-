@@ -10,12 +10,12 @@ function checks() {
   for (const f in FACTIONS) {
     for (const s of [1,2,99,4321]) {
       game(f,s,'colossal',7);
-      assert(G.starts.every(h=>G.relics.some(r=>dist(h,r)<460 && dist(h,r)>225)));
+      assert(!G.ents.some(r=>r.type==='relic'));
     }
     game(f);
     const p=G.players[0], F=FACTIONS[f], h=G.ents.find(b=>b.owner===0 && b.type===F.hq);
-    const r=G.relics[0], [a,b,c,d,e]=researchTree(p);
-    assert.equal(p.rpRate,.2);assert(!canHost(r)&&!minable(r));
+    const [a,b,c,d,e]=researchTree(p);
+    assert.equal(p.rpRate,0);updateResearch(10);
     assert(researchBuy(p,a.id));assert.equal(p.rp,0);
     p.rp=1800;p.res={ore:2000,crystal:2000};
     const worker=G.ents.find(u=>u.type===F.worker&&u.owner===0);
@@ -42,28 +42,29 @@ function checks() {
     for(const node of [c,d,b])assert.equal(researchBuy(p,node.id),null);
     assert.equal(p.rp,800);
     const place=(owner,t,x,y)=>{const z=spawn('building',t,owner,x,y);setBuildingFields(z,true);return z;};
-    const lab=place(0,F.roles.lab,(r.x+h.x)/2,(r.y+h.y)/2);
+    const lab=place(0,F.roles.lab,h.x+120,h.y);
     const refresh=()=>{rebuildGrid();updatePower();refreshNetwork();};
-    refresh();assert(lab.linked&&h.linked);assert.equal(r.collector,lab);assert.equal(p.rpRate,2.5);
+    refresh();assert(lab.linked&&h.linked);assert.equal(p.rpRate,2.5);
     updateResearch(2);assert.equal(p.rp,805);
-    const rival=place(1,F.hq,r.x+70,r.y);
-    refresh();assert(r.contested);assert.equal(p.rpRate,1.7);
-    rival.dead=true;lab.switchT=2;refresh();assert(!h.linked);assert.equal(p.rpRate,.2);
-    // the last node ends research income: points stop piling up
+    lab.switchT=2;refresh();assert(!h.linked);assert.equal(p.rpRate,0);
+    // Network leaves optional fleet research available.
     lab.switchT=0;refresh();assert.equal(p.rpRate,2.5);
     assert.equal(researchBuy(p,e.id),null);assert.equal(p.rp,105);
-    updateResearch(2);assert.equal(p.rp,105);assert.equal(p.rpRate,0);
+    updateResearch(2);assert.equal(p.rp,110);assert.equal(p.rpRate,2.5);
+    assert(researchBuy(p,'signature'));p.rp=1480;
+    for(const n of researchTree(p).slice(5))assert.equal(researchBuy(p,n.id),null);
+    updateResearch(2);assert.equal(p.rp,0);assert.equal(p.rpRate,0);
     refresh();assert.equal(p.rpRate,0);h.queue=[F.worker];h.prodT=0;updateBuilding(h,1);
     assert.equal(h.prodT,1.25);
     // labs do not stack: the best one pays in full, the next two a quarter point each, any more nothing
     p.tech.delete(e.id);
     const lab2=place(0,F.roles.lab,h.x-120,h.y+120), lab3=place(0,F.roles.lab,h.x+120,h.y+120), lab4=place(0,F.roles.lab,h.x,h.y+230);
     refresh();
-    assert.equal(lab.researchRate,1.5);assert.equal(lab2.researchRate,.25);assert.equal(lab3.researchRate,.25);assert.equal(lab4.researchRate,0);
-    assert.equal(p.rpSources.labs,2);assert.equal(p.rpRate,3);
-    lab.switchT=2;refresh();assert.equal(p.rpSources.labs,2);         // the next lab takes over the full rate, the fourth one now counts
+    assert.equal(lab.researchRate,2.5);assert.equal(lab2.researchRate,.25);assert.equal(lab3.researchRate,.25);assert.equal(lab4.researchRate,0);
+    assert.equal(p.rpSources.labs,3);assert.equal(p.rpRate,3);
+    lab.switchT=2;refresh();assert.equal(p.rpSources.labs,3);         // the next lab takes over the full rate, the fourth one now counts
     lab.switchT=0;lab2.dead=lab3.dead=lab4.dead=true;p.tech.add(e.id);refresh();
-    lab.dead=true;refresh();assert(!h.linked && !r.collector);
+    lab.dead=true;refresh();assert(!h.linked);
     const industry=place(0,a.id,h.x+100,h.y);
     refresh();assert(industry.linked);
     const start={...p.res};
@@ -92,18 +93,9 @@ function checks() {
     assert.equal(worker.hp,shipHP+(f==='marrow'?0:heal));
     assert.equal(h.hp,stationHP+(f==='marrow'?heal:0));
     game(f);assert.equal(G.players[0].tech.size,0);assert.equal(G.players[0].rp,0);
-    // Bores never claim a research asteroid; another Marrow station grown in the same rock does
-    if(f==='marrow') {
-      const site=G.relics[0], host=G.ents.find(x=>x.kind==='asteroid'&&canHost(x)&&dist(x,site)<=RESEARCH_RANGE);
-      const bore=place(1,'bore',host.x,host.y);
-      rebuildGrid();refreshNetwork();assert(stationOnline(bore)&&!site.collector&&!site.contested);
-      bore.dead=true;const spine=place(1,'spine',host.x,host.y);
-      rebuildGrid();refreshNetwork();assert.equal(site.collector,spine);
-      game(f);
-    }
     for(let i=0;i<30*330;i++)stepGame(1/30);
     assert(G.players[1].tech.size>=1);
-    if(f==='marrow')assert(G.players[1].rpSources.rocks>0);
+    assert(G.players[1].rpSources.labs>0);
     assert(G.players.every(q=>Number.isFinite(q.res.ore+q.res.crystal+q.rp)));
     console.log(f,'passed');
   }

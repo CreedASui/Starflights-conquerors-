@@ -59,7 +59,7 @@ function startRender() {
     if (!s || !s.software || softwareGL) return;
     softwareGL = true; autoState.level = null; applySettings();
   });
-  qualityName = activeQuality(); Q = QUALITY[qualityName];
+  qualityName = activeQuality(); Q = QUALITY[qualityName]; surfaceLevel.value = Q.detail;
   watchContext();
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = L.exposure;
@@ -91,7 +91,7 @@ function startRender() {
   sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); sg.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
   starField = new THREE.Points(sg, new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, vertexColors: true, depthWrite: false }));
   starField.frustumCulled = false; scene.add(starField);
-  loadModelFiles();
+  fleetReady=loadModelFiles();
   resize(); window.addEventListener('resize', resize);
 }
 function resize() {
@@ -163,13 +163,13 @@ function touchMaterials() {
 function applyQuality() {
   if (!renderer || !scene) return;
   const name = activeQuality(), fresh = name !== qualityName;
-  Q = QUALITY[name]; qualityName = name;
+  Q = QUALITY[name]; qualityName = name; surfaceLevel.value = Q.detail;
   if (fresh) {
     autoState.scale = autoState.minScale = 1; autoState.atFloor = autoState.slow = autoState.calm = 0;
     setLightPools();
     if (setShadows()) touchMaterials();
     setSmooth(); setSky(); setHaze();
-    if (library.titanium) { library.titanium.anisotropy = Math.min(Q.aniso, renderer.capabilities.getMaxAnisotropy()); library.titanium.needsUpdate = true; }
+    refreshFiltering();
     if (conduits && typeof G !== 'undefined' && G) conduits.reset();
     resize();                                      // overlay pixel ratio and render targets
     compileWarm();
@@ -186,7 +186,7 @@ function setHaze() {
 }
 function setSky() {
   if (seedSky && seedSky.mesh) seedSky.mesh.visible = Q.sky > 0;
-  if (pinlights) pinlights.geometry.setDrawRange(0, Q.stars >= 1 ? Infinity : Math.round(2040 * Q.stars));
+  if (pinlights) pinlights.geometry.setDrawRange(0, Q.detail===3 ? Infinity : Q.stars>=1 ? 2160 : Math.round(2040 * Q.stars));
 }
 function setBloom() {
   if (!bloomPass) return;
@@ -280,30 +280,40 @@ function loadScript(name) {
 }
 // The last step of every frame: black-hole lens, film curve. Shared by the bloom and the plain pipeline.
 const finishShader = () => ({
-  uniforms: { tDiffuse: {value:null}, lens:{value:new THREE.Vector3()}, ratio:{value:1}, texel:{value:new THREE.Vector2(1/128,1/96)}, gain:{value:LIGHTING.exposure} },
+  uniforms: { sharpness:{value:settings.sharpness}, tDiffuse: {value:null}, lens:{value:new THREE.Vector3()}, ratio:{value:1}, texel:{value:new THREE.Vector2(1/128,1/96)}, gain:{value:LIGHTING.exposure} },
   vertexShader: 'varying vec2 v; void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader: `varying vec2 v; uniform sampler2D tDiffuse; uniform vec3 lens; uniform float ratio,gain; uniform vec2 texel;
+  fragmentShader: `varying vec2 v; uniform sampler2D tDiffuse; uniform vec3 lens; uniform float ratio,gain,sharpness; uniform vec2 texel;
   void main(){
     vec2 d=v-lens.xy;
     float r=length(d*vec2(ratio,1.))/max(.00001,lens.z);
     // the bend ends at 2 core radii: rings, bars and mouse picking are not bent, so ships must stay put
     float bend=smoothstep(.87,1.18,r)*(1.-smoothstep(1.1,2.,r));
     vec2 uv=v+d*(.52*bend/max(r,1.));
-    // Recover low-contrast panel lines in the existing composite pass.
-    // Limit the correction around bright exhaust and dark space to avoid halos.
-    vec3 c=texture2D(tDiffuse,uv).rgb;
-    vec3 avg=.25*(texture2D(tDiffuse,uv+vec2(texel.x,0.)).rgb+
-                   texture2D(tDiffuse,uv-vec2(texel.x,0.)).rgb+
-                   texture2D(tDiffuse,uv+vec2(0.,texel.y)).rgb+
-                   texture2D(tDiffuse,uv-vec2(0.,texel.y)).rgb);
-    float luma=dot(c,vec3(.2126,.7152,.0722));
-    float contrast=abs(luma-dot(avg,vec3(.2126,.7152,.0722)));
-    float amount=.54*smoothstep(.008,.08,luma)*(1.-smoothstep(.25,1.2,contrast));
-    c=(c+clamp((c-avg)*amount,-.19*c,.24*c))*gain;
+    // Sharpen luminance only. Bound each correction using the local range
+    // so hull edges, stars and coloured lights don't grow dark outlines.
+    vec3 c=max(vec3(0.),texture2D(tDiffuse,uv).rgb);
+    if(sharpness>0.){
+      vec3 l=vec3(.2126,.7152,.0722);
+      float y=dot(c,l);
+      float a=dot(l,texture2D(tDiffuse,uv+vec2(texel.x,0.)).rgb);
+      float b=dot(l,texture2D(tDiffuse,uv-vec2(texel.x,0.)).rgb);
+      float e=dot(l,texture2D(tDiffuse,uv+vec2(0.,texel.y)).rgb);
+      float f=dot(l,texture2D(tDiffuse,uv-vec2(0.,texel.y)).rgb);
+      float lo=min(y,min(min(a,b),min(e,f))),hi=max(y,max(max(a,b),max(e,f)));
+      float span=hi-lo, contrast=span/(hi+.04);
+      float weight=sharpness*smoothstep(.004,.045,y)*(1.32-.99*smoothstep(.36,.93,contrast));
+      float delta=weight*(y-.25*(a+b+e+f));
+      float limit=min(.28*y,.18*span);
+      c*=1.+clamp(delta,-limit,limit)/max(.0001,y);
+    }
+    c*=gain;
     float falloff=dot(v-.5,v-.5);
     c*=1.-.45*falloff;
     c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
-    gl_FragColor=linearToOutputTexel(vec4(clamp(c,0.,1.),1.));
+    vec3 display=linearToOutputTexel(vec4(clamp(c,0.,1.),1.)).rgb;
+    // Static sub-code-value dither keeps nebula gradients smooth during pauses.
+    float noise=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    gl_FragColor=vec4(display+(noise-.5)/255.,1.);
   }`
 });
 async function initBloom() {
@@ -366,10 +376,12 @@ function makeSmoothTarget(n) {
 function scalePipeline(force) {
   if (!renderer || (!composer && !plain) || !VW) return;
   const auto = settings.quality === 'auto' ? autoState.scale : 1;
-  const scale = Math.min(window.devicePixelRatio || 1, 1.5, Q.maxW / VW, Q.maxH / VH) * Q.scale * settings.resolution * auto;
+  const base = Math.min(window.devicePixelRatio || 1, 1.5, Q.maxW / VW, Q.maxH / VH);
+  const limit=renderer.capabilities.maxTextureSize;
+  const scale=Math.min(base*Q.scale*settings.resolution*auto,limit/VW,limit/VH);
   const w = Math.max(32, Math.round(VW * scale)), h = Math.max(32, Math.round(VH * scale));
   if (!force && w === pipeW && h === pipeH) return;
-  pipeW = w; pipeH = h; surfaceLevel.value = Q.detail;
+  pipeW = w; pipeH = h;
   renderer.setPixelRatio(1); renderer.setSize(w, h, false);
   if (composer) {
     const glow = bloomPass.enabled;
@@ -390,6 +402,7 @@ function sceneTarget() { return composer ? optics.color : plain ? plain.target :
 function present() {
   if (contextLost) return;
   if (!composer && !plain) {renderer.render(scene,camera3);return;}        // WebGL 1 only: straight to the screen
+  finishPass.uniforms.sharpness.value=settings.sharpness;
   const old = renderer.toneMapping;
   renderer.toneMapping = THREE.NoToneMapping;
   try {
@@ -457,7 +470,14 @@ function prepareMesh(n) {
   if (m.name === 'hot'  || m.name === 'lights') {
     m.emissiveIntensity = m.name === 'hot' ? 2.85 : 2.12;
     m.onBeforeCompile = shader => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb;');
+      shader.vertexShader='varying vec3 lampPos;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n lampPos=position;');
+      shader.fragmentShader='varying vec3 lampPos;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+        float bands=dot(lampPos,vec3(147.,93.,51.));
+        float lens=.5+.5*cos(bands);
+        float grooves=(1.-smoothstep(.28,2.1,fwidth(bands)))*lens*lens;
+        float fresnel=1.-abs(dot(normal,normalize(vViewPosition)));
+        totalEmissiveRadiance*=vColor.rgb*(.67+.29*grooves+.44*fresnel);
+      `);
     };
   }
   if (exhaust) {
@@ -482,6 +502,8 @@ function ensureSunLights() {
   if (!sunLights.length) for(let i=0;i<3;i++) sunLights.push(new THREE.PointLight('#ffd9a0',0,SUN.ring*4.5,1.6));
   setLightPools();                                // as many as the quality preset lights (the rest stay out of the scene)
 }
+const hudArt=new Map();
+let fleetReady;
 const LOAD_CAP = 45000;                          // ms before the menu opens even if files are still on their way
 async function loadModelFiles() {
   let failures=0, completed=0, released=false;
@@ -538,8 +560,10 @@ async function loadModelFiles() {
             formNormals(n.geometry,living?.04:faction==='caravan'?.24:.54);
             n.material.flatShading=false;
           }
+          const feeler=living&&n.isMesh&&(n.name==='feelers'||n.parent.name==='feelers');
+          if(feeler)n.material=n.material.clone(); // paint is also shared with the rigid hull
           prepareMesh(n);
-          if(n.isMesh && (n.material.name==='paint'||n.material.name.startsWith('team')))finishSurface(n,rock,living,faction==='caravan');
+          if(n.isMesh && (n.material.name==='paint'||n.material.name.startsWith('team')))finishSurface(n,rock,living,faction==='caravan',feeler);
         });
         loadedModels[key]=file.scene;
       });
@@ -553,9 +577,14 @@ async function loadModelFiles() {
         if(name.startsWith('sun_surface')) tex.wrapS=THREE.RepeatWrapping;
         library[name]=tex;
       });
-      const picture=async url=>{const image=new Image();image.src=url;await image.decode();return image;};
-      for (const name of ['smoke','explosion']) job(name,async()=>{sheets[name]={image:await picture('assets/textures/'+name+'.png')};});
-      for(const k of ['iridium',...Object.keys(UNITS),...Object.keys(BUILDINGS),...Object.keys(ABILITIES)]) job(k+' icon',()=>picture('assets/icons/'+k+'.png'));
+    }
+    const picture=async url=>{const image=new Image();image.src=url;await image.decode();return image;};
+    for(const name of ['smoke','explosion'])job(name,async()=>{
+      sheets[name]={image:await picture('assets/textures/'+name+'.png')};
+    });
+    // Keep decoded command, portrait and resource artwork available for first selection.
+    for(const file of [...Array.from(ICONS,k=>k+'.png'),'ore-cluster.svg','crystal-spires.svg','iridium.svg','basalt.svg']){
+      job(file,async()=>{hudArt.set(file,await picture('assets/icons/'+file));});
     }
     const total=jobs.length;
     await Promise.all(Array.from({length:8},async()=>{
@@ -575,7 +604,7 @@ async function loadModelFiles() {
       else if(i%5===4){progress(76+Math.round(10*(i+1)/textures.length),'Uploading textures');await paintFrame();}
     }
     loadSky();
-    if(released)return;                          // the menu is already open: shaders compile as they are first used
+    // A slow load can expose the menu, but the match still waits for warm-up.
     clearTimeout(timer);
     progress(88,'Compiling hull and shield shaders');await paintFrame();
     await warmScene();
@@ -596,8 +625,89 @@ function loadSky() {
 // One of everything a match can draw (every loaded model, every effect material), kept out of the scene. Putting it
 // in for a single frame compiles all shaders against the lights, shadows and targets in use, so nothing compiles mid-match.
 let warmGroup = null;
+// Tapered, ribbed appendages. Each base stays pinned to the carapace while
+// a traveling bend moves down the shaft. One shared mesh for each side.
+const tendrilMeshes=new Map();
+function tendrilMesh(side){
+  if(tendrilMeshes.has(side))return tendrilMeshes.get(side);
+  const pos=[],uv=[],idx=[],rings=32,sides=8;
+  for(let i=0;i<=rings;i++){
+    const u=i/rings,r=(.092*(1-u)**.87+.004)*(1+.12*Math.cos(i*Math.PI));
+    for(let j=0;j<=sides;j++){
+      const a=j*Math.PI*2/sides;
+      pos.push(-u,r*Math.sin(a),r*Math.cos(a));
+      uv.push(u,j/sides);
+      if(i&&j){
+        const k=i*(sides+1)+j,b=k-sides-1;
+        idx.push(b-1,b,k,b-1,k,k-1);
+      }
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();
+  const mat=new THREE.MeshStandardMaterial({color:0x641c39,roughness:.25,metalness:.07,side:THREE.DoubleSide});
+  mat.customProgramCacheKey=()=> 'marrowLash'+side;
+  mat.onBeforeCompile=s=>{
+    s.uniforms.lashClock=marrowClock;
+    s.vertexShader='uniform float lashClock; varying vec2 organUV; varying float flow;\n'+s.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      organUV=uv;
+      float u=uv.x, side=${side.toFixed(1)};
+      // Each arm has a distinct taper and stroke angle, including within an instance batch.
+      float phase=0.;
+      #ifdef USE_INSTANCING
+        phase=18.*(length(instanceMatrix[2].xyz)/max(.001,length(instanceMatrix[1].xyz))-1.);
+      #endif
+      float beat=3.35*lashClock+side*1.7+phase;
+      float wave=beat-u*8.;
+      flow=pow(.5+.5*sin(beat*1.55-14.*u),5.);
+      transformed.yz*=1.+.22*flow;
+      transformed.y+=u*(.105*sin(wave*.71)+.08*u);
+      transformed.z+=side*u*(.24+.23*sin(wave)+.08*sin(2.*wave)*u);
+    `);
+    s.fragmentShader='varying vec2 organUV; varying float flow;\n'+s.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      float seam=pow(.5+.5*cos(organUV.y*18.85+sin(organUV.x*17.)),8.);
+      diffuseColor.rgb*=.6+.5*seam+.16*cos(organUV.x*100.);
+      totalEmissiveRadiance+=vec3(.68,.035,.065)*seam*(.13+flow);
+    `);
+  };
+  const mesh=new THREE.Mesh(g,mat);tendrilMeshes.set(side,mesh);return mesh;
+}
+function lashPose(o,e,t,screenRadius){
+  const state=o.userData;
+  if(screenRadius<9){if(state.lashes)for(const arm of state.lashes)arm.visible=false;return;}
+  if(!state.lashes){
+    state.lashes=[];
+    const count=e.def.supreme?4:e.r>=14?3:2;
+    for(let i=0;i<count;i++)for(const side of [-1,1]){
+      const arm=tendrilMesh(side).clone();
+      arm.position.set(-.39*e.r,(.12-.12*i)*e.r,side*e.r*(.16+.104*i));
+      arm.userData={i,side};o.add(arm);state.lashes.push(arm);
+    }
+  }
+  const motion=!reducedMotion.matches,time=motion?t:0,travel=motion&&e.moving;
+  const strike=motion&&e.firedAt!=null?Math.exp(-7*(t-e.firedAt)):0;
+  for(const arm of state.lashes){
+    const {i,side}=arm.userData,phase=e.id*2.4+i*1.94+side*.4;
+    arm.visible=true;
+    const length=e.r*(1.62-.19*i+.11*Math.sin(phase))*(travel?1.13:1);
+    const drive=motion?(state.throttle||0):0;
+    const stroke=Math.sin(time*4.5+phase);
+    arm.scale.set(length*(1-.17*strike+.055*drive*stroke),e.r,e.r*(1-.095*i+.054*Math.cos(phase)));
+    arm.position.y=e.r*(.12-.12*i+.035*stroke);
+    arm.rotation.y=side*(.17*i+(travel?-.06:.1)+.13*Math.sin(time*2.1+phase)+.29*strike+.135*drive*stroke);
+    arm.rotation.z=.12*Math.cos(time*1.8+phase);
+  }
+}
+
 function buildWarmGroup() {
   const test = new THREE.Group();
+  for(const side of [-1,1]){
+    const arm=tendrilMesh(side);
+    test.add(new THREE.InstancedMesh(arm.geometry,arm.material,1));
+  }
   // Use the same lights, shadow settings, shaders and vertex formats as a match.
   // Ships, stations and rocks from model files are only ever drawn instanced (part batches, rock batches).
   for (const [type,m] of Object.entries(loadedModels)) {
@@ -611,6 +721,15 @@ function buildWarmGroup() {
     }
     m.traverse(n=>{if(n.isMesh){const one=new THREE.InstancedMesh(n.geometry,n.material,1);one.castShadow=one.receiveShadow=true;test.add(one);}});
   }
+  for(const faction of ['charter','caravan','marrow']){
+    const kit=moduleKit(faction);
+    if(faction!=='charter'){
+      const lens=new THREE.InstancedMesh(kit.shell,glassFor(faction),1);
+      lens.receiveShadow=true;test.add(lens);
+    }
+    const sample=new THREE.InstancedMesh(kit.barrel,kit.core,1);
+    sample.receiveShadow=true;test.add(sample);
+  }
   const map=library.planet_1||new THREE.CanvasTexture(fogCv);
   const fog=new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false,toneMapped:!composer&&!plain});
   fog.onBeforeCompile=fogShader; fog.customProgramCacheKey=()=>'haze';
@@ -619,7 +738,7 @@ function buildWarmGroup() {
   // The match assigns the surface map to .map as well, which is part of the shader key: do the same here.
   const star=makeSun(library.sun_surface_1||map); star.map=library.sun_surface_1||map;
   const variants=[addMat(map,.3), glow('#bb99ff',2.2),glow('#ffb347',2),makeShield(),
-    star,makeSun(library.sun_surface_1||map),new THREE.MeshStandardMaterial({map}),fog,flat,
+    star,prominence(),makeSun(library.sun_surface_1||map),new THREE.MeshStandardMaterial({map}),fog,flat,
     new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false}),
     new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false,side:THREE.DoubleSide}),
     new THREE.MeshBasicMaterial({map,transparent:true,blending:THREE.AdditiveBlending,toneMapped:false}),
@@ -632,6 +751,7 @@ function buildWarmGroup() {
     item.castShadow=m.isMeshStandardMaterial===true;
   }
   test.add(new THREE.Line(GEO.box,new THREE.LineBasicMaterial()));
+  warmBattleArt(test);
   // Retain one reference per program across match resets.
   warmScene.samples=test.children.filter(o=>o.material).map(o=>o.material);
   return test;
@@ -640,11 +760,11 @@ function buildWarmGroup() {
 function compileWarm(draw=true) {
   if (!warmGroup || contextLost) return;
   const woken=[];
-  scene.add(warmGroup);
+  warmGroup.position.set(cam.x,0,cam.y);scene.add(warmGroup);
   for(const faction of ['charter','caravan','marrow'])weaponBatch(faction).visible=true;   // the munition meshes compile too
   try {
-    for (const key of ['ore_1','crystal_1']) {
-      if(loadedModels[key])for(const {mesh} of rockBatch(key))if(!mesh.count||!mesh.visible){woken.push([mesh,mesh.count,mesh.visible]);mesh.count=1;mesh.visible=true;}
+    for (const key of ['ore_1','crystal_1','basalt_1']) {
+      if(loadedModels[key]||key==='basalt_1')for(const {mesh} of rockBatch(key))if(!mesh.count||!mesh.visible){woken.push([mesh,mesh.count,mesh.visible]);mesh.count=1;mesh.visible=true;}
     }
     // Compile against the live target so HDR and direct rendering use their own shader keys.
     const oldTone=renderer.toneMapping;
@@ -709,14 +829,61 @@ void main(){
   vec4 mv=modelViewMatrix*vec4(position,1.);pos=position;coords=uv;
   viewDir=-mv.xyz;norm=normalMatrix*normal;gl_Position=projectionMatrix*mv;
 }`;
-function makeSun(tex){
-  return new THREE.ShaderMaterial({uniforms:{surface:{value:tex},time:artClock},vertexShader:sphereVS,
-    fragmentShader:`varying vec2 coords; varying vec3 viewDir,norm; uniform sampler2D surface;uniform float time;
-    void main(){vec2 uv=coords;
-      uv+=.003*sin(uv.yx*110.+time*1.5)+.004*cos(uv.yx*41.-time);
-      vec3 c=texture2D(surface,uv).rgb;
-      float edge=pow(1.-abs(dot(normalize(viewDir),normalize(norm))),2.);
-      gl_FragColor=vec4(c*(1.85+.16*sin(time*3.+uv.y*26.))+edge*vec3(1.,.48,.1),1.);
+// Share a mipmapped, tileable turbulence field with the distant sky.
+let solarNoise;
+function starUniforms(hue,seed){
+  return {gas:{value:solarNoise??=cloudNoise()},time:marrowClock,
+    phase:{value:seed*.177},tint:{value:new THREE.Color().setHSL(hue/360,.98,.53)}};
+}
+function makeSun(tex,hue=44,seed=0){
+  return new THREE.ShaderMaterial({uniforms:{surface:{value:tex},...starUniforms(hue,seed)},vertexShader:sphereVS,
+    fragmentShader:`varying vec2 coords; varying vec3 viewDir,norm,pos;
+    uniform sampler2D surface,gas;uniform float time,phase;uniform vec3 tint;
+    void main(){
+      vec3 n=normalize(pos);
+      float t=time*.011;
+      // Two oblique projections avoid pinching at the poles and a wrapping longitude seam.
+      vec2 p=n.xy+.41*n.z+phase,q=n.zy-.53*n.x-phase;
+      vec2 drift=texture2D(gas,p*.41+t).rg-.5;
+      vec2 curl=texture2D(gas,q*.85+drift*.42-t).gr-.5;
+      vec2 plasma=texture2D(gas,p*1.7+drift*.38+curl*.26+t).rg;
+      float fleck=texture2D(gas,q*6.8+plasma*.39-t*2.).r;
+      float field=plasma.r+.52*curl.x+.37*drift.y+.31*(fleck-.5);
+      float filament=1.-smoothstep(.008,.055+fwidth(field),abs(field-.61));
+      float mu=clamp(dot(normalize(viewDir),normalize(norm)),0.,1.);
+      vec3 base=texture2D(surface,coords).rgb;
+      vec3 hot=mix(tint,vec3(1.),.62);
+      vec3 c=mix(base,tint,.42)*(.36+1.14*smoothstep(.17,.78,field));
+      c+=hot*(.54*filament*plasma.g+1.65*smoothstep(.65,.98,field));
+      c*=.63+.54*sqrt(mu);
+      gl_FragColor=vec4(c+hot*1.35*pow(1.-mu,5.),1.);
+    }`});
+}
+function prominence(hue=44,seed=0){
+  return new THREE.ShaderMaterial({uniforms:starUniforms(hue,seed),
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    vertexShader:`varying vec2 p;
+    void main(){
+      p=position.xy;
+      vec4 center=modelViewMatrix[3];
+      center.xy+=p*length(modelViewMatrix[0].xyz);
+      gl_Position=projectionMatrix*center;
+    }`,
+    fragmentShader:`varying vec2 p;uniform sampler2D gas;uniform vec3 tint;uniform float phase,time;
+    void main(){
+      float r=length(p),h=max(0.,r-1.);
+      if(r<.98||r>1.47)discard;
+      vec2 dir=p/r;
+      vec2 noise=texture2D(gas,dir*.72+phase+h*.35-time*.019).rg;
+      float ray=texture2D(gas,dir*4.+noise*.24-time*.032).r;
+      float a=atan(p.y,p.x)*1.9098593+phase+time*.036;
+      float sector=floor(a)*.5235987756;
+      float wave=.54+.46*sin(sector*5.+phase+time*.68+1.75*sin(sector*3.+phase));
+      wave*=.82+.18*cos(sector*2.+phase);
+      float arc=length(vec2((fract(a)-.5)*.54,h+.035))-.238*wave+.084*(noise.r-.5)+.021*(ray-.5);
+      float loop=exp(-abs(arc)*74.)*wave*wave*(.3+ray)*smoothstep(.0,.04,h);
+      float fire=exp(-h*(12.+24.*noise.g))*(.22+2.*ray*ray);
+      gl_FragColor=vec4((tint+.24)*(fire+loop*(.88+ray)),1.);
     }`});
 }
 // The high orbit layer has no collision, light sources, minimap markers or simulation entities.
@@ -728,8 +895,8 @@ function createHorizon() {
   const drift = { value:0 }, world = { value:new THREE.Vector3(.8,.78,.1) };
   const uniforms = {
     dims, eye, drift, world, mist:{value:library.veil}, globe:{value:library.planet_1},
-    turbulence:{value:cloudNoise()},phase:{value:new THREE.Vector2()},sector:{value:0},
-    shade:{value:new THREE.Color()},lit:{value:new THREE.Color()}, mirrored:{value:0}, zoom:{value:1}
+    turbulence:{value:solarNoise??=cloudNoise()},phase:{value:new THREE.Vector2()},sector:{value:0},
+    skyTier:surfaceLevel,shade:{value:new THREE.Color()},lit:{value:new THREE.Color()}, mirrored:{value:0}, zoom:{value:1}
   };
   seedSky=createDeepSky(uniforms);
   horizon = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
@@ -740,7 +907,7 @@ function createHorizon() {
       varying vec2 uv0;
       uniform vec2 dims,eye;
       uniform vec3 world;
-      uniform float drift,mirrored,zoom;
+      uniform float drift,mirrored,zoom,skyTier;
       uniform sampler2D mist,globe;
       ${sectorGasShader}
       void main(){
@@ -756,17 +923,41 @@ function createHorizon() {
         vec3 dust=(farGas*.65+nearGas*.22);
         float depth=dot(dust,vec3(.32,.53,.15));
         vec3 c=sectorGas(uv+flow*.45)+depth*mix(shade,lit,.45)*.21+vec3(.0016,.003,.006);
+        if(skyTier>1.5){
+          // Front-to-back integration through tilted layers of the distant cloud.
+          float trans=1.;
+          vec3 cloud=vec3(0.);
+          for(int i=0;i<5;i++){
+            float z=float(i)*.2;
+            vec2 at=uv+eye*(.012+.046*z)+vec2(.029,-.04)*z+flow*(1.+z);
+            vec2 gas=texture2D(turbulence,at*1.83+phase).rg;
+            float rho=smoothstep(.49,.85,gas.x+.13*gas.y)*.19;
+            cloud+=trans*rho*mix(shade,lit,gas.y)*.18;
+            trans*=1.-rho;
+          }
+          c=c*trans+cloud;
+          // A distant binary in the sky layer has no gameplay collection rings.
+          vec2 center=mix(vec2(.79,.76),vec2(.21,.76),step(.5,world.x));
+          vec2 delta=(uv0-center+.046*eye)*vec2(aspect,1.);
+          float a=drift*.061+phase.x;
+          vec2 orbit=vec2(cos(a),.49*sin(a))*.043;
+          float hot=length(delta+orbit*.36),cool=length(delta-orbit*.64);
+          c+=vec3(1.,.59,.19)*(.000058/(.000025+hot*hot)+.082*exp(-hot*19.));
+          c+=vec3(.22,.6,1.)*.000024/(.000009+cool*cool);
+        }
         vec2 q=(uv0-world.xy+eye*vec2(.22,.13))*vec2(aspect,1.)/(world.z*(1.+zoom*.04));
         float rad=length(q);
         if(rad<1.45){
           vec3 light=normalize(vec3(mix(-.9,.9,mirrored),.52,-.39));
           float edgeLight=max(0.,dot(light.xy,q/max(.001,rad)));
           float fringe=exp(-abs(rad-1.)*48.)+.18*exp(-abs(rad-1.)*9.);
-          vec3 haze=vec3(.135,.35,.57)*fringe*(.055+edgeLight*edgeLight);
+          vec3 haze=mix(vec3(.135,.35,.57),lit,.28)*fringe*(.055+edgeLight*edgeLight);
           if(rad<1.){
             vec3 n=vec3(q,sqrt(max(0.,1.-rad*rad)));
             vec2 coord=vec2(atan(n.x,n.z)*.15915494+.5+drift*.0018,asin(n.y)*.31831+.5);
             vec3 land=texture2D(globe,coord).rgb;
+            float cloudCover=smoothstep(.57,.79,texture2D(turbulence,coord*vec2(3.,2.)+phase+vec2(.002*drift,0.)).r);
+            land=mix(land,vec3(.77,.87,.94),cloudCover*.32);
             float lightness=dot(n,light);
             float terminator=smoothstep(-.17,.22,lightness);
             vec3 dark=vec3(.002,.005,.011)+land*.009;
@@ -785,7 +976,7 @@ function createHorizon() {
   horizon.renderOrder=-100; horizon.frustumCulled=false; scene.add(horizon);
   // One buffer for the stars and the nearer, drifting ice grains.
   const rng=makeRng(3971), data=[];
-  for(let i=0;i<2160;i++)data.push(rng(),rng(),rng(),i<2040?Math.pow(rng(),4):1+rng());
+  for(let i=0;i<4800;i++)data.push(rng(),rng(),rng(),i<2040?Math.pow(rng(),4):i<2376?1+rng():.45*Math.pow(rng(),5));
   const geo=new THREE.BufferGeometry();
   pinlights = new THREE.Points(geo,new THREE.ShaderMaterial({
     uniforms:{dims,eye,drift,world,zoom:uniforms.zoom,pixelRatio:{value:1}},
@@ -805,7 +996,8 @@ function createHorizon() {
         float r=length((loc-world.xy+eye*vec2(.22,.13))*vec2(dims.x/dims.y,1.));
         float coverage=smoothstep(world.z*(1.+zoom*.04),world.z*(1.+zoom*.04)+.005,r);
         float pulse=.78+.22*sin(6.28*seed+drift*(.32+1.1*seed));
-        float flux=mix((.19+intensity*1.94)*coverage,.18*intensity,grain)*pulse;
+        float scattering=.048+.17*exp(-4.*abs(r-world.z))*(.3+.7*seed);
+        float flux=mix((.19+intensity*1.94)*coverage,scattering*intensity,grain)*pulse;
         hue=mix(vec3(.48,.72,1.),vec3(1.,.72,.45),smoothstep(.74,.98,seed))*flux;
         glint=(1.-grain)*smoothstep(.89,1.,intensity);
         gl_Position=vec4(loc*2.-1.,mix(.9997,.997,grain),1.);
@@ -871,21 +1063,25 @@ function upgradeSpace(){
   for(const body of spaceGroup.children){
     if(body.children.length){
       const ball=body.children[0], map=ball.material.map;
-      ball.material.dispose();ball.material=makeSun(map);ball.material.map=map;
+
       const star=G.suns.find(s=>s.x===body.position.x && s.y===body.position.z);
-      if(star)for(const corona of body.children.slice(1))corona.material.color.setHSL(star.hue/360,.9,.54);
+      if(!star)continue;
+      ball.material.dispose();ball.material=makeSun(map,star.hue,star.seed);ball.material.map=map;
+      for(const corona of body.children.slice(1))corona.material.color.setHSL(star.hue/360,.9,.54);
+      const rim=new THREE.Mesh(new THREE.PlaneGeometry(3,3),prominence(star.hue,star.seed));
+      rim.scale.setScalar(star.r);rim.renderOrder=4;body.add(rim);
     }
   }
 }
 
 // Local shading for the existing PBR meshes. Derivatives remove subpixel detail at strategic zoom.
 const marrowClock={value:0};
-function finishSurface(mesh, rock, living, caravan) {
+function finishSurface(mesh, rock, living, caravan, feeler=false) {
   const mat=mesh.material;
   if(!rock)mat.userData.coating=true;
   mat.roughness=rock ? .87 : living ? .37 : caravan ? .27 : .34;
   mat.metalness=rock ? .16 : living ? .05 : caravan ? .35 : .48;
-  mat.customProgramCacheKey=()=>rock?'mineral':living?'shell':caravan?'nacre':'alloy';
+  mat.customProgramCacheKey=()=>rock?'mineral':feeler?'feelers':living?'shell':caravan?'nacre':'alloy';
   {
     const g=mesh.geometry;
     if(!g.attributes.normal)g.computeVertexNormals();
@@ -914,11 +1110,37 @@ function finishSurface(mesh, rock, living, caravan) {
       }
     `+shader.fragmentShader;
     const surface=rock?`
-      float detail=ridges(localPos*6.)+.46*ridges(localPos*16.)+.2*ridges(localPos*32.);
-      float seam=smoothstep(.03,.12,abs(detail-.76));
-      diffuseColor.rgb*=max(.27,.24+detail*.94)*(.62+.38*seam);
-      vec3 fine=vec3(dFdx(detail),dFdy(detail),0.);
-      normal=normalize(normal-.68*fine);
+      // Object-space strata and impact bowls, filtered as the camera pulls away.
+      float footprint=length(fwidth(localPos));
+      float closeUp=1.-smoothstep(.035,.16,footprint);
+      float bed=ridges(localPos*3.8);
+      float grit=ridges(localPos*14.+bed);
+      float grain=mix(.5,ridges(localPos*48.),1.-smoothstep(.01,.046,footprint));
+      float fault=abs(bed+.26*grit-.63);
+      float crack=(1.-smoothstep(.006,.033+footprint*.22,fault))*closeUp*smoothstep(.16,.6,grit);
+      float band=.5+.5*sin(localPos.y*32.+bed*13.+grit*3.);
+      vec3 cell=localPos*3.6;
+      vec3 center=vec3(grainHash(floor(cell)),grainHash(floor(cell)+4.),grainHash(floor(cell)-7.));
+      float dist=length(fract(cell)-.32-.36*center)+.093*(grit-.5);
+      dist*=1.+.82*center.y;
+      float bowl=(1.-smoothstep(.08,.235,dist))*closeUp;
+      float lip=(1.-smoothstep(.005,.058,abs(dist-.225)))*closeUp*(.42+.58*grain);
+      float relief=.42*bed+.22*grit+.13*grain+.05*band*closeUp-.15*crack-.21*bowl+.094*lip;
+      vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
+      vec3 u=cross(dy,normal),v=cross(normal,dx);
+      vec3 slope=u*dFdx(relief)+v*dFdy(relief);
+      normal=normalize(normal-1.65*slope*inversesqrt(max(1.e-12,max(dot(u,u),dot(v,v)))));
+      diffuseColor.rgb*=mix(vec3(.68,.74,.84),vec3(1.32,1.16,.98),bed);
+      diffuseColor.rgb*=max(.21,.36+1.48*relief-.32*crack-.22*bowl+.27*lip);
+      roughnessFactor=clamp(.97-.31*grain-.14*lip,.47,1.);
+      // Exposed veins catch oblique light, leaving the surrounding stone matte.
+      float ore=smoothstep(.06,.29,diffuseColor.r-diffuseColor.b);
+      float ice=smoothstep(.14,.43,diffuseColor.b-diffuseColor.r);
+      float mineral=max(ore,ice);
+      float glint=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
+      roughnessFactor=mix(roughnessFactor,.24+.19*grain,mineral);
+      metalnessFactor=mix(metalnessFactor,.63,ore);
+      totalEmissiveRadiance+=ice*vec3(.025,.46,.78)*(.09+.6*glint+.24*lip);
     `:living?`
       // Wet elastic tissue, darker branching seams and drier mineral teeth.
       float tissue=ridges(localPos*6.);
@@ -939,7 +1161,14 @@ function finishSurface(mesh, rock, living, caravan) {
       normal=normalize(normal-vec3(dFdx(ridge),dFdy(ridge),0.)*.54);
       float slime=pow(max(0.,dot(normal,normalize(vec3(-.36,.56,.84)))),28.);
       totalEmissiveRadiance*=.49+.31*cells;
-      diffuseColor.rgb*=.79+.18*cells;
+      // Lacquered shell over wine-dark tissue. Fine channels fade before
+      // their width drops below a pixel to prevent shimmer while zooming.
+      float groove=abs(cells-.53+.13*sin(22.*localPos.x+7.*tissue));
+      float vessel=(1.-smoothstep(.004,.028,groove))*(1.-smoothstep(.03,.11,fwidth(groove)));
+      diffuseColor.rgb*=mix(vec3(.69,.67,.72),vec3(.53,.31,.44),flesh)*(.73+.38*cells);
+      diffuseColor.rgb*=1.-.5*vessel;
+      roughnessFactor=mix(roughnessFactor,.14,vessel);
+      totalEmissiveRadiance+=vec3(.31,.008,.045)*vessel*(.12+pulse*pulse);
       totalEmissiveRadiance+=vec3(.3,.017,.007)*flesh*vein*(.3+.7*pulse);
       totalEmissiveRadiance+=vec3(.38,.25,.19)*slime*(.2+flesh);
     `:caravan?`
@@ -997,6 +1226,15 @@ function finishSurface(mesh, rock, living, caravan) {
         float edgeLight=pow(1.-max(0.,dot(normal,normalize(vViewPosition))),3.);
         outgoingLight+=vec3(.082,.155,.27)*edgeLight*(.61+.39*normal.y);
         #include <output_fragment>`);
+    if(feeler){
+      shader.vertexShader='uniform float simTime;\n'+shader.vertexShader.replace('localPos=position;',`
+        localPos=position;
+        float flex=smoothstep(.015,.54,-position.x);
+        float beat=simTime*3.7+position.z*8.+position.x*10.;
+        transformed.y+=.079*flex*sin(beat);
+        transformed.z+=.106*flex*cos(beat*.86+position.y*2.);
+      `);
+    }
     if(!rock)coatShader(shader,living?'marrow':caravan?'caravan':'charter');
   };
 }
@@ -1005,9 +1243,10 @@ function makeShield(){
   return new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,vertexShader:sphereVS,
     uniforms:{grid:{value:library.shield_hex||null},hasGrid:{value:!!library.shield_hex},clockT:artClock,
+      sectorAim:{value:new THREE.Vector2()},fracture:{value:0},surge:{value:0},
       tint:{value:new THREE.Color()},power:{value:1},hit:{value:new THREE.Vector3(0,0,1)},age:{value:1}},
     fragmentShader:`varying vec2 coords;varying vec3 viewDir,norm,pos;uniform sampler2D grid;
-      uniform vec3 tint,hit;uniform float clockT,power,age;uniform bool hasGrid;
+      uniform vec3 tint,hit;uniform float clockT,power,age,fracture,surge;uniform vec2 sectorAim;uniform bool hasGrid;
       void main(){
         vec2 uv=coords*vec2(10.,2.)+vec2(clockT*.009,0.);
         float tile=hasGrid?texture2D(grid,uv).a:0.;
@@ -1017,7 +1256,12 @@ function makeShield(){
         float band=pow(max(0.,1.-pos.y),36.);
         float ripple=exp(-24.*abs(distance(pos,hit)-age*3.2))*max(0.,1.-age*1.55);
         float edge=pow(1.-pos.y,14.);
-        gl_FragColor=vec4(tint*(1.1+3.*rim+edge)+vec3(2.*ripple+.33*band),power*(.017+.085*tile+.41*rim+.22*edge+.6*ripple));
+        float front=smoothstep(.48,.52,dot(sectorAim,pos.xz/max(length(pos.xz),.001)));
+        vec2 gridUV=coords*vec2(42.,13.);
+        float seam=abs(fract(gridUV.x+.18*sin(gridUV.y*5.)+.06*sin(gridUV.y*17.))-.5);
+        float crack=fracture*(1.-smoothstep(.008,.039,seam))*smoothstep(.23,.8,sin(gridUV.y*1.7+floor(gridUV.x)*31.));
+        vec3 glow=tint*(1.1+3.*rim+edge)+vec3(2.*ripple+.33*band)+vec3(.12,.91,1.)*(front+surge);
+        gl_FragColor=vec4(mix(glow,vec3(2.5,.42,.19),crack),power*(.017+.085*tile+.41*rim+.22*edge+.6*ripple+.12*front+.34*crack+.06*surge));
       }`});
 }
 
@@ -1168,12 +1412,28 @@ const flyH = e => e.kind === 'unit' ? 16 + e.r * 0.25 : 0;      // ships hover a
 // Batch the visible transforms by variant, leaving unique wrecks and stations interactive.
 const rockBatches = new Map();
 const rockPose = typeof THREE !== 'undefined' ? new THREE.Object3D() : null;
+// Fractured blue-grey stone with no luminous mineral deposits.
+function basaltModel(key){
+  const phase=Number(key.slice(-1))*2.38;
+  const g=new THREE.IcosahedronGeometry(1,5),v=g.attributes.position;
+  for(let i=0;i<v.count;i++){
+    const x=v.getX(i),y=v.getY(i),z=v.getZ(i);
+    const chips=.035*Math.sin(13*x+phase)*Math.cos(11*y+6*z)+.022*Math.sin(19*z-7*x+phase);
+    const scale=.92+chips+.095*Math.sin(4*x+phase)*Math.sin(5*z-3*y)+.081*Math.cos(6*y+3*z+phase);
+    v.setXYZ(i,x*scale,.82*y*scale,z*scale*(.93+.08*Math.cos(phase)));
+  }
+  g.computeVertexNormals();
+  const mesh=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0x637186}));
+  finishSurface(mesh,true,false,false);
+  return mesh;
+}
 function rockBatch(key) {
   let group = rockBatches.get(key);
   if (!group) {
     group = [];
-    loadedModels[key].updateMatrixWorld();
-    loadedModels[key].traverse(n => {
+    const model=key.startsWith('basalt_')?basaltModel(key):loadedModels[key];
+    model.updateMatrixWorld();
+    model.traverse(n => {
       if (!n.isMesh) return;
       const mesh = new THREE.InstancedMesh(n.geometry,n.material,256);
       mesh.count=0;
@@ -1196,7 +1456,7 @@ function rootDepth(e){
 function submitRock(e,key){
   const group=rockBatch(key);
   if(!group.length || group[0].mesh.count>=256)return false;
-  const r=e.r*(.6+.4*e.amount/(e.maxAmount||1))*modelScale(e);
+  const r=e.type==='basalt'?e.r:e.r*(.6+.4*e.amount/(e.maxAmount||1))*modelScale(e);
   const depth=rootDepth(e);
   rockPose.position.set(e.x,-depth*r*.41,e.y);
   rockPose.rotation.y=e.held?-(e.orbA||0):e.id*1.7+e.spin*G.time*1.2;
@@ -1249,6 +1509,7 @@ function flushParts() {
 
 let syncPass = 0;
 function syncEntities() {
+  inspectionLeft=inspectionLimit;
   for(const group of rockBatches.values())for(const {mesh} of group)mesh.count=0;
   const pass = ++syncPass;                          // objects not stamped with this number afterwards belong to entities that are gone
   for (const e of G.ents) {
@@ -1256,9 +1517,10 @@ function syncEntities() {
     const view=projectTo(_p,e.x,e.y,flyH(e));
     const pad=(e.r+80)*view.s+40;
     const show=!!view.s&&view.x>=-pad&&view.x<=VW+pad&&view.y>=-pad&&view.y<=VH+pad&&inSight(e);
+    if(show&&e.type==='basalt'&&submitRock(e,'basalt_'+(1+e.id%6)))continue;
     if (show && (e.type==='ore'||e.type==='crystal') && loadedModels[variant(e)] && submitRock(e,variant(e))) continue;
     let o = objs.get(e.id);
-    if (o && o.userData.type !== e.type) { if (o.parent) scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
+    if (o && (o.userData.type !== e.type||o.userData.owner!==e.owner)) { if (o.parent) scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
     if (!show) {
       // off screen or in fog: the object is kept (rebuilding it is slow) but taken out of the scene, so three.js
       // spends nothing on it; its trackers follow the entity quietly so no puff or "+ore" label pops when it comes back
@@ -1269,7 +1531,7 @@ function syncEntities() {
       if (loadedModels[variant(e)]) o = useModelFile(e);
       else o = buildModel(e);
       if(e.kind==='building')attachStationAnchors(o,e,loadedModels[variant(e)]);
-      o.userData.type = e.type;
+      o.userData.type = e.type;o.userData.owner=e.owner;
       if (e.kind === 'unit') o.rotation.order = 'YXZ';   // heading first, so rotation.x banks about the ship's own length (moveHull)
       objs.set(e.id, o);
     }
@@ -1277,11 +1539,16 @@ function syncEntities() {
     o.userData.pass = pass;
     o.visible = true;
     updateHullDetail(o,e,view.s*e.r);
+    // The culling margin also includes ships just outside the viewport.
+    // Reserve the extra triangle budget for hulls actually in the picture.
+    const radius=view.s*e.r;
+    const onScreen=view.x>=-radius&&view.x<=VW+radius&&view.y>=-radius&&view.y<=VH+radius;
+    inspectHull(o,e,onScreen?radius:0);
     if(G.front)stationKit(o,e);
     const u = o.userData, t = G.time;
     o.position.set(e.x, e.def.ambush && e.braced ? 4 : flyH(e), e.y);
     if (e.def.ambush) o.scale.y = e.braced ? 0.35 : 1;                                       // a burrowed Lurk lies flat
-    if (e.kind === 'unit') { o.rotation.y = -e.angle; if (u.flame) { u.flame.visible = e.moving; u.flame.scale.y = (u.flameBase || (u.flameBase = u.flame.scale.y)) * (0.85 + 0.25 * Math.sin(t * 40 + e.id)) * (e.hasteUntil > t ? 1.8 : 1); } }
+    if (e.kind === 'unit') { o.rotation.y = -e.angle; if (u.flame) { u.flame.visible = e.moving && e.def.faction!=='marrow'; u.flame.scale.y = (u.flameBase || (u.flameBase = u.flame.scale.y)) * (0.85 + 0.25 * Math.sin(t * 40 + e.id)) * (e.hasteUntil > t ? 1.8 : 1); } }
     else if (e.kind === 'building') {
       o.scale.y = e.built ? 1 : 0.12 + 0.88 * e.progress;                                    // stations rise as they are built
       if (u.head) u.head.rotation.y = -e.angle;
@@ -1325,6 +1592,7 @@ function syncEntities() {
     if(u.legs){u.legs.scale.z=.32+.68*(e.braced?1-change:change);u.legs.visible=e.braced||change>0;}
     for(const n of [u.sails,u.booms]) if(n)n.scale.z=e.kind==='building'?1-.7*change:1+.65*change;
     if(e.kind==='unit') articulate(o,e,t);
+    if(living&&e.kind==='unit')lashPose(o,e,t,view.s*e.r);
     if(u.core && e.armT>0) u.core.scale.multiplyScalar(1.3+.36*Math.sin(t*37));
     if(u.core && e.boostUntil>t)u.core.scale.multiplyScalar(1.32);
     if(u.carry && !e.carry) bursts.push({x:e.x,y:e.y,t,size:22,label:u.carry});
@@ -1333,13 +1601,19 @@ function syncEntities() {
     u.buried=!!e.def.ambush&&hidden(e);
     if(e.kids && u.kids!==undefined && e.kids.length>u.kids)bursts.push({x:e.x,y:e.y,t,size:20,pink:true});
     u.kids=e.kids?.length||0;                                   // undefined only on first sight: no puff then
+    poseExterior(o,e,onScreen?radius:0);
+    if(onScreen)shipyardArt(e,radius);
     u.entity=e;
     if (u.file) submitParts(o);
   }
-  flushRocks(); flushParts();
+  battleWorld();driftPanels();flushRocks(); flushParts();
   for (const [id, o] of objs) if (o.userData.pass !== pass) {
     const e=o.userData.entity;
-    if(e?.dead && e.def.supreme && o.visible)bursts.push({x:e.x,y:e.y,t:G.time,size:e.r,supreme:true,angle:e.angle,pink:e.type==='worldeater'});
+    if(e?.exploded && o.visible && seen(e.x,e.y) && !reducedMotion.matches){
+      breakHull(e,o);
+      for(const m of o.userData.exterior?.plates||[])if(m.visible&&m.parent.visible)detachPanel(m,e);
+    }
+    if(e?.exploded && e.def.supreme && o.visible && seen(e.x,e.y))bursts.push({x:e.x,y:e.y,t:G.time,size:e.r,supreme:true,angle:e.angle,pink:e.type==='worldeater'});
     if (o.parent) scene.remove(o); objs.delete(id);
   }
 }
@@ -1388,6 +1662,9 @@ function syncEffects() {
     const uniforms=o.material.uniforms;
     uniforms.tint.value.set(G.players[s.owner].color);
     uniforms.age.value=t-s.shieldHit;
+    uniforms.sectorAim.value.set(s.focus==null?0:Math.cos(s.focus),s.focus==null?0:Math.sin(s.focus));
+    uniforms.fracture.value=clamp((.48-f)*3,0,1);
+    uniforms.surge.value=s.overShield>t?1:0;
     const restart=G.fx.find(f=>f.type==='ring' && !f.shrink && f.size===S.radius && f.x===s.x && f.y===s.y);
     uniforms.power.value=up?(.35+.65*f)*(restart?restart.t/restart.life:1):0;
     o.visible=up;
@@ -1546,7 +1823,7 @@ function drawFx(f) {
 }
 
 function drawBars(e, selected) {
-  if (e.kind === 'asteroid') return;
+  if (e.kind === 'asteroid'&&!bareRock(e)) return;
   const p = worldToScreen(e.x, e.y, flyH(e) + e.r * 0.9 + 14); if (!p.s) return;
   const w = clamp(e.r * 2 * p.s, 26, e.def.supreme ? 116 : 84), x = p.x - w / 2;
   let y = p.y - 8;
@@ -1623,7 +1900,7 @@ function drawEvent(ev) {
       break;
     }
     case 'hulk':
-      if (warn) { ctx.globalAlpha = 0.5 + 0.4 * Math.sin(t * 4); ctx.setLineDash([8, 8]); gCircle(ev.x, ev.y, 60); ctx.stroke(); ctx.setLineDash([]); }
+      if (warn || !ev.hulk?.claimed) { ctx.globalAlpha = warn ? 0.5 + 0.4 * Math.sin(t * 4) : .75; ctx.setLineDash([8, 8]); gCircle(ev.x, ev.y, C.radius); ctx.stroke(); ctx.setLineDash([]); }
       break;
     case 'surge':
       ctx.globalAlpha = warn ? 0.35 : 0.7; ctx.setLineDash([10, 10]); gCircle(ev.x, ev.y, C.radius); ctx.stroke(); ctx.setLineDash([]);
@@ -1668,6 +1945,18 @@ function drawScene() {
   // The shadow box follows the camera in steps, and the shadow map is redrawn only when the game clock moved
   // (everything that casts a shadow is posed from the clock) or the box did.
   const ss=shadowStamp;
+  // Quantized zoom bands keep the shadow projection still between steps.
+  // Allow extra room for the far edge of the tilted camera and offscreen casters.
+  if(renderer.shadowMap.enabled){
+    const halfWidth=camera3.position.y/Math.sin(LIGHTING.camTilt)*viewTan*Math.max(camera3.aspect,1.3);
+    const span=Math.min(1350,Math.ceil((halfWidth*1.46+175)/96)*96);
+    if(ss.span!==span){
+      ss.span=span;ss.time=-1;
+      Object.assign(sun.shadow.camera,{left:-span,right:span,top:span,bottom:-span});
+      sun.shadow.camera.updateProjectionMatrix();
+      sun.shadow.normalBias=.55*Math.sqrt(span/1350);
+    }
+  }
   if(ss.g!==G || Math.abs(cam.x-ss.x)+Math.abs(cam.y-ss.y)>40){ss.g=G;ss.x=cam.x;ss.y=cam.y;ss.time=-1;}
   sun.target.position.set(ss.x,0,ss.y);
   sun.position.set(LIGHTING.sunDir[0],LIGHTING.sunDir[1],LIGHTING.sunDir[2]).multiplyScalar(2100).add(sun.target.position);
@@ -1691,7 +1980,7 @@ function drawOverlay() {
   ctx.lineJoin = 'round';
   selSet.clear(); for (const e of UI.sel) selSet.add(e.id);
   const vis = visList; vis.length = 0;
-  for (const e of G.ents) if (inSight(e) && onScreen(e.x, e.y, e.r)) vis.push(e);
+  for (const e of G.ents) if (!e.dead && inSight(e) && onScreen(e.x, e.y, e.r)) vis.push(e);
 
   // Charter power fields: shown while placing a station that needs one, or with a field source selected
   const placing = UI.mode && UI.mode.type === 'place' ? BUILDINGS[UI.mode.btype] : null;
@@ -1773,7 +2062,9 @@ function drawOverlay() {
 function renderMinimap() {
   const S = mmCv.width, k = S / G.size, c = mmCtx, t = G.time;
   c.fillStyle = '#08131f'; c.fillRect(0, 0, S, S);
-  if(G.front?.hazard){const a=G.front.hazard;c.strokeStyle=a.nova?'#ff934f':'#80caff';c.beginPath();c.arc(a.x*k,a.y*k,a.r*k,0,Math.PI*2);c.stroke();}
+  if(G.front?.hazard){const a=G.front.hazard;
+    if(a.kind==='rogue'){c.fillStyle='#ffa6504a';c.fillRect(0,(a.y-a.r)*k,G.size*k,2*a.r*k);}
+    c.strokeStyle=a.nova?'#ff934f':'#80caff';c.beginPath();c.arc(a.x*k,a.y*k,a.r*k,0,Math.PI*2);c.stroke();}
   c.strokeStyle='#83bada29'; c.lineWidth=1;
   c.beginPath();
   for(let i=1;i<5;i++){
@@ -1795,11 +2086,6 @@ function renderMinimap() {
     c.strokeStyle='#122e22';c.fillStyle=r.def.color;c.lineWidth=1;
     c.beginPath();c.moveTo(x,y-4);c.lineTo(x+4,y+3);c.lineTo(x-4,y+3);c.closePath();
     c.fill();c.stroke();
-  }
-  for(const r of G.relics) if(isVisible(r)) {
-    const x=r.x*k,y=r.y*k;
-    c.fillStyle=r.collector?.owner===G.human?'#8effe0':'#dd9dff';
-    c.beginPath();c.moveTo(x,y-3.6);c.lineTo(x+3.4,y);c.lineTo(x,y+3.6);c.lineTo(x-3.4,y);c.closePath();c.fill();
   }
   for (const ev of G.events) {                         // events are marked for everyone
     const C = EVENTS[ev.type], blink = ev.state === 'warn' && Math.floor(t * 3) % 2;
@@ -1826,6 +2112,7 @@ function renderMinimap() {
 
 // called when a match ends or restarts: drop every 3D object of the old game
 function resetRender() {
+  resetBattleArt();shards.length=0;
   invalidateHistory();
   resetOrdnance();
   conduits?.reset();
@@ -1865,10 +2152,11 @@ function flashPool(t) {
   }
   for(const f of G.fx) {
     if(!seen(f.x,f.y))continue;
+    if(f.type==='laser'&&!reducedMotion.matches)lights.push([f.x,f.y,f.color,f.wide?3.5:1.45, f.wide?430:170]);
     if(f.type==='explosion')lights.push([f.x,f.y,'#ff9948',LIGHTING.explosionLight*(1-f.t/f.life)*Math.min(3,f.size/20),300+f.size*8]);
     if(f.type==='ring' && f.size>=240 && (f.color==='#ff8a7a'||f.life===.6))lights.push([f.x,f.y,f.shrink?'#ff352c':'#59eaff',4*(1-f.t/f.life),620]);
   }
-  for(const s of G.shots)if(s.kind==='plasma'&&seen(s.x,s.y))lights.push([s.x,s.y,'#ab68ff',1.45,190]);
+  for(const s of G.shots)if(seen(s.x,s.y))lights.push([s.x,s.y,s.kind==='plasma'?'#ab68ff':'#ffb166',1.45,190]);
   lights.sort((a,b)=>(Math.abs(a[0]-cam.x)+Math.abs(a[1]-cam.y))-(Math.abs(b[0]-cam.x)+Math.abs(b[1]-cam.y)));
   flashLights.forEach((l,i)=>{
     const a=i<Q.lights[0]?lights[i]:null;if(!a){l.intensity=0;return;}
@@ -2162,6 +2450,7 @@ function drawDetails(vis){
     if(e.kind==='unit'&&Q.fx){ctx.save();ctx.globalCompositeOperation='lighter';engineFX(e,p,r,t,along,objs.get(e.id)?.userData);ctx.restore();}
     traffic(e,p,r,t,along);
     closeDetails(e,r,t,along);
+    breachFX(e,r,along);
     if(e.type==='bore'&&e.built&&!e.husk){
       const rock=getEnt(e.host);
       if(rock)extraction(e,rock,p,along);
@@ -2175,9 +2464,9 @@ function drawDetails(vis){
       ctx.restore();
     }
     if(e.kind==='unit'){
-      if(e.moving){
+      if(e.moving&&e.def.faction!=='marrow'){
         const fast=e.hasteUntil>t,frost=e.slowUntil>t;
-        const c=frost||fast?'#91eaff':e.def.faction==='marrow'?'#fb553b':e.def.faction==='caravan'?'#57ffdb':'#80dfff';
+        const c=frost||fast?'#91eaff':e.def.faction==='caravan'?'#57ffdb':'#80dfff';
         const q=along(-wakeOffset(e));halo(q,clamp(r*.68,4,34),c,.58);
         if(fast||frost)for(let i=-1;i<=1;i++)trail(along(-e.r,i*e.r*.42),along(-e.r-(fast?86:38)*(1+i*.14),i*e.r*.52),c,1+i%2*.4,.54);
       }
@@ -2255,22 +2544,13 @@ function drawDetails(vis){
     drawPayload(s,e,p,a);
   }
   for(const b of G.blasts){
-    if(b.owner!==G.human&&!seen(b.x,b.y))continue;
+    if(b.kind==='rupture'||b.owner!==G.human&&!seen(b.x,b.y))continue;
     const k=1-b.t/b.total,stone=b.kind==='stone';
     const path=v=>stone?worldToScreen(b.sx+(b.x-b.sx)*v,b.sy+(b.y-b.sy)*v,30+260*Math.sin(Math.PI*v)):worldToScreen(b.x+(1-v)*315,b.y-(1-v)*180,(1-v)*900);
     const p=path(k);
     if(b.r===UNITS.worldeater.deathBlast.r){halo(worldToScreen(b.x,b.y,15),b.r*.42*p.s,'#ffb1ec',k);continue;}
     const c=stone?'#ff5ca9':'#ffa14c';
     trail(p,path(Math.max(0,k-.14)),c,5,.47);trail(p,path(Math.max(0,k-.08)),'#fff3df',2,.9);halo(p,34*p.s,c,.87);
-  }
-  for(const s of G.suns){
-    const p=worldToScreen(s.x,s.y,20);if(!p.s)continue;
-    const phase=(t*.28+s.seed*.01)%1;
-    if(phase<.58){
-      const a=t*.28+s.seed,rr=p.s*s.r*.96;
-      ctx.save();ctx.translate(p.x,p.y);ctx.rotate(a);ctx.strokeStyle='#fff2ac';ctx.globalAlpha=Math.sin(phase/.58*Math.PI);ctx.lineWidth=2;
-      ctx.beginPath();ctx.moveTo(.94*rr,-rr*.24);ctx.bezierCurveTo(1.7*rr,-.62*rr,1.32*rr,.6*rr,.92*rr,.24*rr);ctx.stroke();ctx.restore();
-    }
   }
   for(const c of G.clouds){
     const p=worldToScreen(c.x,c.y),r=c.r*p.s;
@@ -2391,7 +2671,7 @@ function moveHull(o,e,t) {
   o.rotation.z=.022*Math.sin(phase+t*1.8);
   o.position.y+=Math.min(1.8,e.r*.13)*Math.sin(t*1.55+phase);
   state.lastTime=t;state.yaw=e.angle;
-  if(!e.moving&&!state.wake)return;
+  if(e.def.faction==='marrow'||(!e.moving&&!state.wake))return;
   const wake=state.wake||(state.wake=[]), last=wake[wake.length-1];
   if(last && Math.hypot(last.x-e.x,last.y-e.y)>e.r*2+65)wake.length=0;
   if(e.moving&&(!last||t-last.t>.036)){
@@ -2406,7 +2686,7 @@ function moveHull(o,e,t) {
 // Wakes: every ship's segments are gathered first and drawn as a few strokes, one per colour, layer (wide glow or
 // bright core), brightness step and width step, instead of two strokes per segment (thousands in a battle).
 // Medium keeps the newest few segments, Low draws none.
-const WAKE_COLORS=['#83dcff','#53fce1','#ff6337'], wakeBins=new Map(), wakeA={x:0,y:0,s:1}, wakeB={x:0,y:0,s:1};
+const WAKE_COLORS=['#83dcff','#53fce1'], wakeBins=new Map(), wakeA={x:0,y:0,s:1}, wakeB={x:0,y:0,s:1};
 function wakeBin(color,layer,a8,w4){
   const key=((color*2+layer)*9+a8)*128+w4;
   let bin=wakeBins.get(key); if(!bin)wakeBins.set(key,bin=[]);
@@ -2416,12 +2696,12 @@ function drawWakes(vis,t){
   if(reducedMotion.matches||!Q.fx)return;
   let any=false;
   for(const e of vis){
-    if(e.kind!=='unit')continue;
+    if(e.kind!=='unit'||e.def.faction==='marrow')continue;
     const wake=objs.get(e.id)?.userData.wake;
     if(!wake||wake.length<2)continue;
     const h=flyH(e), p=projectTo(wakeA,e.x,e.y,h), r=p.s*e.r;
     if(r<6)continue;
-    const color=e.def.faction==='marrow'?2:e.def.faction==='caravan'?1:0, d=wakeOffset(e), dir=e.angle||0;
+    const color=e.def.faction==='caravan'?1:0, d=wakeOffset(e), dir=e.angle||0;
     let prev=projectTo(wakeA,e.x-Math.cos(dir)*d,e.y-Math.sin(dir)*d,h), next=wakeB;
     for(let i=wake.length-1,first=Q.fx<2?Math.max(0,wake.length-6):0;i>=first;i--){
       const v=wake[i], a=1-(t-v.t)/.39;
@@ -2591,7 +2871,7 @@ function setUpFlightDeck() {
     data.style.setProperty('--owner',info.firstElementChild?.style.color || '#84dfff');
     if(e && portrait.dataset.key!==e.type){
       portrait.dataset.key=e.type;
-      portrait.style.backgroundImage='url(assets/icons/'+e.type+'.png)';
+      portrait.style.backgroundImage='url(assets/icons/'+e.type+(e.type==='basalt'?'.svg)':'.png)');
     }
   };
   new MutationObserver(modify).observe(info,{childList:true});

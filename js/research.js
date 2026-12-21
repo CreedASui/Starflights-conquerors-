@@ -1,6 +1,6 @@
 'use strict';
 
-const LINK_RANGE = 360, RESEARCH_RANGE = 225, LAB_EXTRA = .25, LAB_EXTRA_MAX = 2;
+const LINK_RANGE = 360, LAB_EXTRA = .25, LAB_EXTRA_MAX = 2;
 const TECH_TREES = {};
 for (const [f, keys] of Object.entries(BLUEPRINTS)) {
   const tree = keys.map((id, i) => ({
@@ -10,6 +10,18 @@ for (const [f, keys] of Object.entries(BLUEPRINTS)) {
   const names = {charter:'Grid Synchrony', caravan:'Fleet Resonance', marrow:'Hive Mind'};
   tree.push({id:'network', name:names[f], building:null, cost:700, requires:[keys[1],keys[3]],
     desc:'Increases the production bonus at all linked stations from 10% to 25%. Includes future connections.'});
+  // Independent lines let a fleet specialize without delaying Network.
+  const signature={
+    charter:['Reserve capacitors','Emergency overcharge restores 50% shield charge instead of 32% and lasts 18 seconds.'],
+    caravan:['Slipstream relays','Fleet jumps recharge in 40 seconds instead of 65 and reach 1250 units.'],
+    marrow:['Living armor','Damaged permanent warships regenerate 0.6% of maximum hull per second after 6 seconds out of combat.']
+  }[f];
+  tree.push(
+    {id:'restart',name:'Rapid reboot',requires:[],cost:180,desc:'Collapsed shield generators restart 30% sooner. Applies to future collapses.'},
+    {id:'reclaim',name:'Energy recovery',requires:['restart'],cost:320,desc:'Shield generators recover 5% of absorbed damage as crystal, up to 3 crystal per generator per second.'},
+    {id:'teams',name:'Damage control',requires:[],cost:180,desc:'Engine and gun failures last half as long. Repairing to 85% still restores both systems.'},
+    {id:'deck',name:'Flight deck crews',requires:['teams'],cost:320,desc:'Carriers field two additional fighters and ready their next wing in 12 seconds instead of 18.'},
+    {id:'signature',name:signature[0],requires:['reclaim','deck'],cost:480,desc:signature[1]});
   TECH_TREES[f] = tree;
 }
 function researchTree(p) { return TECH_TREES[p.faction]; }
@@ -58,42 +70,12 @@ function incomeError(pid, btype, self) {
   return 'Only one ' + d.name + ' per ' + BUILDINGS[FACTIONS[d.faction].hq].name;
 }
 
-// Seed independently, preserving the original layout and event streams. Put
-// every site beside a regular host rock so the Marrow can reach it too.
 function initResearch() {
   for (const p of G.players) {
     p.tech = new Set(); p.rp = 0; p.rpRate = 0;
-    p.rpSources = {hq:0,labs:0,rocks:0};
+    p.rpSources = {labs:0};
   }
-  G.relics = []; G.links = [];
-  const random = makeRng(G.seed + 4183);
-  const rocks = G.ents.filter(e => e.kind === 'asteroid' && !e.ember && e.type === 'ore');
-  function site(a, home) {
-    const angle = home ? Math.atan2(a.y-home.y,a.x-home.x) : random()*Math.PI*2;
-    for (let j = 0; j < 20; j++) {
-      const t = angle + Math.ceil(j/2)*(j%2 ? .31 : -.31);
-      const x = a.x+119*Math.cos(t), y = a.y+119*Math.sin(t);
-      if (x<90 || y<90 || x>G.size-90 || y>G.size-90) continue;
-      if (G.starts.some(h => Math.hypot(x-h.x,y-h.y) < (home ? 280 : 740))) continue;
-      if (G.relics.some(r => Math.hypot(x-r.x,y-r.y)<(home ? 430 : 1000))) continue;
-      if (G.ents.some(o => Math.hypot(x-o.x,y-o.y)<o.r+62)) continue;
-      if (G.suns.some(s => Math.hypot(x-s.x,y-s.y)<SUN.ring)) continue;
-      const r = spawn('asteroid','relic',-1,x,y);
-      G.relics.push(r);
-      return true;
-    }
-    return false;
-  }
-  for (const home of G.starts) {
-    const local = rocks.filter(a=>dist(a,home)<340);
-    local.some(a=>site(a,home));
-  }
-  const goal = G.relics.length + Math.ceil(G.size/1400);
-  for (let i=rocks.length-1; i>=0 && G.relics.length<goal; i--) {
-    const j=Math.floor(random()*(i+1));
-    [rocks[i],rocks[j]]=[rocks[j],rocks[i]];
-    if (G.starts.every(s=>dist(s,rocks[i])>800)) site(rocks[i],null);
-  }
+  G.links = [];
   refreshNetwork();
 }
 
@@ -130,37 +112,23 @@ function refreshNetwork() {
     const n=paying[b.owner]||0;
     if (n<incomeLimit(b.owner)) { b.paying=true; paying[b.owner]=n+1; }
   }
-  for (const p of G.players) p.rpSources={hq:0,labs:0,rocks:0};
+  for (const p of G.players) p.rpSources={labs:0};
   // Labs do not stack: the best one pays in full (a linked lab counts first), the next LAB_EXTRA_MAX add LAB_EXTRA each, the rest nothing.
   const firstLab={}, extras={};
   for (const b of active) {
     const p=G.players[b.owner], F=FACTIONS[p.faction];
-    if (b.type===F.hq) p.rpSources.hq+=(b.researchRate=.2);
     if (b.type===F.roles.lab && (!firstLab[b.owner] || (b.linked && !firstLab[b.owner].linked))) firstLab[b.owner]=b;
   }
   for (const b of active) {
     const p=G.players[b.owner];
     if (b.type!==FACTIONS[p.faction].roles.lab) continue;
-    if (b===firstLab[b.owner]) b.researchRate=b.linked ? 1.5 : 1;
+    if (b===firstLab[b.owner]) b.researchRate=b.linked ? 2.5 : 1.75;
     else b.researchRate=(extras[b.owner]=(extras[b.owner]||0)+1)<=LAB_EXTRA_MAX ? LAB_EXTRA : 0;
     p.rpSources.labs+=b.researchRate;
   }
-  for (const r of G.relics) {
-    let nearest=null, distance=Infinity;
-    r.contested=false;
-    for (const b of near(r.x,r.y,RESEARCH_RANGE)) {
-      if (!parents.has(b) || b.def.yield) continue;      // Bores only eat: claiming takes another station
-      const d=dist(r,b);
-      if (d>RESEARCH_RANGE) continue;
-      if (nearest && b.owner!==nearest.owner) { r.contested=true; break; }
-      if (d<distance) { nearest=b; distance=d; }
-    }
-    r.collector=r.contested ? null : nearest;
-    if (r.collector) G.players[nearest.owner].rpSources.rocks+=.8;
-  }
   for (const p of G.players) {
-    const {hq,labs,rocks}=p.rpSources;
-    p.rpRate=researchDone(p) ? 0 : hq+labs+rocks;       // nothing left to buy: stop collecting
+    const {labs}=p.rpSources;
+    p.rpRate=researchDone(p) ? 0 : labs;       // nothing left to buy: stop collecting
   }
 }
 function updateResearch(dt) {

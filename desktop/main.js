@@ -20,14 +20,14 @@ let win = null;
 function createWindow() {
   win = new BrowserWindow({
     width: 1600, height: 900, minWidth: 1024, minHeight: 640, backgroundColor: '#03050b', show: false,
-    title: 'Starflight Conquerors', autoHideMenuBar: true,
+    title: 'Starflight Conquerors', autoHideMenuBar: true, fullscreen: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
   });
   Menu.setApplicationMenu(null);
-  win.once('ready-to-show', () => { win.maximize(); win.show(); });
+  win.once('ready-to-show', () => win.show());
   win.webContents.on('before-input-event', (ev, input) => {
     if (input.type !== 'keyDown') return;
-    if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); ev.preventDefault(); }
+    if (input.key === 'F11') { if (!input.isAutoRepeat) win.setFullScreen(!win.isFullScreen()); ev.preventDefault(); }
     if (input.key === 'F12' && !app.isPackaged) win.webContents.toggleDevTools();
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));        // the game never opens other windows or sites

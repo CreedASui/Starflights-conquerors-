@@ -42,7 +42,7 @@ const ICONS = new Set(('aegis anchor ark ark_p attack barrage becalm bore brace 
   'deepvein detonate devour driftmine fighter foundry foundry_p frigate fuse gorge grub gunraft gunraft_p harpooner hauler hauler_p heartrock hulk lab lancer larva leech leviathan lurk maw miner mite ' +
   'ore overcharge picket reactor refinery shard shipyard skiff slingstone slipstream solar sovereign sow sower spine squall stop sunroot sunsail sunsail_p tug turret veil veil_p warden windjammer worldeater wreck').split(' '));
 
-for (const k of ['iridium', 'relic', ...Object.values(BLUEPRINTS).flat(), ...BLUEPRINTS.caravan.map(id=>id+'_p')]) ICONS.add(k);
+for (const k of ['iridium', ...Object.values(BLUEPRINTS).flat(), ...BLUEPRINTS.caravan.map(id=>id+'_p')]) ICONS.add(k);
 
 function initUI() {
   initResearchUI();
@@ -158,7 +158,7 @@ function leftDown(ev) {
   }
   if (UI.mode && UI.mode.type === 'amove') {
     const t = entityAt(wx, wy), us = selUnits();
-    if (t && t.owner >= 0 && !mine(t)) cmdAttack(us, t); else cmdMove(us, wx, wy, true);
+    if (t && (bareRock(t)||t.owner >= 0 && !mine(t))) cmdAttack(us, t); else cmdMove(us, wx, wy, true);
     ping(wx, wy, '#ff5a4a'); UI.mode = null;
     return;
   }
@@ -192,7 +192,12 @@ function rightClick(wx, wy, fromMinimap) {
   const t = fromMinimap ? null : entityAt(wx, wy);
   if (us.length) {
     const grubs = us.filter(u => u.def.builder && !u.def.carry);
-    if (t && t.kind === 'asteroid' && grubs.length && canHost(t)) {          // Marrow: right-click a rock to grow a Bore in it
+    if(t&&bareRock(t)){
+      const guns=us.filter(u=>u.def.dmg);
+      if(guns.length){cmdAttack(guns,t);ping(t.x,t.y,'#ff9966');}
+      else say(grubs.length?'Choose a permanent building, then select this rock':'Barren rock · attack with armed ships to clear');
+    }
+    else if (t && t.kind === 'asteroid' && grubs.length && canHost(t)) {          // Marrow: right-click a rock to grow a Bore in it
       grubs.sort((a, b) => ((a.order && a.order.type === 'build') - (b.order && b.order.type === 'build')) || (dist(a, t) - dist(b, t)));
       const err = cmdBuild(grubs[0], 'bore', t.x, t.y), rest = us.filter(u => u !== grubs[0]);
       if (err) say(err); else ping(t.x, t.y, '#ffe27a');
@@ -204,7 +209,7 @@ function rightClick(wx, wy, fromMinimap) {
       for (const u of us) { if (u.carry) setOrder(u, { type: 'return' }); else setOrder(u, { type: 'move', x: wx, y: wy }); }
     } else { cmdMove(us, wx, wy, false); ping(wx, wy, '#5dff8a'); }
   } else if (bs.length) {
-    for (const b of bs) if (b.def.produces) b.rally = { x: wx, y: wy, target: t && t.kind === 'asteroid' ? t.id : null };
+    for (const b of bs) if (b.def.produces) b.rally = { x: wx, y: wy, target: t && t.kind === 'asteroid' && t.type!=='basalt' ? t.id : null };
     ping(wx, wy, '#7fd4ff');
   }
 }
@@ -293,13 +298,9 @@ function updateHUD() {
     const e = sel[0], owner = e.owner >= 0 ? G.players[e.owner] : null;
     html = `<div class="name" style="color:${owner ? owner.color : '#ddd'}">${e.def.name}</div>`;
     if (owner) html += `<div class="dim">${owner.name}</div><div>Hull ${Math.ceil(e.hp)} / ${e.maxHp}</div>`;
-    if (e.type === 'relic') {
-      const known = G.revealAll || G.fog.visible[fogIndex(e.x,e.y)];
-      const text = !known ? 'Outside sensor range' : e.contested ? 'Contested · collection paused' :
-        e.collector ? (mine(e.collector) ? 'Collecting +0.8 RP/s' : 'Controlled by a rival') : 'Unclaimed';
-      html += '<div style="color:#dfbdff">' + text + '</div>';
-    } else if (e.kind === 'asteroid') {
-      html += `<div>${Math.ceil(e.amount)} ${e.def.gives || e.type} remaining</div>`;
+    if (e.kind === 'asteroid') {
+      if(e.type==='basalt')html+='<div>Hull '+Math.ceil(e.hp)+' / '+e.maxHp+'</div>';
+      else html += `<div>${Math.ceil(e.amount)} ${e.def.gives || e.type} remaining</div>`;
       if(e.type==='iridium')html+='<div style="color:#c4ff93">Heavy · 8 Ir &nbsp; Supreme · 32 Ir</div>';
       if (e.host && isVisible(getEnt(e.host)||e)) html += `<div class="dim">Occupied by a station</div>`;
       if (e.coolUntil > G.time) html += `<div class="dim">Too hot to mine for ${Math.ceil(e.coolUntil - G.time)} s</div>`;
@@ -308,10 +309,20 @@ function updateHUD() {
     const notes = [];
     if (mine(e) && stationOnline(e)) {
       notes.push(e.linked ? '<span style="color:#82f5d5">Linked' + (e.def.produces ? ' · +' + Math.round(productionBonus(p)*100) + '% production' : '') + '</span>' : 'No link within ' + LINK_RANGE);
+      if(G.front&&e.type!=='bore')notes.push('Tier '+(e.tier||1)+' · F2 Orders');
       if (e.researchRate) notes.push('+' + e.researchRate + ' RP/s');
       if (e.def.income && !e.linked) notes.push('Income paused');
     }
     if (e.kind === 'building' && e.built && !e.powered) notes.push('<span style="color:#ff7a6a">No power</span>');
+    if(e.pulseUntil>G.time)notes.push('Systems offline · '+buildClock(e.pulseUntil-G.time));
+    if(e.driveOut>G.time)notes.push('Engine damaged · '+buildClock(e.driveOut-G.time));
+    if(e.gunOut>G.time)notes.push('Gun disabled · '+buildClock(e.gunOut-G.time));
+    if(e.adapted)notes.push('Adapted +15% hull');
+    if(e.refit)notes.push(refits[e.refit][0]);
+    if(e.carrier)notes.push(e.wing.length+' fighter'+(e.wing.length===1?'':'s')+' deployed · F2');
+    if(e.infected>G.time)notes.push('Infected');
+    if(e.eclipsed)notes.push('Eclipse');
+    if(e.overShield>G.time)notes.push('Overcharge · '+buildClock(e.overShield-G.time));
     if (e.boost) notes.push('Reinforced (+20%)');
     if (e.oc) notes.push('Overcharged');
     if (e.braced) notes.push(e.def.ambush ? (hidden(e) ? 'Burrowed (hidden)' : 'Burrowed (seen)') : 'Braced');
@@ -320,7 +331,7 @@ function updateHUD() {
     if (e.markedUntil > G.time) notes.push('<span style="color:#ff7a6a">Marked (+25% damage taken)</span>');
     if (e.slowUntil > G.time) notes.push('<span style="color:#ff7a6a">Becalmed</span>');
     if (e.kind === 'unit' && G.clouds.length && inCloud(e)) notes.push('In dust cloud (-30% damage taken)');
-    if (e.def.sunYield && e.kind === 'building') notes.push(!sunAt(e.x, e.y) ? '<span style="color:#ff7a6a">Not close enough to a sun</span>' : e.built && e.powered && !(e.switchT > 0) ? '+' + e.def.sunYield + ' crystal per second' : 'Not collecting yet');
+    if (e.def.sunYield && e.kind === 'building') notes.push(!sunAt(e.x, e.y) ? '<span style="color:#ff7a6a">Not close enough to a sun</span>' : e.built && e.powered && !(e.switchT > 0) ? '+' + e.def.sunYield*(e.eclipsed?.2:1) + ' crystal per second' : 'Not collecting yet');
     if (e.switchT > 0) notes.push('Switching ' + Math.ceil(e.switchT) + ' s');
     if (e.husk) notes.push('Husk (rock is empty)');
     if (e.offUntil > G.time && e.def.dmg) notes.push('Weapons offline');
@@ -331,7 +342,7 @@ function updateHUD() {
       if(a)notes.push('Extracting '+(a.def.gives||a.type));
     }
     if (notes.length) html += `<div>${notes.join(' · ')}</div>`;
-    if (e.def.dmg) html += `<div class="dim">Damage ${e.def.dmg} · Range ${e.def.range}</div>`;
+    if (e.def.dmg) html += `<div class="dim">Damage ${e.def.dmg} · Range ${Math.round(rangeOf(e))}</div>`;
     if (e.kind === 'unit' && e.carry) html += `<div>Cargo: ${e.carry} ${e.carryType}</div>`;
     if (e.kind === 'building' && mine(e)) {
       if (!e.built) html += `<div>Under construction ${Math.floor(e.progress * 100)}%</div>`;
@@ -417,6 +428,8 @@ function onKey(ev) {
   // Number keys are read by position, so the unshifted row works on AZERTY and other layouts too.
   const digit = /^(?:Digit|Numpad)(\d)$/.exec(ev.code || '');
   const k = digit && !ev.altKey ? digit[1] : ev.key.toLowerCase();
+  if(k==='f4'){ev.preventDefault();toggleBattleCamera(UI.sel[0]);return;}
+  if(k==='escape'&&UI.battleCam){toggleBattleCamera();return;}
   if(k==='f2'){ev.preventDefault();toggleOps();return;}
   if(k==='escape'&&!$('opsPanel').hidden){toggleOps();return;}
   if (k === 'escape') { if (UI.mode) UI.mode = null; else if(UI.sel.length) UI.sel = []; else pauseMenu(); return; }
@@ -457,9 +470,13 @@ function updateCamera(dt) {
     const length=Math.max(1,Math.hypot(dx,dy));
     dx/=length; dy/=length;
   }
-  cam.x += dx * sp; cam.y += dy * sp; clampCam();
+  if(UI.battleCam)trackBattleCamera(dt,dx||dy);
+  else {cam.x += dx * sp; cam.y += dy * sp; clampCam();}
   const w = screenToWorld(m.x, m.y); m.wx = w.x; m.wy = w.y;
   UI.sel = UI.sel.filter(e => !e.dead && isVisible(e));
-  if (UI.mode && UI.mode.type !== 'ability' && !selUnits().length) UI.mode = null;
+  if(UI.mode&&UI.mode.type!=='ability'){
+    const station=UI.mode.type==='operation'&&['focus','strike'].includes(UI.mode.action);
+    if(station?!selBuildings().length:!selUnits().length)UI.mode=null;
+  }
   if (UI.mode && UI.mode.type === 'ability' && !UI.sel.some(e => mine(e) && hasAbility(e, UI.mode.key))) UI.mode = null;
 }

@@ -55,3 +55,56 @@ test('settings have one control each and every quality preset sets every effect 
     assert.ok(q.scale>0&&q.scale<=1);
   });
 });
+
+test('Marrow swim with individually posed lashes and never leave engine wakes',()=>{
+  const render=read('js/render.js').toString();
+  const env=vm.createContext({THREE,reducedMotion:{matches:false},clamp:(x,lo,hi)=>Math.min(hi,Math.max(lo,x))});
+  vm.runInContext(read('js/propulsion.js').toString()+
+    render.slice(render.indexOf('const tendrilMeshes'),render.indexOf('function buildWarmGroup'))+
+    render.slice(render.indexOf('function moveHull'),render.indexOf('// Wakes, station')),env);
+  for(const [r,supreme,count] of [[8,false,4],[18,false,6],[52,true,8]]){
+    const mesh=new THREE.Group(), e={id:3,r,def:{faction:'marrow',supreme},angle:0,moving:true};
+    function pose(t){
+      env.moveHull(mesh,e,t);
+      env.lashPose(mesh,e,t,50);
+      return Array.from(mesh.userData.lashes,a=>a.rotation.y);
+    }
+    const first=pose(1),second=pose(1.25);
+    assert.equal(new Set(first).size,count);
+    assert.ok(second.every((v,i)=>Number.isFinite(v)&&v!==first[i]));
+    assert.equal(mesh.userData.wake,undefined);
+    env.engineFX(e,{s:1},50,1,()=>assert.fail('no exhaust'),mesh.userData);
+    env.reducedMotion.matches=true;
+    assert.deepEqual(pose(2),pose(3));
+    env.reducedMotion.matches=false;
+  }
+});
+
+test('hull filtering follows live preset changes, hardware limits and pending loads',()=>{
+  const env=vm.createContext({THREE,Q:{aniso:16},library:{titanium:new THREE.Texture()},
+    renderer:{capabilities:{getMaxAnisotropy:()=>8}}});
+  vm.runInContext(read('js/surfaces.js').toString(),env);
+  const layer=vm.runInContext('hullTiles.marrow={relief:{value:new THREE.Texture()},finish:{value:null},pigment:{value:new THREE.Texture()}}',env);
+  env.refreshFiltering();
+  for(const map of [layer.relief.value,layer.pigment.value,env.library.titanium]){
+    assert.equal(map.anisotropy,8);assert.equal(map.version,1);
+  }
+  env.refreshFiltering();
+  assert.equal(layer.relief.value.version,1);
+  layer.finish.value=new THREE.Texture();
+  env.Q.aniso=1;
+  env.refreshFiltering();
+  assert.equal(layer.relief.value.anisotropy,1);
+  assert.equal(layer.finish.value.anisotropy,1);
+});
+
+test('sharpness and fine resolution survive loading preferences within safe bounds',()=>{
+  const menu=read('js/menu.js').toString();
+  const load=values=>vm.runInNewContext(menu.slice(0,menu.indexOf('const systemMotion'))+'settings',
+    {localStorage:{getItem:()=>JSON.stringify(values)}});
+  assert.equal(load({}).sharpness,.65);
+  assert.equal(load({sharpness:0}).sharpness,0);
+  assert.equal(load({sharpness:5}).sharpness,1);
+  assert.equal(load({resolution:1.25}).resolution,1.25);
+  assert.equal(load({resolution:25}).resolution,1);
+});

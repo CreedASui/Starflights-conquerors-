@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node tests/research.test.cjs && node tests/marrow.test.cjs && node tests/combat.test.cjs && node tests/iridium.test.cjs && node tests/graphics.test.cjs && node tests/station-art.test.cjs",
+    "test": "node tests/research.test.cjs && node tests/marrow.test.cjs && node tests/combat.test.cjs && node tests/iridium.test.cjs && node tests/graphics.test.cjs && node tests/inspection.test.cjs && node tests/station-art.test.cjs && node tests/warfare.test.cjs",
     "dist": "electron-builder --win --publish never"
   },
   "dependencies": {

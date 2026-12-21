@@ -28,7 +28,7 @@ function aiThink(p) {
 
   aiEvents(p, units);
   const tree = researchTree(p);
-  const next = [0,2,1,3,4].map(i => tree[i]).find(t => !p.tech.has(t.id));
+  const next = [0,2,1,3,4,5,7,6,8,9].map(i => tree[i]).find(t => !p.tech.has(t.id));
   if (next && p.rp >= next.cost) researchBuy(p, next.id);
   const blueprint = BLUEPRINTS[p.faction].find(k => p.tech.has(k) && !count(k));
   const expansion = blueprint && canAfford(p, BUILDINGS[blueprint].cost) ? blueprint : null;
@@ -95,8 +95,12 @@ function aiThink(p) {
     else if (sup.cap - sup.used <= 3 && sup.cap < MAX_SUPPLY && !unbuilt(role.supply)) { want = role.supply; essential = true; }
     else if (count(role.yard) < 1) { want = role.yard; essential = true; }
     else if (expand && !unbuilt(F.rule === 'anchor' ? role.supply : F.hq)) { want = F.rule === 'anchor' ? role.supply : F.hq; essential = true; }
+    // With no passive RP, reserve ore for a first lab once the crystal is banked.
+    else if (!count(role.lab) && harvesters.length>=8 && hasBuilding(p.id,role.yard) &&
+             p.res.crystal>=BUILDINGS[role.lab].cost.crystal && !(p.alert && G.time-p.alert.time<10)) {
+      want=role.lab; essential=true;
+    }
     else if (count(role.turret) < 1 && G.time > 150) want = role.turret;
-    else if (count(role.lab) < 1 && harvesters.length >= 8) want = role.lab;
     else if (count(role.shield) < 1 && G.time > 300 && p.res.crystal >= 75) want = role.shield;
     else if (expansion && p.res.ore > BUILDINGS[expansion].cost.ore + 70) want = expansion;
     else if (F.rule === 'grid' && blueprint && p.res.crystal >= (BUILDINGS[blueprint].cost.crystal || 0)) want = blueprint;
@@ -260,8 +264,6 @@ function aiBuildCharter(p, c) {
   const def = BUILDINGS[want];
   let anchor = home, minD = anchor.r + def.radius + 30, maxD = 420;
   if (def.tech || want === 'lab') maxD = 310;
-  const relic = G.relics.find(r => !r.collector && dist(r,home)<490);
-  if (relic && (want==='reactor' || want==='lab') && place(want,relic,110,200)) return;
   if (want === 'command') {            // expand next to the closest untouched ore
     const best = aiFreshField(p, home, blds);
     if (best) { anchor = best; minD = best.r + def.radius + 60; maxD = 260; }
@@ -307,10 +309,8 @@ function aiBuildCaravan(p, c) {
     u.aiMark = null;
     const t = u.def.deploysTo, def = BUILDINGS[t];
     let anchor = blds.find(b => b.type === 'ark') || home, minD = 110, maxD = 400;
-    const relic = G.relics.find(r => !r.collector && dist(r,home)<490);
     if (def.tech || t === 'chartroom') maxD = 310;
-    if (relic && t === 'chartroom') { anchor=relic; maxD=190; }
-    else if (t === 'hauler') {                 // right beside the rocks: at home first, then at a fresh field
+    if (t === 'hauler') {                 // right beside the rocks: at home first, then at a fresh field
       const homeRock = dropoffs.length && !blds.some(b => b.type === 'hauler') ? nearestAsteroid(home, 'ore', 700) : null;
       const rock = homeRock || aiFreshField(p, home, blds) || nearestAsteroid(home, 'ore', 1500);
       if (rock) { anchor = rock; minD = rock.r + def.radius + 24; maxD = minD + 60; }
@@ -350,28 +350,21 @@ function aiBuildMarrow(p, c) {
     let best = null, bd = maxD;
     for (const a of G.ents) {
       if (a.kind !== 'asteroid' || !canHost(a) || (!type && a.type==='iridium') || (type && a.type !== type) || a.def.gives === 'ore' && a.type === 'wreck') continue;
-      if (holeDanger(a.x, a.y) < 480 || skip[a.id] > G.time || a === reserve) continue;
+      if (holeDanger(a.x, a.y) < 480 || skip[a.id] > G.time) continue;
       if (workers.some(w => w.order && w.order.type === 'build' && w.order.host === a.id)) continue;
       const d = dist(a, pos); if (d < bd) { bd = d; best = a; }
     }
     return best;
   };
   const nearHive = (type, maxD) => { let best = null, bd = Infinity; for (const h of hqs.length ? hqs : [home]) { const a = free(h, type, maxD); if (a && dist(a, h) < bd) { bd = dist(a, h); best = a; } } return best; };
-  // Bores do not claim a research asteroid, so one rock beside the home one is kept for the next real station
-  const relic = G.relics.find(r => !r.collector && !r.contested && dist(r, home) < 490);
-  const claiming = relic && (blds.some(b => !b.def.yield && dist(b, relic) <= RESEARCH_RANGE) ||
-    workers.some(w => w.order && w.order.type === 'build' && w.order.btype !== 'bore' && dist(w.order, relic) <= RESEARCH_RANGE));
-  let reserve = null;
-  const relicRock = relic && !claiming ? free(relic, null, RESEARCH_RANGE - 5) : null;
-  reserve = relicRock;
   // what a Grub should grow next: [station, asteroid]
   const plan = () => {
     const can = t => canAfford(p, BUILDINGS[t].cost) && (!BUILDINGS[t].requires || hasBuilding(p.id, BUILDINGS[t].requires));
-    const spot = () => (reserve && !workers.some(w => w.order && w.order.type === 'build' && w.order.host === reserve.id) ? reserve : null) || nearHive(null, 800) || nearHive(null, 1400);
+    const spot = () => nearHive('basalt', 525) || nearHive(null, 800) || nearHive(null, 1400);
     if (!hqs.length && !count('heartrock')) return can('heartrock') ? ['heartrock', free(home, 'ore', 3000)] : ['save'];
     if (cradles < 1 && bores >= 4 && spot()) return can('cradle') ? ['cradle', spot()] : ['save'];
     const low = sup.cap - sup.used <= 3 && sup.cap < MAX_SUPPLY;
-    const rock = (cradles && bores % 4 === 3 ? nearHive('crystal', 800) : null) || nearHive('ore', 800) || nearHive(null, 800) || (low ? nearHive(null, 1400) : null);
+    const rock = (cradles && bores % 4 === 3 ? nearHive('crystal', 800) : null) || nearHive('ore', 800) || nearHive('crystal', 800) || (low ? nearHive('ore', 1400) : null);
     if(cradles && bores>=5 && p.res.iridium<48 &&
        !blds.some(b=>b.type==='bore' && getEnt(b.host)?.type==='iridium') &&
        !workers.some(w=>getEnt(w.order?.host)?.type==='iridium')){
@@ -433,7 +426,7 @@ function aiStalled(u) {
 function aiPathClear(u, x, y) {
   const dx = x - u.x, dy = y - u.y, l2 = dx * dx + dy * dy || 1;
   for (const e of G.ents) {
-    if (e.kind === 'unit' || e.dead) continue;
+    if (e.kind === 'unit' || e.dead || isScrap(e)) continue;
     const k = clamp(((e.x - u.x) * dx + (e.y - u.y) * dy) / l2, 0, 1);
     if (Math.hypot(u.x + dx * k - e.x, u.y + dy * k - e.y) < e.r + u.r) return false;
   }
