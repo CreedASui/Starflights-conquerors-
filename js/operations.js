@@ -27,10 +27,20 @@ function toggleOps(){
 function targetOperation(x,y){
   const mode=UI.mode.action,us=selUnits(),p=G.players[G.human];
   let error;UI.mode=null;
-  if(!us.length||G.over||!inMap(x,y,0))return;
+  if(G.over||!inMap(x,y,0))return;
+  if(mode==='focus'||mode==='strike'){
+    const b=selBuildings()[0];if(!b)return;
+    if(mode==='focus'&&b.def.shield)b.focus=Math.atan2(y-b.y,x-b.x);
+    if(mode==='strike')error=activateStructure(b,x,y);
+    if(error)say(error);else ping(x,y,p.color);return;
+  }
+  if(!us.length)return;
+  if(mode==='board'){
+    const err=boardShip(us[0],entityAt(x,y));if(err)say(err);else say('Boarding · hold range for four seconds');return;
+  }
   if(mode==='jump'){
-    if(p.jumpAt>G.time||Math.hypot(x-us[0].x,y-us[0].y)>900)return say('Out of range or charging');
-    jumpFleet(us,x-us[0].x,y-us[0].y);p.jumpAt=G.time+65;
+    if(p.jumpAt>G.time||Math.hypot(x-us[0].x,y-us[0].y)>(p.tech.has('signature')?1250:900))return say('Out of range or charging');
+    jumpFleet(us,x-us[0].x,y-us[0].y);p.jumpAt=G.time+(p.tech.has('signature')?40:65);
   }else if(mode==='fire'){
     const u=us.find(u=>u.titan);
     if(u)error=superweapon(u,x,y);
@@ -49,15 +59,24 @@ function runOperation(action){
   if(key==='zoom'){cam.zoom=cam.zoom>.4?.28:1;aimCamera();return;}
   if(key==='redirect'){p.redirect=!p.redirect;return;}
   if(key==='shape'){p.pattern=value;return;}
+  if(key==='rotate'){p.facing=((p.facing||0)+Math.PI/4)%(Math.PI*2);return;}
+  if(key==='spacing'){p.spacing=+value;return;}
+  if(key==='camera'){toggleBattleCamera(UI.sel[0]);toggleOps();return;}
+  if(['focus','strike','board','patrol','guard','jump','fire'].includes(key)){
+    UI.mode={type:'operation',action:key};toggleOps();
+    say(key==='board'?'Choose a damaged enemy warship':key==='focus'?'Click toward the threat':'Choose a point on the map · right-click to cancel');return;
+  }
   if(us.length){
     if(key==='range'){for(const u of us)u.engageRange=+value;return;}
     if(key==='evolve')return evolveFleet(p,us);
     if(key==='restore')return recoverSite(us[0],getEnt(+value));
-    if(['guard','patrol','jump','fire'].includes(key)){
-      UI.mode={type:'operation',action:key};toggleOps();say('Choose a point on the map · right-click to cancel');return;
-    }
+    if(key==='refit')return refitShip(us[0],value);
+    if(key==='recall')for(const u of us)if(u.carrier)u.recall=value==='on';
   }
   if(!b||b.dead)return;
+  if(key==='balance')b.focus=null;
+  if(key==='charge')return chargeShield(b);
+  if(key==='share')b.share=!b.share;
   if(key==='tunnel')return broodTunnel(b);
   if(key==='fit')return fitStation(b,value);
   if(key==='start')return beginProject(b,value);
@@ -77,7 +96,7 @@ function updateOperations(force=false){
     $('opsOpen').setAttribute('aria-expanded','false');
   }
   const h=G.front.hazard;
-  const label=h?h.name+' · '+buildClock(h.at>G.time?h.at-G.time:h.at+24-G.time):'Operations <kbd>F2</kbd>';
+  const label=h?h.name+' · '+buildClock(h.at>G.time?h.at-G.time:h.at+(h.duration||24)-G.time):'Operations <kbd>F2</kbd>';
   const trigger=$('opsOpen');
   if(trigger.dataset.label!==label){trigger.dataset.label=label;trigger.innerHTML=label;trigger.classList.toggle('warning',!!h);}
   if($('opsPanel').hidden)return;
@@ -91,7 +110,7 @@ function updateOperations(force=false){
   function option(key,name,desc='',active=false,locked=false){
     html+='<button data-action="'+key+'" class="'+(active?'active':'')+'" '+(locked?'disabled':'')+'>'+name+(desc?'<small>'+desc+'</small>':'')+'</button>';
   }
-  if(h)option('locate:hazard',h.name+' · locate',h.nova?'Evacuate the marked radius':'Shields and sensors disrupted');
+  if(h)option('locate:hazard',h.name+' · locate',h.tip||'Shields and sensors disrupted');
   if(tab==='sector'){
     heading('Sector intelligence');
     option('zoom','Strategic zoom','Toggle tactical identification markers');
@@ -103,21 +122,30 @@ function updateOperations(force=false){
   }else if(tab==='projects'){
     heading(b?b.def.name:'Megastructures');
     note('Select a completed station. Projects permanently anchor the host and pause without power.');
-    if(!p.tech.has('network'))note('Unlock '+researchTree(p).at(-1).name+' in Research first.');
+    if(!p.tech.has('network'))note('Unlock '+researchTree(p).find(n=>n.id==='network').name+' in Research first.');
     if(b?.job){
       note(projects[b.job.key][0]+' · '+(stationOnline(b)?buildClock(b.job.left):'Paused'));
       option('cancel','Cancel project','Full resource refund');
-    }else for(const [key,[name,ore,crystal,iridium,time,desc]] of Object.entries(projects)){
+    }else for(const [key,[name,ore,crystal,iridium,time,desc]] of Object.entries(projects)
+      .sort(([a],[c])=>Number(signatureProjects[p.faction].includes(c))-Number(signatureProjects[p.faction].includes(a)))){
+      if(specialOwner[key]&&specialOwner[key]!==p.faction)continue;
       if(key.startsWith('tier'))continue;
-      if(b?.mega&&(key!=='titan'||b.mega!=='forge'))continue;
+      if(b?.mega&&(!fleetHulls[key]||b.mega!=='forge'))continue;
       const err=b?projectError(b,key):'Select a station';
-      option('start:'+key,(key==='titan'?d[0]:name)+' · '+buildClock(time),desc+'<br>'+costHTML({ore,crystal,iridium})+(err?'<br>'+err:''),false,!!err);
+      option('start:'+key,(key==='titan'?d[0]:key==='carrier'?carrierNames[p.faction]:name)+' · '+buildClock(time),desc+'<br>'+costHTML({ore,crystal,iridium})+(err?'<br>'+err:''),false,!!err);
     }
     heading('Active projects');
     for(const e of G.ents)if(mine(e)&&(e.job||e.mega))option('locate:'+e.id,e.def.name+' · '+projects[e.job?.key||e.mega][0],e.job?buildClock(e.job.left):'Operational');
   }else{
     if(b){
       heading(b.def.name+' · Tier '+(b.tier||1));
+      if(b.def.shield){
+        option('charge','Emergency overcharge',b.pulseReady>G.time?'Recharging · '+buildClock(b.pulseReady-G.time):'65 crystal · instant charge and 38% damage reduction',b.overShield>G.time,!shieldUp(b)||b.pulseReady>G.time||p.res.crystal<65);
+        option('focus','Aim shield sector','120° front takes 48% less damage. Other angles take 19% more.',b.focus!=null);
+        if(b.focus!=null)option('balance','Restore all-round protection');
+        if(b.mega!=='citadel')option('share','Draw from nearby shields','When linked and below 65%, draw up to 85/s from linked neighbors above 70%.',!!b.share);
+      }
+      if(['massdriver','vortex'].includes(b.mega))option('strike','Target '+projects[b.mega][0],b.strikeAt>G.time?buildClock(b.strikeAt-G.time):projects[b.mega][5],false,!stationOnline(b)||b.strikeAt>G.time||b.ion);
       if(b.type!=='bore'){
         const path=stationPaths[p.faction],n=b.tier||1;
         if(n>1)note(path[0]+' · '+path[2]+' Linked upgrades intercept missiles.');
@@ -149,20 +177,33 @@ function updateOperations(force=false){
       const u=us[0],t=us.find(e=>e.titan);
       heading(us.length===1?u.def.name:us.length+' ships');
       note('Lead ship · '+(u.kills||0)+' kills · rank '+(u.rank||0)+' / 3 · +6% damage per rank');
+      const carrier=us.find(v=>v.carrier);
+      if(carrier)option('recall:'+(carrier.recall?'off':'on'),carrier.recall?'Resume carrier launches':'Recall fighter wings',carrier.wing.length+' deployed · engage within 570',!!carrier.recall);
+      if(u.refit==='marines')option('board','Board enemy ship',u.boardAt>G.time?buildClock(u.boardAt-G.time):'Target a regular warship at 35% hull or less · hold within 160 for 4s',!!u.boarding,u.boardAt>G.time);
       if(t)option('fire',d[1],t.specialAt>G.time?buildClock(t.specialAt-G.time):'Range 1250 · 90s recharge',false,t.specialAt>G.time);
       const w=near(u.x,u.y,165).find(o=>o.restore&&!o.dead&&dist(u,o)<165);
       if(w)option('restore:'+w.id,'Restore derelict','35 crystal · recover a damaged '+UNITS[FACTIONS[p.faction].roles.mid].name);
       option('patrol','Patrol route','Sweep between here and a destination');
       option('guard','Guard position','Intercept nearby enemies and return');
+      if(u.def.supply>=4&&u.def.dmg){
+        heading('Lead ship refit · '+costHTML({ore:220,crystal:95,iridium:2}));
+        note('One installation at a time. Dock within 220 of an online shipyard.');
+        for(const [key,[name,desc]] of Object.entries(refits))option('refit:'+key,name,desc,u.refit===key,u.refit===key);
+      }
       heading('Engagement distance');
       for(const n of [180,340,520])option('range:'+n,n+' units','',u.engageRange===n);
     }else note('Select a station for attachments and production orders, or ships for patrols, recovery and tactics.');
-    heading('Formation');
-    for(const shape of ['Box','Line','Wedge'])option('shape:'+shape,shape,'',shape===p.pattern);
+    if(UI.sel[0]||UI.battleCam)option('camera',UI.battleCam?'Exit battle camera':'Battle camera · F4','Follow selection · Esc to return',!!UI.battleCam);
+    heading('Formation · next order');
+    html+='<div class="fleet-controls">';
+    for(const shape of ['Box','Line','Wedge','Ring','Column'])option('shape:'+shape,shape,'',shape===p.pattern);
+    option('rotate','Rotate '+Math.round((p.facing||0)*180/Math.PI)+'°');
+    for(const [n,label] of [[1,'Close'],[1.45,'Open'],[2,'Wide']])option('spacing:'+n,label,'',(p.spacing||1)===n);
+    html+='</div>';
     heading('Faction doctrine');
     note({charter:'Overlapping shields reinforce each other. Overloaded reactors can set off a chain reaction.',caravan:'Mobile stations skim nearby ore. Veils slow hostile projectiles.',marrow:'Injured warships consume wrecks to heal. Carapaces regenerate faster.'}[p.faction]);
     if(p.faction==='charter')option('redirect',p.redirect?'Restore balanced grid':d[2],d[3],p.redirect);
-    if(p.faction==='caravan')option('jump',d[2],p.jumpAt>G.time?buildClock(p.jumpAt-G.time):d[3],false,!us.length||p.jumpAt>G.time);
+    if(p.faction==='caravan')option('jump',d[2],p.jumpAt>G.time?buildClock(p.jumpAt-G.time):p.tech.has('signature')?'Jump up to 1250 units':d[3],false,!us.length||p.jumpAt>G.time);
     if(p.faction==='marrow')option('evolve',d[2],d[3],false,!us.length);
     option('zoom','Strategic zoom');
   }
@@ -239,20 +280,26 @@ function moduleKit(faction){
   moduleKits.set(faction,kit);return kit;
 }
 let kitParts;
-function stationKit(o,e){
-  const tier=e.kind==='building'?e.tier:0;
-  const turret=e.kind==='unit'&&e.def.dmg&&e.r>=14&&!e.def.braceOnly&&e.def.weapon!=='fuse'&&cam.zoom*e.r>9;
-  if(!tier&&!turret&&!e.fit&&!e.mega&&!e.job&&!e.titan&&!e.archive&&!o.userData.kit)return;
+function stationParts(){
   if(!kitParts){
     kitParts={
       arc:new THREE.TorusGeometry(1,.042,8,32,.84),
       rim:new THREE.TorusGeometry(1,.033,8,72),
+      planetMesh:new THREE.SphereGeometry(1,32,24),
       planet:new THREE.MeshStandardMaterial({map:library.planet_3||null,roughness:.93})
     };
   }
+  return kitParts;
+}
+
+function stationKit(o,e){
+  const tier=e.kind==='building'?e.tier:0;
+  const turret=e.kind==='unit'&&e.def.dmg&&e.r>=14&&!e.def.braceOnly&&e.def.weapon!=='fuse'&&cam.zoom*e.r>9;
+  if(!tier&&!turret&&!e.carrier&&!e.refit&&!e.fit&&!e.mega&&!e.job&&!e.titan&&!e.archive&&!o.userData.kit)return;
+  stationParts();
   const old=o.userData.kit,mega=e.mega||(e.job?.key.startsWith('tier')?null:e.job?.key),fit=e.kind==='building'?e.fit:null;
-  if(!tier&&!turret&&!fit&&!mega&&!e.titan&&!e.archive){if(old){o.remove(old);delete o.userData.kit;}return;}
-  const key=[fit,mega,e.titan,tier,!!turret].join('/');
+  if(!tier&&!turret&&!e.carrier&&!e.refit&&!fit&&!mega&&!e.titan&&!e.archive){if(old){o.remove(old);delete o.userData.kit;}return;}
+  const key=[fit,mega,e.titan,tier,!!turret,e.carrier,e.refit].join('/');
   const t=reducedMotion.matches?0:G.time,r=e.r;
   let group=old;
   if(old?.name!==key){
@@ -261,7 +308,7 @@ function stationKit(o,e){
     const tint=e.def.faction||'caravan';
     const kit=moduleKit(tint);
     function part(parent,geo,mat,x,y,z,w,h=w,d=w){
-      const shape=geo==='orb'&&mat==='planet'?(kitParts.planetMesh??=new THREE.SphereGeometry(1,32,24)):
+      const shape=geo==='orb'&&mat==='planet'?kitParts.planetMesh:
         geo==='orb'?kit.shell:geo==='hub'?kit.seat:geo==='claw'?kit.fang:kit[geo]||kitParts[geo];
       const m=new THREE.Mesh(shape,mat===tint?kit.signal:kit[mat]||kitParts[mat]);
       m.receiveShadow=true;
@@ -333,6 +380,7 @@ function stationKit(o,e){
         }
       }
     }
+    if(e.carrier||e.refit||mega)buildBattleKit(group,e,mega,part,tint,r);
     if(e.titan){
       const flank={charter:'lancer',caravan:'cutter',marrow:'maw'}[tint];
       for(const side of [-1,1]){
@@ -355,7 +403,7 @@ function stationKit(o,e){
       part(pod,'hub',tint,0,.1*r,r*1.13,r*.24);
       if(fit==='radar'||fit==='jam')part(pod,'rim','alloy',0,.37*r,r*1.13,r*.34).rotation.y=.78;
     }
-    if(mega||e.titan||e.archive){
+    if((mega&&!['hive','carrier','titan'].includes(mega))||e.titan||e.archive){
       const ring=new THREE.Group();group.add(ring);group.userData.ring=ring;
       const radius=r*(e.titan?1.04:e.archive?1.45:1.92);
       ring.scale.setScalar(radius);
@@ -379,7 +427,12 @@ function stationKit(o,e){
     }
   }
   const {deck,frame}=group.userData;
+  if(group.userData.bays)for(const door of group.userData.bays){
+    const open=!reducedMotion.matches&&e.launchedAt!=null?Math.max(0,1-(t-(e.lastLaunch??e.launchedAt))/1.6):0;
+    door.position.x=door.userData.x+door.userData.side*r*.32*open;
+  }
   if(deck){
+    deck.visible=!(e.gunOut>G.time);
     if(deck.userData.barrels){
       const heat=Math.max(0,(e.heat||0)-(G.time-(e.hotAt??0))*.34);
       const metal=moduleKit('charter');
@@ -414,7 +467,8 @@ function stationKit(o,e){
 function drawOperations(vis){
   ctx.save();
   const t=reducedMotion.matches?0:G.time,h=G.front.hazard;
-  if(h){
+  drawBattleEffects(vis,t);
+  if(h&&!h.kind){
     ctx.strokeStyle=h.nova?'#ffad61':'#79bbff';ctx.lineWidth=2;
     ctx.setLineDash([12,6]);gCircle(h.x,h.y,h.r);ctx.stroke();ctx.setLineDash([]);
     if(G.time>=h.at){ctx.fillStyle='#418aff22';ctx.fill();}
@@ -439,12 +493,15 @@ function drawOperations(vis){
     ctx.strokeStyle='#ba91ff';for(let i=0;i<9;i++){gCircle(v.x,v.y,25+i*37,t*2+i,t*2+i+3);ctx.stroke();}
   }
   if(UI.mode?.type==='operation'){
-    const u=UI.mode.action==='fire'?selUnits().find(e=>e.titan):selUnits()[0];ctx.strokeStyle='#62e8ff';ctx.setLineDash([6,6]);
+    const mode=UI.mode.action;
+    const u=['focus','strike'].includes(mode)?selBuildings()[0]:mode==='fire'?selUnits().find(e=>e.titan):selUnits()[0];ctx.strokeStyle='#62e8ff';ctx.setLineDash([6,6]);
     if(u) {
       gLine(u.x,u.y,UI.mouse.wx,UI.mouse.wy);ctx.stroke();
-      if(['fire','jump'].includes(UI.mode.action)){gCircle(u.x,u.y,UI.mode.action==='fire'?1250:900);ctx.stroke();}
+      const limit={fire:1250,jump:G.players[u.owner].tech.has('signature')?1250:900,strike:u.mega==='massdriver'?1800:1400,board:160}[mode];
+      if(limit){gCircle(u.x,u.y,limit);ctx.stroke();}
+      if(mode==='focus'){const a=Math.atan2(UI.mouse.wy-u.y,UI.mouse.wx-u.x);gCircle(u.x,u.y,u.def.shield.radius,a-Math.PI/3,a+Math.PI/3);ctx.stroke();}
     }
-    gCircle(UI.mouse.wx,UI.mouse.wy,UI.mode.action==='fire'?(u?.def.faction==='charter'?210:310):70);ctx.stroke();ctx.setLineDash([]);
+    gCircle(UI.mouse.wx,UI.mouse.wy,mode==='fire'?(u?.def.faction==='charter'?210:310):mode==='strike'?(u?.mega==='massdriver'?135:270):mode==='board'?24:70);ctx.stroke();ctx.setLineDash([]);
   }
   ctx.font='bold 11px system-ui';ctx.textAlign='center';
   for(const {a,b} of G.front.screens||[]){

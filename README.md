@@ -54,6 +54,7 @@ A Command Station or Ark whose owner has lost every harvester, has none on order
 | Space | Jump to your main base |
 | Ctrl+1-9 / 1-9 | Save / recall a control group |
 | Tab | Open the tech tree. Esc returns to play |
+| F4 | Follow a selected ship with the battle camera. Esc restores the previous view |
 | P, Esc | P pauses. Esc cancels the current command, clears selection or opens the pause menu. |
 | F2 | Operations, including station upgrades under Orders |
 | F3 | Show or hide the frame rate |
@@ -67,7 +68,7 @@ Open **Research** or press **Tab**. The simulation pauses while you inspect the 
 * Only active labs generate points. Your best Research Lab, Chartroom or Deepvein earns 1.75 RP/s, rising to 2.5 when linked. The next two each add 0.25 RP/s.
 
 * Friendly stations within 360 automatically connect and produce units 10% faster. Power failures, packing up and destruction can sever links. The Charter still needs power fields.
-* Unlock either first station for 150 RP, then its successor for 350 RP. Completing both paths opens a 700 RP network upgrade that raises the linked production bonus to 25%. The whole tree costs 1700 RP, about 11 minutes and 20 seconds with a linked lab; once it is complete, research income stops.
+* Unlock either first station for 150 RP, then its successor for 350 RP. Completing both paths opens a 700 RP network upgrade that raises the linked production bonus to 25%. Infrastructure costs 1700 RP. Fleet systems costs another 1480 RP. Research income stops when all ten technologies are unlocked.
 * The income stations (Ore Forge, Drift Market, Sap Gland) are limited to one per headquarters you own (Command Station, Ark, Heartrock), counting ones on order. If you lose a headquarters the extra stations stay, but only the oldest linked ones, one per remaining headquarters, pay out.
 
 | Faction | Industry | Defense | How to build |
@@ -75,6 +76,17 @@ Open **Research** or press **Tab**. The simulation pauses while you inspect the 
 | Meridian Charter | Ore Forge → Orbital Slipway | Repair Depot → Rail Bastion | Order a Miner Drone to build inside your power field |
 | Driftwake Caravan | Drift Market → Corsair Dock | Fleet Tender → Storm Battery | Train at an anchored Ark, fly to the site, then press D |
 | The Marrow | Sap Gland → Brood Nest | Mender Sac → Thorn Crown | Send a Grub to grow inside a free asteroid |
+
+### Fleet systems
+
+Press **Tab → Fleet systems**. You can invest in either path from the start. Both use the same RP as Infrastructure.
+
+| Path | First upgrade · 180 RP | Second upgrade · 320 RP |
+| --- | --- | --- |
+| Shields | Rapid reboot shortens shield downtime by 30% | Energy recovery turns 5% of absorbed damage into crystal, capped at 3 per second per generator |
+| Ship systems | Damage control halves gun and engine outage times | Flight deck crews adds two fighters per carrier and cuts rearming from 18 seconds to 12 |
+
+Finish both paths to unlock your faction doctrine for 480 RP. **Reserve capacitors** lets Charter generators restore 50% charge and overcharge for 18 seconds. **Slipstream relays** lets Caravan fleets jump 1250 units every 40 seconds. **Living armor** heals permanent Marrow warships for 0.6% of maximum hull per second after six seconds out of combat.
 
 ## Station tiers and fleet behavior
 
@@ -92,6 +104,13 @@ Each step adds 30 range and 6 recharge per second to shield generators. A link b
 * Marrow eats wreckage to mend its hull and attacks with corrosive spores. Brood hearts spawn Mites and can move nearby ships to another online Brood heart through Orders.
 
 Moving light combat ships can break a missile lock once every 12 seconds if there is room to dodge. Larger ships track targets with deck weapons. Damage strips armor panels, and repairs restore them.
+
+### Fleet command
+
+* Use **F2 → Orders** to rotate a formation and adjust spacing before the next move order. Capital ships within 220 of an online shipyard can fit a shield lance, siege artillery, jammer or boarding bay. To capture a regular warship, keep it unshielded at 35% hull or less and remain within 160 for four seconds.
+* Finish the Infrastructure network upgrade and select a shipyard under **F2 → Projects** to build a carrier. It reserves eight supply. Its fighters launch automatically and can be recalled under Orders.
+* The Charter can build a planetary railgun or fortress shield network. Caravan stations can create singularities, distort time or cloak fleets. Marrow can grow a living planet, Hive Leviathan, evolution chamber or infestation.
+* Use **F2** to locate a forecast. Watch for ion storms, supernovas, fractures, eclipses, rogue planets, neutron star collisions and ancient fleets.
 
 ## Factions
 
@@ -131,8 +150,8 @@ Grubs burrow into asteroids and grow into stations; the Grub is consumed. Bores 
 
 ## Shields and supreme units
 
-- A shield generator projects a bubble that absorbs all damage to your ships and stations inside it.
-  When it is drained it collapses, stays down for 20 to 24 seconds, then reboots at half strength and recharges.
+- A generator protects friendly ships and stations in its bubble. A shield lance bypasses 40% of that protection. Under **F2 → Orders**, aim a 120° sector toward incoming fire to reduce shield damage from that direction by 48%. Other angles take 19% more. You can also share charge with nearby linked generators or spend 65 crystal to overcharge.
+  By default a drained shield stays down for 20 to 24 seconds, then reboots at half strength and recharges.
   A shield that is not being hit recharges after 5 seconds.
 - Each faction has one supreme unit. It costs 1300 to 1500 ore, 800 to 900 crystal and 32 iridium, takes 10 supply and two minutes to build,
   cannot be ordered before 10:00 of play, and can break a defended base on its own.
@@ -229,6 +248,8 @@ All of these numbers are in `DIFFICULTY` in `js/config.js`.
 | `js/research.js` | Blueprint purchases, connected bases, research income and station effects |
 | `js/conduits.js` | Instanced station links, placement preview and placement guidance |
 | `js/research-ui.js` | Research HUD and tech tree |
+| `js/warfare.js` | Fleet projects, shield controls, ship systems and sector hazards |
+| `js/battle-art.js` | Assembly, hull breakup, battle camera, effects and GPU warm-up |
 | `tests/research.test.cjs`, `tests/marrow.test.cjs` | Rules and station-link tests: `npm test`, or `node tests/research.test.cjs` from the project root |
 | `js/inspection.js` | Close-up hull subdivision, animated exterior parts, damage and drifting fragments |
 | `js/models.js` | Built-in 3D models, one builder per unit and station type (used from disk, or when a model file is missing) |

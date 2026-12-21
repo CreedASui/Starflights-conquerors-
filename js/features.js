@@ -138,7 +138,7 @@ function updateFeatures(dt) {
     if (u.dead) continue;
     const d = u.def;
     if (u.kind === 'building') {
-      if (d.sunYield && u.built && u.powered && !(u.switchT > 0) && sunAt(u.x, u.y)) { const p = G.players[u.owner]; p.res.crystal += d.sunYield * p.gather * dt; }
+      if (d.sunYield && u.built && u.powered && !(u.switchT > 0) && sunAt(u.x, u.y)) { const p = G.players[u.owner]; p.res.crystal += d.sunYield * p.gather * dt * (u.eclipsed?.2:1); }
       continue;
     }
     if (u.kind !== 'unit') continue;

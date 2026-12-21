@@ -21,6 +21,9 @@ const TIPS = [
   'A drained shield collapses and needs 20 seconds to restart. Pull back or protect it.',
   'Press A, then click, to attack-move: the fleet fights everything on its way.',
   'Hold Shift while placing a station to place another one straight away.',
+  'Press F4 to follow a selected ship. Press Esc to restore your view.',
+  'Use F2 Orders to aim a shield sector, recall fighters or refit a capital ship.',
+  'Open Fleet systems in Research to improve shield recovery, fighters and damage control.',
   'Press F3 to show the frame rate. Graphics quality is under Settings.',
 ];
 let tipIndex = Math.floor(Math.random() * TIPS.length);
@@ -90,8 +93,13 @@ async function startGame(options) {
   const tips = setInterval(tip, 5000);
   try {
     await nextFrame(); await nextFrame();         // let the screen paint before any work starts
+    stage(5,'Loading fleet models and effects');
+    await fleetReady;
     stage(10, 'Generating the map');
     await nextFrame();
+    if(!warmGroup)await warmScene();
+    if(contextLost)throw new Error('Graphics context unavailable');
+    $('start').textContent='Launch';
     beginMatch(o);
     names(); enterMatch(); $('hud').inert = true;
     stage(35, 'Building fleets and stations');
@@ -101,11 +109,15 @@ async function startGame(options) {
     const view = { x: cam.x, y: cam.y, zoom: cam.zoom, reveal: G.revealAll };
     G.revealAll = true; cam.zoom = 0.2; cam.x = G.size / 2; cam.y = G.size / 2; clampCam();
     try { drawScene(); } finally { G.revealAll = view.reveal; cam.x = view.x; cam.y = view.y; cam.zoom = view.zoom; clampCam(); }
-    stage(60, 'Warming up shaders');
+    stage(52, 'Preparing battle effects');
     await nextFrame();
     tuneQualityForMatch();                        // applies the graphics preset; compiles shaders if it changed
     await nextFrame();
-    stage(80, 'Lighting the first frame');
+    await warmCloseViews(stage);
+    stage(75,'Uploading weapons, shields and debris');
+    await nextFrame();
+    compileWarm(true);invalidateHistory();
+    stage(85, 'Lighting the first frame');
     render(); renderMinimap(); updateHUD();
     await gpuIdle(6000);
     stage(100, 'Ready');
@@ -116,8 +128,9 @@ async function startGame(options) {
     matchLoading = 'fade'; bay.classList.add('out');
     await wait(reducedMotion.matches ? 60 : 420);
   } catch (err) {
-    console.error('Match start failed behind the loading screen; starting directly', err);
-    if (!G) startGameNow(o);
+    console.error('Match preparation failed',err);
+    showMenu();menuPage('match');
+    $('start').textContent='Loading failed · Retry launch';
   } finally {
     clearInterval(tips);
     bay.hidden = true; bay.classList.remove('out');

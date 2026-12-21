@@ -10,6 +10,18 @@ for (const [f, keys] of Object.entries(BLUEPRINTS)) {
   const names = {charter:'Grid Synchrony', caravan:'Fleet Resonance', marrow:'Hive Mind'};
   tree.push({id:'network', name:names[f], building:null, cost:700, requires:[keys[1],keys[3]],
     desc:'Increases the production bonus at all linked stations from 10% to 25%. Includes future connections.'});
+  // Independent lines let a fleet specialize without delaying Network.
+  const signature={
+    charter:['Reserve capacitors','Emergency overcharge restores 50% shield charge instead of 32% and lasts 18 seconds.'],
+    caravan:['Slipstream relays','Fleet jumps recharge in 40 seconds instead of 65 and reach 1250 units.'],
+    marrow:['Living armor','Damaged permanent warships regenerate 0.6% of maximum hull per second after 6 seconds out of combat.']
+  }[f];
+  tree.push(
+    {id:'restart',name:'Rapid reboot',requires:[],cost:180,desc:'Collapsed shield generators restart 30% sooner. Applies to future collapses.'},
+    {id:'reclaim',name:'Energy recovery',requires:['restart'],cost:320,desc:'Shield generators recover 5% of absorbed damage as crystal, up to 3 crystal per generator per second.'},
+    {id:'teams',name:'Damage control',requires:[],cost:180,desc:'Engine and gun failures last half as long. Repairing to 85% still restores both systems.'},
+    {id:'deck',name:'Flight deck crews',requires:['teams'],cost:320,desc:'Carriers field two additional fighters and ready their next wing in 12 seconds instead of 18.'},
+    {id:'signature',name:signature[0],requires:['reclaim','deck'],cost:480,desc:signature[1]});
   TECH_TREES[f] = tree;
 }
 function researchTree(p) { return TECH_TREES[p.faction]; }

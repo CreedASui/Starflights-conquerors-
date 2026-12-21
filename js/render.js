@@ -91,7 +91,7 @@ function startRender() {
   sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); sg.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
   starField = new THREE.Points(sg, new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, vertexColors: true, depthWrite: false }));
   starField.frustumCulled = false; scene.add(starField);
-  loadModelFiles();
+  fleetReady=loadModelFiles();
   resize(); window.addEventListener('resize', resize);
 }
 function resize() {
@@ -502,6 +502,8 @@ function ensureSunLights() {
   if (!sunLights.length) for(let i=0;i<3;i++) sunLights.push(new THREE.PointLight('#ffd9a0',0,SUN.ring*4.5,1.6));
   setLightPools();                                // as many as the quality preset lights (the rest stay out of the scene)
 }
+const hudArt=new Map();
+let fleetReady;
 const LOAD_CAP = 45000;                          // ms before the menu opens even if files are still on their way
 async function loadModelFiles() {
   let failures=0, completed=0, released=false;
@@ -575,9 +577,14 @@ async function loadModelFiles() {
         if(name.startsWith('sun_surface')) tex.wrapS=THREE.RepeatWrapping;
         library[name]=tex;
       });
-      const picture=async url=>{const image=new Image();image.src=url;await image.decode();return image;};
-      for (const name of ['smoke','explosion']) job(name,async()=>{sheets[name]={image:await picture('assets/textures/'+name+'.png')};});
-      for(const k of ['iridium',...Object.keys(UNITS),...Object.keys(BUILDINGS),...Object.keys(ABILITIES)]) job(k+' icon',()=>picture('assets/icons/'+k+'.png'));
+    }
+    const picture=async url=>{const image=new Image();image.src=url;await image.decode();return image;};
+    for(const name of ['smoke','explosion'])job(name,async()=>{
+      sheets[name]={image:await picture('assets/textures/'+name+'.png')};
+    });
+    // Keep decoded command, portrait and resource artwork available for first selection.
+    for(const file of [...Array.from(ICONS,k=>k+'.png'),'ore-cluster.svg','crystal-spires.svg','iridium.svg','basalt.svg']){
+      job(file,async()=>{hudArt.set(file,await picture('assets/icons/'+file));});
     }
     const total=jobs.length;
     await Promise.all(Array.from({length:8},async()=>{
@@ -597,7 +604,7 @@ async function loadModelFiles() {
       else if(i%5===4){progress(76+Math.round(10*(i+1)/textures.length),'Uploading textures');await paintFrame();}
     }
     loadSky();
-    if(released)return;                          // the menu is already open: shaders compile as they are first used
+    // A slow load can expose the menu, but the match still waits for warm-up.
     clearTimeout(timer);
     progress(88,'Compiling hull and shield shaders');await paintFrame();
     await warmScene();
@@ -744,6 +751,7 @@ function buildWarmGroup() {
     item.castShadow=m.isMeshStandardMaterial===true;
   }
   test.add(new THREE.Line(GEO.box,new THREE.LineBasicMaterial()));
+  warmBattleArt(test);
   // Retain one reference per program across match resets.
   warmScene.samples=test.children.filter(o=>o.material).map(o=>o.material);
   return test;
@@ -752,7 +760,7 @@ function buildWarmGroup() {
 function compileWarm(draw=true) {
   if (!warmGroup || contextLost) return;
   const woken=[];
-  scene.add(warmGroup);
+  warmGroup.position.set(cam.x,0,cam.y);scene.add(warmGroup);
   for(const faction of ['charter','caravan','marrow'])weaponBatch(faction).visible=true;   // the munition meshes compile too
   try {
     for (const key of ['ore_1','crystal_1','basalt_1']) {
@@ -1235,9 +1243,10 @@ function makeShield(){
   return new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,vertexShader:sphereVS,
     uniforms:{grid:{value:library.shield_hex||null},hasGrid:{value:!!library.shield_hex},clockT:artClock,
+      sectorAim:{value:new THREE.Vector2()},fracture:{value:0},surge:{value:0},
       tint:{value:new THREE.Color()},power:{value:1},hit:{value:new THREE.Vector3(0,0,1)},age:{value:1}},
     fragmentShader:`varying vec2 coords;varying vec3 viewDir,norm,pos;uniform sampler2D grid;
-      uniform vec3 tint,hit;uniform float clockT,power,age;uniform bool hasGrid;
+      uniform vec3 tint,hit;uniform float clockT,power,age,fracture,surge;uniform vec2 sectorAim;uniform bool hasGrid;
       void main(){
         vec2 uv=coords*vec2(10.,2.)+vec2(clockT*.009,0.);
         float tile=hasGrid?texture2D(grid,uv).a:0.;
@@ -1247,7 +1256,12 @@ function makeShield(){
         float band=pow(max(0.,1.-pos.y),36.);
         float ripple=exp(-24.*abs(distance(pos,hit)-age*3.2))*max(0.,1.-age*1.55);
         float edge=pow(1.-pos.y,14.);
-        gl_FragColor=vec4(tint*(1.1+3.*rim+edge)+vec3(2.*ripple+.33*band),power*(.017+.085*tile+.41*rim+.22*edge+.6*ripple));
+        float front=smoothstep(.48,.52,dot(sectorAim,pos.xz/max(length(pos.xz),.001)));
+        vec2 gridUV=coords*vec2(42.,13.);
+        float seam=abs(fract(gridUV.x+.18*sin(gridUV.y*5.)+.06*sin(gridUV.y*17.))-.5);
+        float crack=fracture*(1.-smoothstep(.008,.039,seam))*smoothstep(.23,.8,sin(gridUV.y*1.7+floor(gridUV.x)*31.));
+        vec3 glow=tint*(1.1+3.*rim+edge)+vec3(2.*ripple+.33*band)+vec3(.12,.91,1.)*(front+surge);
+        gl_FragColor=vec4(mix(glow,vec3(2.5,.42,.19),crack),power*(.017+.085*tile+.41*rim+.22*edge+.6*ripple+.12*front+.34*crack+.06*surge));
       }`});
 }
 
@@ -1506,7 +1520,7 @@ function syncEntities() {
     if(show&&e.type==='basalt'&&submitRock(e,'basalt_'+(1+e.id%6)))continue;
     if (show && (e.type==='ore'||e.type==='crystal') && loadedModels[variant(e)] && submitRock(e,variant(e))) continue;
     let o = objs.get(e.id);
-    if (o && o.userData.type !== e.type) { if (o.parent) scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
+    if (o && (o.userData.type !== e.type||o.userData.owner!==e.owner)) { if (o.parent) scene.remove(o); objs.delete(e.id); o = null; }       // a station-ship changed form
     if (!show) {
       // off screen or in fog: the object is kept (rebuilding it is slow) but taken out of the scene, so three.js
       // spends nothing on it; its trackers follow the entity quietly so no puff or "+ore" label pops when it comes back
@@ -1517,7 +1531,7 @@ function syncEntities() {
       if (loadedModels[variant(e)]) o = useModelFile(e);
       else o = buildModel(e);
       if(e.kind==='building')attachStationAnchors(o,e,loadedModels[variant(e)]);
-      o.userData.type = e.type;
+      o.userData.type = e.type;o.userData.owner=e.owner;
       if (e.kind === 'unit') o.rotation.order = 'YXZ';   // heading first, so rotation.x banks about the ship's own length (moveHull)
       objs.set(e.id, o);
     }
@@ -1588,13 +1602,15 @@ function syncEntities() {
     if(e.kids && u.kids!==undefined && e.kids.length>u.kids)bursts.push({x:e.x,y:e.y,t,size:20,pink:true});
     u.kids=e.kids?.length||0;                                   // undefined only on first sight: no puff then
     poseExterior(o,e,onScreen?radius:0);
+    if(onScreen)shipyardArt(e,radius);
     u.entity=e;
     if (u.file) submitParts(o);
   }
-  driftPanels();flushRocks(); flushParts();
+  battleWorld();driftPanels();flushRocks(); flushParts();
   for (const [id, o] of objs) if (o.userData.pass !== pass) {
     const e=o.userData.entity;
     if(e?.exploded && o.visible && seen(e.x,e.y) && !reducedMotion.matches){
+      breakHull(e,o);
       for(const m of o.userData.exterior?.plates||[])if(m.visible&&m.parent.visible)detachPanel(m,e);
     }
     if(e?.exploded && e.def.supreme && o.visible && seen(e.x,e.y))bursts.push({x:e.x,y:e.y,t:G.time,size:e.r,supreme:true,angle:e.angle,pink:e.type==='worldeater'});
@@ -1646,6 +1662,9 @@ function syncEffects() {
     const uniforms=o.material.uniforms;
     uniforms.tint.value.set(G.players[s.owner].color);
     uniforms.age.value=t-s.shieldHit;
+    uniforms.sectorAim.value.set(s.focus==null?0:Math.cos(s.focus),s.focus==null?0:Math.sin(s.focus));
+    uniforms.fracture.value=clamp((.48-f)*3,0,1);
+    uniforms.surge.value=s.overShield>t?1:0;
     const restart=G.fx.find(f=>f.type==='ring' && !f.shrink && f.size===S.radius && f.x===s.x && f.y===s.y);
     uniforms.power.value=up?(.35+.65*f)*(restart?restart.t/restart.life:1):0;
     o.visible=up;
@@ -2043,7 +2062,9 @@ function drawOverlay() {
 function renderMinimap() {
   const S = mmCv.width, k = S / G.size, c = mmCtx, t = G.time;
   c.fillStyle = '#08131f'; c.fillRect(0, 0, S, S);
-  if(G.front?.hazard){const a=G.front.hazard;c.strokeStyle=a.nova?'#ff934f':'#80caff';c.beginPath();c.arc(a.x*k,a.y*k,a.r*k,0,Math.PI*2);c.stroke();}
+  if(G.front?.hazard){const a=G.front.hazard;
+    if(a.kind==='rogue'){c.fillStyle='#ffa6504a';c.fillRect(0,(a.y-a.r)*k,G.size*k,2*a.r*k);}
+    c.strokeStyle=a.nova?'#ff934f':'#80caff';c.beginPath();c.arc(a.x*k,a.y*k,a.r*k,0,Math.PI*2);c.stroke();}
   c.strokeStyle='#83bada29'; c.lineWidth=1;
   c.beginPath();
   for(let i=1;i<5;i++){
@@ -2091,7 +2112,7 @@ function renderMinimap() {
 
 // called when a match ends or restarts: drop every 3D object of the old game
 function resetRender() {
-  shards.length=0;
+  resetBattleArt();shards.length=0;
   invalidateHistory();
   resetOrdnance();
   conduits?.reset();
@@ -2131,10 +2152,11 @@ function flashPool(t) {
   }
   for(const f of G.fx) {
     if(!seen(f.x,f.y))continue;
+    if(f.type==='laser'&&!reducedMotion.matches)lights.push([f.x,f.y,f.color,f.wide?3.5:1.45, f.wide?430:170]);
     if(f.type==='explosion')lights.push([f.x,f.y,'#ff9948',LIGHTING.explosionLight*(1-f.t/f.life)*Math.min(3,f.size/20),300+f.size*8]);
     if(f.type==='ring' && f.size>=240 && (f.color==='#ff8a7a'||f.life===.6))lights.push([f.x,f.y,f.shrink?'#ff352c':'#59eaff',4*(1-f.t/f.life),620]);
   }
-  for(const s of G.shots)if(s.kind==='plasma'&&seen(s.x,s.y))lights.push([s.x,s.y,'#ab68ff',1.45,190]);
+  for(const s of G.shots)if(seen(s.x,s.y))lights.push([s.x,s.y,s.kind==='plasma'?'#ab68ff':'#ffb166',1.45,190]);
   lights.sort((a,b)=>(Math.abs(a[0]-cam.x)+Math.abs(a[1]-cam.y))-(Math.abs(b[0]-cam.x)+Math.abs(b[1]-cam.y)));
   flashLights.forEach((l,i)=>{
     const a=i<Q.lights[0]?lights[i]:null;if(!a){l.intensity=0;return;}
@@ -2522,7 +2544,7 @@ function drawDetails(vis){
     drawPayload(s,e,p,a);
   }
   for(const b of G.blasts){
-    if(b.owner!==G.human&&!seen(b.x,b.y))continue;
+    if(b.kind==='rupture'||b.owner!==G.human&&!seen(b.x,b.y))continue;
     const k=1-b.t/b.total,stone=b.kind==='stone';
     const path=v=>stone?worldToScreen(b.sx+(b.x-b.sx)*v,b.sy+(b.y-b.sy)*v,30+260*Math.sin(Math.PI*v)):worldToScreen(b.x+(1-v)*315,b.y-(1-v)*180,(1-v)*900);
     const p=path(k);

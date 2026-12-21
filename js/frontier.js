@@ -60,11 +60,13 @@ const stationPaths={
   marrow:['Feeding cyst','Brood heart','Digests wrecks to regenerate and releases corrosive spores.','Grows defending Mites and opens a tunnel to another Brood heart.']
 };
 function applyTier(b){
-  const base=BUILDINGS[b.type],n=b.tier-1;
-  b.maxHp=Math.round(base.hp*(1+.25*n))+(b.mega==='fort'?4000:0);
+  const base=BUILDINGS[b.type],n=(b.tier||1)-1;
+  b.maxHp=Math.round(base.hp*(1+.25*n))+hullExtra(b.mega);
   if(base.shield){
     const s=base.shield;
-    b.def={...base,shield:{...s,radius:s.radius+30*n,regen:s.regen+6*n}};
+    const citadel=b.mega==='citadel';
+    b.def={...base,shield:{...s,radius:s.radius+30*n+(citadel?300:0),
+      hp:s.hp+(citadel?1800:0),regen:s.regen+6*n+(citadel?18:0)}};
   }
 }
 function tierDefense(b,p,dt){
@@ -140,12 +142,13 @@ function projectError(b,key){
   if(key==='tier2'||key==='tier3'){
     if((b.tier||1)!==(key==='tier2'?1:2))return 'Upgrade in sequence';
     if(key==='tier3'&&!b.linked)return 'Link this station first';
-  }else if(!p.tech.has('network'))return 'Complete the research tree first';
+  }else if(!p.tech.has('network'))return 'Unlock the Infrastructure network upgrade first';
+  const reason=fleetProjectError(b,key);if(reason)return reason;
   if(key==='titan'){
     if(b.mega!=='forge')return 'Requires Stellar Forge';
     const lock=trainLock(r.supreme);if(lock)return lock;
     const s=supply(p.id);if(s.used+14>s.cap)return 'Needs 14 free supply';
-  }else if(b.mega&&key!=='tier2'&&key!=='tier3')return 'Station already expanded';
+  }else if(b.mega&&!fleetHulls[key]&&key!=='tier2'&&key!=='tier3')return 'Station already expanded';
   if(key==='swarm'&&b.type!==r.sun)return 'Select a sun collector';
   if(key==='forge'&&b.type!==r.yard)return 'Select a shipyard';
   const [,ore,crystal,iridium]=projects[key];
@@ -170,6 +173,8 @@ function finishProject(b){
   if(key==='tier2'||key==='tier3'){
     const old=b.maxHp;b.tier=key==='tier2'?2:3;
     applyTier(b);b.hp+=b.maxHp-old;
+  }else if(key==='carrier'||key==='hive'){
+    launchFleetHull(b,key);
   }else if(key==='titan'){
     const u=spawn('unit',FACTIONS[p.faction].roles.supreme,p.id,b.x,b.y);
     u.x=clamp(b.x+(b.x>G.size/2?-1:1)*(b.r+90),80,G.size-80);
@@ -177,7 +182,8 @@ function finishProject(b){
     u.def={...u.def,name:doctrines[p.faction][0],desc:'Experimental · '+doctrines[p.faction][1]+' available through Operations.',radius:u.r,hp:u.hp,supply:14,dmg:u.def.dmg*1.28};
   }else{
     b.mega=key;
-    if(key==='fort'){b.hp+=4000;b.maxHp+=4000;}
+    const bonus=hullExtra(key);b.hp+=bonus;b.maxHp+=bonus;
+    if(key==='citadel'){applyTier(b);if(b.shieldHp>0)b.shieldHp=Math.min(b.def.shield.hp,b.shieldHp+1800);}
   }
   if(b.owner===G.human)say(projects[key][0]+' complete');
   addFx('ring',b.x,b.y,{size:145,color:p.color,life:1.2});
@@ -217,19 +223,16 @@ function recoverSite(u,w){
 function fieldHazards(dt){
   const f=G.front;
   if(!f.hazard&&G.time>=f.next&&!G.over&&(G.ev.rate.overlap||!G.events.length)){
-    const nova=G.suns.length&&f.cycle++%2===1;
-    const pos=nova?G.suns[Math.floor(f.rand()*G.suns.length)]:G.ents.filter(e=>e.built&&!e.dead);
-    const c=nova?pos:pos[Math.floor(f.rand()*pos.length)]||G.starts[0];
-    f.hazard={name:nova?'Supernova':'Ion storm',nova,x:c.x,y:c.y,r:nova?680:430,at:G.time+(nova?45:18)};
-    say(f.hazard.name+' forecast · open Operations to locate');
+    const kinds=Object.keys(cosmic);
+    f.hazard=forecastHazard(kinds[f.cycle++%kinds.length]);
+    say(f.hazard.name+' forecast · F2 to locate');
   }
   const h=f.hazard;
   if(h&&G.time>=h.at){
-    if(h.nova){
-      applyBlast({...h,dmg:1100,owner:-1});
-      addFx('ring',h.x,h.y,{size:h.r,life:2.6,color:'#ffb06a'});
-    }
-    if(h.nova||G.time>h.at+24){f.hazard=null;f.next=G.time+G.ev.rate.gap[1]*1.4;}
+    // Old instantaneous blasts still resolve when loading a legacy scenario.
+    if(!h.kind&&h.nova)applyBlast({...h,dmg:1100,owner:-1});
+    const ended=h.kind?advanceHazard(h,dt):h.nova||G.time>=h.at+24;
+    if(ended){f.hazard=null;f.next=G.time+(G.ev.rate?.gap[1]??Infinity);}
   }
   f.gravity=f.gravity.filter(a=>a.until>G.time);
   const wells=f.gravity.concat(G.events.filter(e=>e.type==='blackhole'&&e.state==='active'));
@@ -246,7 +249,7 @@ function fieldHazards(dt){
   }
 }
 function battery(b,slot,range,rocket){
-  if(b[slot]>G.time)return;
+  if(b[slot]>G.time||b.gunOut>G.time||b.offUntil>G.time||b.boarding)return;
   const t=acquire(b,range);
   b[slot]=G.time+(t?(rocket?2.6:1.45):.35);
   if(!t)return;
@@ -260,7 +263,8 @@ function battery(b,slot,range,rocket){
 function updateStationOps(b,p,dt){
   if(b.job&&(b.job.left-=dt)<=0)finishProject(b);
   if(b.tier)tierDefense(b,p,dt);
-  if(b.mega==='swarm')p.res.crystal+=dt*5;
+  if(b.mega==='swarm')p.res.crystal+=dt*(b.eclipsed?1:5);
+  if(b.mega)updateAura(b,dt);
   if(b.mega==='converter'&&!b.converterOff&&!(b.refineAt>G.time)&&p.res.ore>=60&&p.res.crystal>=20){
     p.res.ore-=60;p.res.crystal-=20;p.res.iridium++;b.refineAt=G.time+12;
   }
@@ -293,7 +297,8 @@ function frontierTick(dt){
   for(const e of G.ents){
     if(e.dead||e.owner<0)continue;
     const p=G.players[e.owner];
-    e.ion=!!(h&&!h.nova&&G.time>=h.at&&dist(e,h)<h.r);
+    e.ion=!!(h&&(h.kind==='ion'||!h.kind&&!h.nova)&&G.time>=h.at&&dist(e,h)<h.r);
+    e.eclipsed=!!(h?.kind==='eclipse'&&G.time>=h.at&&dist(e,h)<h.r);
     e.jammed=e.ion||!!(e.jamUntil>G.time);
     if(e.kind==='building'){
       if(!stationOnline(e))continue;
@@ -307,6 +312,9 @@ function frontierTick(dt){
       }
       continue;
     }
+    if(e.infected>G.time)infectionTick(e,elapsed);
+    if(!e.dead)combatSystems(e,elapsed);
+    if(e.dead)continue;
     if(e.wingUntil && G.time>=e.wingUntil){kill(e,'quiet');continue;}
     if(e.titan){battery(e,'gun',360,true);battery(e,'heavyGun',430,false);}
     if(e.evolved)e.hp=Math.min(e.maxHp,e.hp+elapsed*3);
@@ -338,6 +346,7 @@ function intercept(s,dt=0){
 }
 function autonomousOps(p,stations,own){
   if(G.time<200||!p.ai.diff.abilities)return;
+  fleetAI(p,stations,own);
   const style=p.ai.personality;
   const lab=FACTIONS[p.faction].roles.lab;
   if(p.res.ore>850&&p.res.crystal>300&&!(p.fitAt>G.time)){

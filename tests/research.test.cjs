@@ -47,10 +47,13 @@ function checks() {
     refresh();assert(lab.linked&&h.linked);assert.equal(p.rpRate,2.5);
     updateResearch(2);assert.equal(p.rp,805);
     lab.switchT=2;refresh();assert(!h.linked);assert.equal(p.rpRate,0);
-    // the last node ends research income: points stop piling up
+    // Network leaves optional fleet research available.
     lab.switchT=0;refresh();assert.equal(p.rpRate,2.5);
     assert.equal(researchBuy(p,e.id),null);assert.equal(p.rp,105);
-    updateResearch(2);assert.equal(p.rp,105);assert.equal(p.rpRate,0);
+    updateResearch(2);assert.equal(p.rp,110);assert.equal(p.rpRate,2.5);
+    assert(researchBuy(p,'signature'));p.rp=1480;
+    for(const n of researchTree(p).slice(5))assert.equal(researchBuy(p,n.id),null);
+    updateResearch(2);assert.equal(p.rp,0);assert.equal(p.rpRate,0);
     refresh();assert.equal(p.rpRate,0);h.queue=[F.worker];h.prodT=0;updateBuilding(h,1);
     assert.equal(h.prodT,1.25);
     // labs do not stack: the best one pays in full, the next two a quarter point each, any more nothing

@@ -314,6 +314,15 @@ function updateHUD() {
       if (e.def.income && !e.linked) notes.push('Income paused');
     }
     if (e.kind === 'building' && e.built && !e.powered) notes.push('<span style="color:#ff7a6a">No power</span>');
+    if(e.pulseUntil>G.time)notes.push('Systems offline · '+buildClock(e.pulseUntil-G.time));
+    if(e.driveOut>G.time)notes.push('Engine damaged · '+buildClock(e.driveOut-G.time));
+    if(e.gunOut>G.time)notes.push('Gun disabled · '+buildClock(e.gunOut-G.time));
+    if(e.adapted)notes.push('Adapted +15% hull');
+    if(e.refit)notes.push(refits[e.refit][0]);
+    if(e.carrier)notes.push(e.wing.length+' fighter'+(e.wing.length===1?'':'s')+' deployed · F2');
+    if(e.infected>G.time)notes.push('Infected');
+    if(e.eclipsed)notes.push('Eclipse');
+    if(e.overShield>G.time)notes.push('Overcharge · '+buildClock(e.overShield-G.time));
     if (e.boost) notes.push('Reinforced (+20%)');
     if (e.oc) notes.push('Overcharged');
     if (e.braced) notes.push(e.def.ambush ? (hidden(e) ? 'Burrowed (hidden)' : 'Burrowed (seen)') : 'Braced');
@@ -322,7 +331,7 @@ function updateHUD() {
     if (e.markedUntil > G.time) notes.push('<span style="color:#ff7a6a">Marked (+25% damage taken)</span>');
     if (e.slowUntil > G.time) notes.push('<span style="color:#ff7a6a">Becalmed</span>');
     if (e.kind === 'unit' && G.clouds.length && inCloud(e)) notes.push('In dust cloud (-30% damage taken)');
-    if (e.def.sunYield && e.kind === 'building') notes.push(!sunAt(e.x, e.y) ? '<span style="color:#ff7a6a">Not close enough to a sun</span>' : e.built && e.powered && !(e.switchT > 0) ? '+' + e.def.sunYield + ' crystal per second' : 'Not collecting yet');
+    if (e.def.sunYield && e.kind === 'building') notes.push(!sunAt(e.x, e.y) ? '<span style="color:#ff7a6a">Not close enough to a sun</span>' : e.built && e.powered && !(e.switchT > 0) ? '+' + e.def.sunYield*(e.eclipsed?.2:1) + ' crystal per second' : 'Not collecting yet');
     if (e.switchT > 0) notes.push('Switching ' + Math.ceil(e.switchT) + ' s');
     if (e.husk) notes.push('Husk (rock is empty)');
     if (e.offUntil > G.time && e.def.dmg) notes.push('Weapons offline');
@@ -333,7 +342,7 @@ function updateHUD() {
       if(a)notes.push('Extracting '+(a.def.gives||a.type));
     }
     if (notes.length) html += `<div>${notes.join(' · ')}</div>`;
-    if (e.def.dmg) html += `<div class="dim">Damage ${e.def.dmg} · Range ${e.def.range}</div>`;
+    if (e.def.dmg) html += `<div class="dim">Damage ${e.def.dmg} · Range ${Math.round(rangeOf(e))}</div>`;
     if (e.kind === 'unit' && e.carry) html += `<div>Cargo: ${e.carry} ${e.carryType}</div>`;
     if (e.kind === 'building' && mine(e)) {
       if (!e.built) html += `<div>Under construction ${Math.floor(e.progress * 100)}%</div>`;
@@ -419,6 +428,8 @@ function onKey(ev) {
   // Number keys are read by position, so the unshifted row works on AZERTY and other layouts too.
   const digit = /^(?:Digit|Numpad)(\d)$/.exec(ev.code || '');
   const k = digit && !ev.altKey ? digit[1] : ev.key.toLowerCase();
+  if(k==='f4'){ev.preventDefault();toggleBattleCamera(UI.sel[0]);return;}
+  if(k==='escape'&&UI.battleCam){toggleBattleCamera();return;}
   if(k==='f2'){ev.preventDefault();toggleOps();return;}
   if(k==='escape'&&!$('opsPanel').hidden){toggleOps();return;}
   if (k === 'escape') { if (UI.mode) UI.mode = null; else if(UI.sel.length) UI.sel = []; else pauseMenu(); return; }
@@ -459,9 +470,13 @@ function updateCamera(dt) {
     const length=Math.max(1,Math.hypot(dx,dy));
     dx/=length; dy/=length;
   }
-  cam.x += dx * sp; cam.y += dy * sp; clampCam();
+  if(UI.battleCam)trackBattleCamera(dt,dx||dy);
+  else {cam.x += dx * sp; cam.y += dy * sp; clampCam();}
   const w = screenToWorld(m.x, m.y); m.wx = w.x; m.wy = w.y;
   UI.sel = UI.sel.filter(e => !e.dead && isVisible(e));
-  if (UI.mode && UI.mode.type !== 'ability' && !selUnits().length) UI.mode = null;
+  if(UI.mode&&UI.mode.type!=='ability'){
+    const station=UI.mode.type==='operation'&&['focus','strike'].includes(UI.mode.action);
+    if(station?!selBuildings().length:!selUnits().length)UI.mode=null;
+  }
   if (UI.mode && UI.mode.type === 'ability' && !UI.sel.some(e => mine(e) && hasAbility(e, UI.mode.key))) UI.mode = null;
 }

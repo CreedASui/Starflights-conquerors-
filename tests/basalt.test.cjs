@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {test}=require('node:test');
 const ctx=vm.createContext({assert:require('node:assert/strict'),console});
-for(const name of ['config','research','game','features','events','ai','production','frontier'])
+for(const name of ['config','research','game','features','events','ai','production','frontier','warfare'])
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../js',name+'.js'),'utf8'),ctx);
 function check(name,body){
   test(name,()=>vm.runInContext(`(()=>{

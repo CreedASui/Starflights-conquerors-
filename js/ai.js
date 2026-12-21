@@ -28,7 +28,7 @@ function aiThink(p) {
 
   aiEvents(p, units);
   const tree = researchTree(p);
-  const next = [0,2,1,3,4].map(i => tree[i]).find(t => !p.tech.has(t.id));
+  const next = [0,2,1,3,4,5,7,6,8,9].map(i => tree[i]).find(t => !p.tech.has(t.id));
   if (next && p.rp >= next.cost) researchBuy(p, next.id);
   const blueprint = BLUEPRINTS[p.faction].find(k => p.tech.has(k) && !count(k));
   const expansion = blueprint && canAfford(p, BUILDINGS[blueprint].cost) ? blueprint : null;

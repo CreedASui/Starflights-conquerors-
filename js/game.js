@@ -306,7 +306,7 @@ function supply(pid) {
     if (e.kind === 'unit') { used += e.def.supply; cap += e.def.supplyGive || 0; }   // station-ships under way still give supply
     else if (e.kind === 'building') {
       if (e.built) cap += (e.def.supplyGive || 0)+(e.mega==='swarm'&&e.powered?20:0);
-      if(e.job?.key==='titan')used+=14;
+      if(e.job)used+=fleetHulls[e.job.key]||0;
       for (const q of e.queue) used += UNITS[q].supply * (UNITS[q].count || 1);
     }
   }
@@ -399,18 +399,25 @@ function roomFor(btype, x, y) {               // no station or asteroid in the w
 
 function setOrder(u, o) {
   if (u.order && u.order.type === 'build') pay(G.players[u.owner], BUILDINGS[u.order.btype].cost, -1); // refund
-  u.nav=u.mv=null;u.route=null;u.order = o; u.aim = null;
+  u.boarding=null;u.nav=u.mv=null;u.route=null;u.order = o; u.aim = null;
 }
 
 function formation(units, x, y) {
   const n = units.length; if (n === 1) return [{ x, y }];
   let maxR = 0; for (const u of units) maxR = Math.max(maxR, u.r);
-  const sp = maxR * 2 + 10, cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols), out = [];
-  const shape=G.players[units[0]?.owner]?.pattern;
+  const p=G.players[units[0]?.owner];
+  const sp = (maxR * 2 + 10)*(p?.spacing||1), cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols), out = [];
+  const shape=p?.pattern;
   for (let i = 0; i < n; i++) {
+    if(shape==='Ring'){const a=i*Math.PI*2/n,d=sp/(2*Math.sin(Math.PI/n));out.push({x:x+Math.cos(a)*d,y:y+Math.sin(a)*d});continue;}
+    if(shape==='Column'){out.push({x,y:y+(i-(n-1)/2)*sp});continue;}
     if(shape==='Line'){out.push({x:x+(i-(n-1)/2)*sp,y});continue;}
     if(shape==='Wedge'){const row=Math.ceil(i/2);out.push({x:x+(i%2?-1:1)*row*sp,y:y+(row-n/4)*sp});continue;}
     out.push({ x: x + ((i % cols) - (cols - 1) / 2) * sp, y: y + (Math.floor(i / cols) - (rows - 1) / 2) * sp });
+  }
+  if(p?.facing){
+    const c=Math.cos(p.facing),s=Math.sin(p.facing);
+    for(const q of out){const dx=q.x-x,dy=q.y-y;q.x=x+dx*c-dy*s;q.y=y+dx*s+dy*c;}
   }
   return out;
 }
@@ -632,8 +639,8 @@ function morph(e, kind, type) {
   e.powered = true;          // shield strength and its collapse timer carry over a re-anchor
 }
 
-const speedOf = u => u.def.speed * (u.hasteUntil > G.time ? ABILITIES.slipstream.speed : 1) * (u.slowUntil > G.time ? ABILITIES.becalm.slow : 1);
-const rangeOf = e => e.def.range * (e.braced && !e.def.ambush ? ABILITIES.brace.rangeMult : 1);
+const speedOf = u => u.def.speed * (u.pulseUntil>G.time?0:1)*(u.driveOut>G.time?.45:1)*(u.accelerated>G.time?1.38:1)*(u.refit==='siege'?.75:1)* (u.hasteUntil > G.time ? ABILITIES.slipstream.speed : 1) * (u.slowUntil > G.time ? ABILITIES.becalm.slow : 1);
+const rangeOf = e => (e.def.range+(e.refit==='siege'?320:0)) * (e.braced && !e.def.ambush ? ABILITIES.brace.rangeMult : 1);
 function takenMult(t) {
   let m = 1;
   if (t.braced && !t.def.ambush) m *= ABILITIES.brace.taken;
@@ -864,10 +871,11 @@ function separate(u) {
 
 const isWorker = e => e.kind === 'unit' && (e.def.carry || e.def.builder);
 function fire(src, t, rate) {
+  if(src.gunOut>G.time||src.boarding)return;
   const d = src.def;
   const concealed=hidden(src);src.firedAt=G.time;src.revealUntil=G.time+HIDE.shown;
   src.heat=Math.min(1.6,Math.max(0,(src.heat||0)-(G.time-(src.hotAt||0))*.34)+.27);src.hotAt=G.time;
-  src.cd = d.cooldown / (rate || 1); src.aim = t.id;
+  src.cd = d.cooldown / (rate || 1)*(src.delayed>G.time?1.55:1)*(src.refit==='siege'?1.35:1); src.aim = t.id;
   if(src.heat>1.25)src.cd*=1.28;
   if (d.weapon === 'fuse') { if (!src.armT) src.armT = d.armTime; return; }
   if (src.frenzyUntil > G.time) src.cd /= ABILITIES.broadside.rate;
@@ -888,7 +896,7 @@ function fire(src, t, rate) {
       if (d.lifesteal) src.hp = Math.min(src.maxHp, src.hp + dealt * d.lifesteal);
     }
   } else {
-    G.shots.push({ source:src.type, faction:d.faction, ox:src.x, oy:src.y, x: src.x, y: src.y, tid: t.id, speed: d.shotSpeed, dmg, owner: src.owner, srcId: src.id, kind: d.weapon, tx: t.x, ty: t.y, splash: d.splash || 0 });
+    G.shots.push({ penetration:src.refit==='lance'?.4:0,source:src.type, faction:d.faction, ox:src.x, oy:src.y, x: src.x, y: src.y, tid: t.id, speed: d.shotSpeed, dmg, owner: src.owner, srcId: src.id, kind: d.weapon, tx: t.x, ty: t.y, splash: d.splash || 0 });
   }
 }
 /* ---- shield generators: a bubble soaks up damage for everything of its owner inside, then collapses and reboots ---- */
@@ -901,9 +909,11 @@ function updateShields(dt) {
     if (s.shieldHp === undefined) { s.shieldHp = 0; s.shieldDownUntil = 0; s.shieldHit = -99; s.wasBuilt = false; }
     if (!s.built) continue;
     if (!s.wasBuilt) { s.wasBuilt = true; s.shieldHp = S.hp; }          // comes online at full strength
+    if(!s.powered||s.ion||s.switchT>0)continue;
     if (s.shieldHp <= 0) { if (G.time >= s.shieldDownUntil && s.powered) { s.shieldHp = S.hp * 0.5; addFx('ring', s.x, s.y, { size: S.radius, life: 0.6, color: '#7fd4ff' }); } }
-    else if (G.time - s.shieldHit > S.delay) s.shieldHp = Math.min(S.hp, s.shieldHp + S.regen * dt*(G.players[s.owner].redirect?.55:s.def.faction==="marrow"?1.3:1));
+    else if (G.time - s.shieldHit > S.delay) s.shieldHp = Math.min(S.hp, s.shieldHp + S.regen * dt*(s.eclipsed?.5:1)*(G.players[s.owner].redirect?.55:s.def.faction==="marrow"?1.3:1));
   }
+  if(G.front)for(const s of sh)shareShield(s,dt);
 }
 function shieldFor(t) {
   let best = null;
@@ -924,6 +934,8 @@ function damage(t, amt, src, pierce, impact=src) {
   }
   const sh = pierce ? null : shieldFor(t);
   if (sh) {
+    const bypass=(impact?.penetration??(src?.refit==='lance'?.4:0))*amt;
+    amt-=bypass;
     let layers=0;
     for(const s of G.shields)if(s!==sh&&s.owner===sh.owner&&shieldUp(s)&&dist(s,t)<=s.def.shield.radius)layers++;
     amt*=1-(sh.def.faction==='charter'?.38:.26)*layers/(layers+1);
@@ -931,10 +943,17 @@ function damage(t, amt, src, pierce, impact=src) {
     const vx=d?dx/d:1,vy=d?dy/d:0,px=t.x-sh.x,py=t.y-sh.y,k=px*vx+py*vy;
     const radius=sh.def.shield.radius,run=Math.sqrt(Math.max(0,k*k+radius*radius-px*px-py*py))-k;
     sh.impact=[(px+vx*run)/radius,(py+vy*run)/radius];
+    if(G.front)amt*=shieldFactor(sh);
     const soak = Math.min(sh.shieldHp, amt);
-    sh.shieldHp -= soak; sh.shieldHit = G.time; amt -= soak;
+    const owner=G.players[sh.owner];
+    if(owner.tech?.has('reclaim')){
+      const second=Math.floor(G.time);
+      if(sh.recoveredAt!==second){sh.recoveredAt=second;sh.recovered=0;}
+      const gain=Math.min(3-sh.recovered,.05*soak);owner.res.crystal+=gain;sh.recovered+=gain;
+    }
+    sh.shieldHp -= soak; sh.shieldHit = G.time; amt = amt-soak+bypass;
     if (sh.shieldHp <= 0) {
-      sh.shieldDownUntil = G.time + sh.def.shield.down;
+      sh.shieldDownUntil = G.time + sh.def.shield.down*(G.players[sh.owner].tech?.has('restart')?.7:1);
       addFx('ring', sh.x, sh.y, { size: sh.def.shield.radius, life: 0.7, color: '#ff8a7a', shrink: true });
       if (sh.owner === G.human) say('A shield has collapsed!');
     }
@@ -947,6 +966,7 @@ function damage(t, amt, src, pierce, impact=src) {
   if(impact)t.wound=Math.atan2(impact.y-t.y,impact.x-t.x)-t.angle;
   const dealt = Math.min(t.hp, amt * takenMult(t));
   t.hp -= amt * takenMult(t); t.lastHit = G.time;
+  if(G.front&&impact)componentHit(t,dealt);
   addFx('hit', t.x + (G.rand() - 0.5) * t.r, t.y + (G.rand() - 0.5) * t.r, { life: 0.25 });
   const p = G.players[t.owner];
   if (p && (t.kind === 'building' || !t.def.dmg)) {
@@ -973,6 +993,14 @@ function kill(e, mode) {
   if (e.kind === 'building' && e.host) { const a = getEnt(e.host); if (a) a.host = null; }
   if (mode === 'quiet') return;
   e.exploded=true;
+  if(e.carrier)for(const id of e.wing){const v=getEnt(id);if(v)kill(v,'quiet');}
+  if(e.kind==='unit'&&e.def.supply>=4){
+    addFx('escape',e.x,e.y,{size:e.r,angle:e.angle,life:3,faction:e.def.faction});
+    for(let i=1;i<=(e.def.supreme?3:1);i++){
+      const a=e.angle+i*2.4;
+      addBlast({t:.55*i,x:e.x+Math.cos(a)*e.r*.9,y:e.y+Math.sin(a)*e.r*.9,r:e.r*1.55,dmg:e.def.supreme?95:38,owner:e.owner,kind:'rupture'});
+    }
+  }
   if(e.type==='reactor'&&(e.boostUntil>G.time||e.oc))addBlast({x:e.x,y:e.y,r:205,t:1.25,dmg:600,owner:-1,kind:'meteor'});
   if(e.def.supreme||e.mega||e.def.supply>=4)addFx('breakup',e.x,e.y,{size:e.r,life:4.5,capital:!!e.def.supreme,faction:e.def.faction});
   addFx('explosion', e.x, e.y, { size: e.r, life: 0.5 + e.r / 60 });
@@ -982,6 +1010,17 @@ function kill(e, mode) {
     const w = spawn('asteroid', 'wreck', -1, e.x, e.y);
     w.restore=!!e.def.dmg;w.from=e.type;
     w.amount = w.maxAmount = Math.round(ore * WRECK_VALUE); w.decayAt = G.time + WRECK_LIFE;
+    if(e.kind==='unit'&&e.def.supply>=4){
+      w.decayAt=G.time+420;
+      const total=w.amount;w.amount=w.maxAmount=Math.ceil(total*.6);
+      let left=total-w.amount;
+      for(const side of [-1,1]){
+        const a=e.angle+side*.86,d=e.r*1.8;
+        const piece=spawn('asteroid','wreck',-1,clamp(e.x+side*Math.cos(a)*d,10,G.size-10),clamp(e.y+side*Math.sin(a)*d,10,G.size-10),makeRng(e.id+side));
+        piece.amount=piece.maxAmount=side===1?left:Math.floor(left/2);left-=piece.amount;
+        piece.decayAt=w.decayAt;piece.r*=.65;
+      }
+    }
   }
 }
 // approach a target and shoot it
@@ -1037,6 +1076,7 @@ function updateUnit(u, dt) {
   u.cd = Math.max(0, u.cd - dt);
   u.moving = false;
   const d = u.def;
+  if(u.boarding)return;
   if (u.armT > 0) {                               // a Fuse counting down
     if ((u.armT -= dt) <= 0) {
       applyBlast({ x: u.x, y: u.y, r: d.blastR, dmg: d.dmg, owner: u.owner, vsStation: d.vsStation });
@@ -1056,7 +1096,7 @@ function updateUnit(u, dt) {
   if (!o) {
     if (d.dmg && d.weapon !== 'fuse' && (u.acqT -= dt) <= 0) {
       u.acqT = 0.3;
-      const t = acquire(u, u.braced ? rangeOf(u) : (u.engageRange||d.sight * 0.85));
+      const t = acquire(u, u.braced ? rangeOf(u) : (u.engageRange||(u.refit==='siege'?rangeOf(u):d.sight * 0.85)));
       if (t) u.order = { type: 'attack', target: t.id, auto: true, hx: u.x, hy: u.y };
     }
     return;
@@ -1079,7 +1119,7 @@ function updateUnit(u, dt) {
         if (!o.hold && (moveTo(u, o.x, o.y, dt) || jammed(u, o))) u.order = null;
         break;
       }
-      if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; const t = acquire(u, u.braced ? rangeOf(u) : (u.engageRange||d.sight * 0.85)); o.tid = t ? t.id : 0; }
+      if ((u.acqT -= dt) <= 0) { u.acqT = 0.3; const t = acquire(u, u.braced ? rangeOf(u) : (u.engageRange||(u.refit==='siege'?rangeOf(u):d.sight * 0.85))); o.tid = t ? t.id : 0; }
       const t = o.tid && getEnt(o.tid);
       if(t&&!hiddenFrom(t,u)&&(!u.route||segDist(t.x,t.y,u.route.from.x,u.route.from.y,u.route.to.x,u.route.to.y)<(u.engageRange||d.sight)))engage(u,t,dt);
       else if (u.braced && (d.braceOnly || d.ambush || !o.dug)) cmdAbility([u], d.ambush ? 'burrow' : 'brace');      // artillery and Lurks pack up by themselves; others when the order came after they braced
@@ -1089,7 +1129,7 @@ function updateUnit(u, dt) {
     case 'attack': {
       const t = getEnt(o.target);
       if (!t || !d.dmg || (t.type==='basalt'&&!bareRock(t)) || hiddenFrom(t, u)) { u.order = null; break; }       // a target that hides is lost
-      if (o.auto && dist(u, t) - t.r > (u.braced ? rangeOf(u) : d.sight * 1.4)) { u.order = null; break; }
+      if (o.auto && dist(u, t) - t.r > (u.braced ? rangeOf(u) : Math.max(d.sight * 1.4,rangeOf(u)))) { u.order = null; break; }
       if (u.braced && !o.auto && !o.dug && !d.braceOnly && dist(u, t) - t.r > rangeOf(u)) { cmdAbility([u], d.ambush ? 'burrow' : 'brace'); break; }   // ordered onto something out of reach: un-brace and go
       engage(u, t, dt);
       break;
